@@ -3323,6 +3323,53 @@
       box-shadow: 0 5px 14px rgba(5, 150, 105, 0.28);
     }
     .pr-footer-btn--teal:hover { transform: translateY(-1px); box-shadow: 0 8px 18px rgba(5, 150, 105, 0.38); }
+    .pr-input-alerta-data { border-color: #dc2626 !important; background: #fef2f2 !important; box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.16) !important; }
+    .pr-data-alerta-box { display: none; margin-top: 5px; padding: 6px 9px; border-radius: 8px; background: #fef2f2; border: 1px solid #fca5a5; color: #991b1b; font-size: 11.5px; font-weight: 800; line-height: 1.35; }
+    .pr-med-editor-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+    .pr-med-editor-list { display: flex; flex-direction: column; gap: 8px; }
+    .pr-med-editor-card { background: #f8fafc; border: 1.5px solid #cbd5e1; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 7px; }
+    .pr-med-editor-top { display: flex; align-items: center; gap: 6px; }
+    .pr-med-editor-top input { flex: 1; min-width: 0; font-weight: 800; }
+    .pr-med-editor-grid { display: grid; grid-template-columns: 1.1fr 0.9fr 0.9fr 0.9fr; gap: 6px; }
+    .pr-med-editor-grid label { font-size: 10px !important; margin-bottom: 2px !important; }
+    .pr-med-editor-grid input, .pr-med-editor-grid select { padding: 6px 8px !important; font-size: 12px !important; min-height: 32px !important; }
+    .vp-med-controle-box { background: #ffffff; border: 1.5px solid #bfdbfe; border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .vp-med-card { background: #f8fafc; border: 1.5px solid #cbd5e1; border-left: 4px solid #2563eb; border-radius: 11px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+    .vp-med-card.is-falta { border-left-color: #d97706; background: #fffbeb; }
+    .vp-med-card.is-vencida { border-left-color: #dc2626; background: #fef2f2; }
+    .vp-med-card.is-ciclo { border-left-color: #0284c7; background: #f0f9ff; }
+    .vp-med-card.is-ativo { border-left-color: #16a34a; background: #f0fdf4; }
+    .vp-med-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .vp-med-nome { font-family: 'Nunito', sans-serif; font-size: 13.5px; font-weight: 900; color: #0f172a; }
+    .vp-med-sub { font-size: 11.5px; font-weight: 700; color: #475569; margin-top: 2px; }
+    .vp-med-badge { padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 900; white-space: nowrap; }
+    .vp-med-badge--ativo { background: #16a34a; color: #ffffff; }
+    .vp-med-badge--falta { background: #d97706; color: #ffffff; }
+    .vp-med-badge--ciclo { background: #0284c7; color: #ffffff; }
+    .vp-med-badge--pronto { background: #2563eb; color: #ffffff; }
+    .vp-med-badge--vencida { background: #dc2626; color: #ffffff; }
+    .vp-med-alerta-rede { background: #fef3c7; border: 1px solid #f59e0b; color: #92400e; border-radius: 8px; padding: 6px 9px; font-size: 11.5px; font-weight: 800; }
+    .vp-med-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    .vp-med-metric { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px 8px; }
+    .vp-med-metric-lbl { font-size: 10px; font-weight: 800; text-transform: uppercase; color: #64748b; }
+    .vp-med-metric-val { font-size: 12.5px; font-weight: 900; color: #0f172a; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .vp-med-metric-sub { font-size: 10.5px; font-weight: 700; color: #64748b; margin-top: 1px; }
+    .vp-med-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .vp-med-btn { border: none; border-radius: 8px; padding: 6px 10px; font-family: 'Nunito', sans-serif; font-size: 11.5px; font-weight: 900; cursor: pointer; color: #ffffff; }
+    .vp-med-btn--retirada { background: linear-gradient(135deg, #16a34a, #15803d); }
+    .vp-med-btn--falta { background: linear-gradient(135deg, #f59e0b, #d97706); }
+    .vp-med-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .vp-med-event-form { display: none; background: #ffffff; border: 1.5px solid #93c5fd; border-radius: 9px; padding: 9px; gap: 7px; flex-direction: column; }
+    .vp-med-event-form.show { display: flex; }
+    .vp-med-event-grid { display: grid; grid-template-columns: 1fr 0.8fr 1.2fr; gap: 6px; }
+    .vp-med-event-grid input { padding: 6px 8px; font-size: 12px; border: 1px solid #cbd5e1; border-radius: 7px; min-width: 0; width: 100%; }
+    .vp-med-history-list { display: flex; flex-direction: column; gap: 4px; border-top: 1px dashed #cbd5e1; padding-top: 6px; }
+    .vp-med-history-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; font-weight: 700; color: #334155; background: rgba(255,255,255,0.75); padding: 4px 7px; border-radius: 6px; }
+    .previa-pill-falta { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; }
+    .previa-pill-ciclo { background: #e0f2fe; color: #075985; border: 1px solid #7dd3fc; }
+    @media (max-width: 640px) {
+      .pr-med-editor-grid, .vp-med-metrics, .vp-med-event-grid { grid-template-columns: 1fr 1fr; }
+    }
     @media (max-width: 900px) {
       .pr-workstation-grid, .pr-verdict-cards { grid-template-columns: 1fr; }
     }
@@ -7038,16 +7085,18 @@
             <div class="pr-form-grid-2">
               <div class="form-group" style="margin:0;">
                 <label for="pr-tipo">Tipo de Documento</label>
-                <select id="pr-tipo" onchange="atualizarSugestaoReceitaLocal()">
-                  <option value="branca">⚪ Receita Branca (PEC — 6 meses)</option>
-                  <option value="azul">🔵 Receita Azul (Controle Especial — 2 meses)</option>
+                <select id="pr-tipo" onchange="aoAlterarCamposReceitaCaptura()">
+                  <option value="comum">⚪ Receita Comum / Branca (e-SUS / PEC)</option>
+                  <option value="controle_especial">🟣 Receituário de Controle Especial (Lista C1)</option>
+                  <option value="notificacao_b">🔵 Notificação de Receita B (Lista B1 / Azul)</option>
                   <option value="odonto">🦷 Receita Odontológica</option>
                   <option value="sisreg">📋 SISREG / Ficha Ambulatorial / Encaminhamento</option>
                 </select>
               </div>
               <div class="form-group" style="margin:0;">
-                <label for="pr-data-emissao">Data de Emissão</label>
-                <input type="text" id="pr-data-emissao" placeholder="DD/MM/AAAA">
+                <label for="pr-data-emissao">Data de Emissão <span style="color:var(--red);">*</span></label>
+                <input type="text" id="pr-data-emissao" placeholder="DD/MM/AAAA" oninput="aoAlterarCamposReceitaCaptura()">
+                <div id="pr-data-alerta" class="pr-data-alerta-box">⚠️ Data de emissão em branco ou ilegível. Confirme manualmente (DD/MM/AAAA) para calcular a validade e saldo.</div>
               </div>
             </div>
           </div>
@@ -7091,17 +7140,24 @@
             <div class="pr-section-title">💊 Conteúdo Clínico &amp; Observações</div>
             <div class="form-group" style="margin-bottom:10px;">
               <label for="pr-medicamentos">Medicamentos / Procedimento Solicitado</label>
-              <textarea id="pr-medicamentos" rows="2" placeholder="Ex.: Losartana 50mg, Metformina 850mg ou USG Tireoide, Cardiologia..."></textarea>
+              <textarea id="pr-medicamentos" rows="2" placeholder="Ex.: Losartana 50mg, Metformina 850mg ou USG Tireoide, Cardiologia..." oninput="aoAlterarCamposReceitaCaptura()"></textarea>
             </div>
-            <div class="pr-form-grid-2">
+            <div class="pr-form-grid-2" style="margin-bottom:10px;">
               <div class="form-group" style="margin:0;">
                 <label for="pr-medico-emitente">Emitente anterior (Opcional)</label>
                 <input type="text" id="pr-medico-emitente" placeholder="Médico / CRM">
               </div>
               <div class="form-group" style="margin:0;">
-                <label for="pr-observacoes">Observações (Opcional)</label>
-                <input type="text" id="pr-observacoes" placeholder="Posologia ou recado">
+                <label for="pr-observacoes">Observações / Posologia (Opcional)</label>
+                <input type="text" id="pr-observacoes" placeholder="Ex.: 0+0+1, 30+30, Uso contínuo..." oninput="aoAlterarCamposReceitaCaptura()">
               </div>
+            </div>
+            <div id="pr-itens-meds-section">
+              <div class="pr-med-editor-header">
+                <span style="font-size:11px;font-weight:900;color:#1e40af;text-transform:uppercase;">💊 Itens da Receita (Regime, Turnos/Doses &amp; Quantidade)</span>
+                <button type="button" class="btn btn-outline btn-sm" style="padding:3px 9px;min-height:28px;font-size:11px;" onclick="adicionarItemMedicamentoCaptura()">➕ Adicionar Medicamento</button>
+              </div>
+              <div id="pr-itens-meds-container" class="pr-med-editor-list"></div>
             </div>
           </div>
         </div>
@@ -7186,6 +7242,8 @@
             </div>
             <div id="vp-medicamentos" style="font-size:14px;font-weight:800;color:#0f172a;white-space:pre-wrap;line-height:1.45;">—</div>
           </div>
+
+          <div id="vp-medicamentos-controle" class="vp-med-controle-box" style="display:none;"></div>
 
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12.5px;">
             <div style="background:#fff;border:1px solid #cbd5e1;border-radius:10px;padding:9px 10px;">
@@ -7561,7 +7619,8 @@
 <script src="exames-tubos.js?v=1.0"></script>
 <script src="historico.js?v=5.2"></script>
 <script src="dispositivos.js?v=5.4"></script>
-<script src="receitas-previa.js?v=2.5"></script>
+<script src="receitas-calculo.js?v=1.0"></script>
+<script src="receitas-previa.js?v=2.6"></script>
 <script src="formularios-pec.js?v=2.2"></script>
 <script src="regulacao-sisreg.js?v=2.4"></script>
 <script src="app.js?v=8.9"></script>

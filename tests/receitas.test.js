@@ -39,24 +39,41 @@ test('classificarUrgencia classifies expired, urgent <=7d, and normal', () => {
   assert.equal(classificarUrgencia(null), 'normal');
 });
 
-test('classificarReceita routes azul to Medico (2 months)', () => {
+test('classificarReceita routes azul (Notificação B) to Medico with 30d 1st-pickup deadline and 60d legal cap', () => {
   const r = classificarReceita('azul', 'Clonazepam 2mg', '10/08/2026', new Date('2026-11-20T12:00:00Z'));
   assert.equal(r.fila_destino, 'Médico');
   assert.equal(r.pode_enfermeiro, false);
-  assert.ok(r.motivo_profissional.includes('Receita Azul'));
-  assert.equal(r.validade_meses, 2);
-  assert.equal(r.data_vencimento, '10/10/2026');
+  assert.equal(r.tipo_receita_canonico, 'notificacao_b');
+  assert.ok(r.motivo_profissional.includes('Notificação de Receita B'));
   assert.equal(r.urgencia, 'vencida');
+  assert.equal(r.data_limite_primeira_retirada, '09/09/2026');
 });
 
-test('classificarReceita routes Hiperdia branca allowed meds to Enfermagem (6 months)', () => {
-  const r = classificarReceita('branca', 'Losartana 50mg, Metformina 850mg, Hidroclorotiazida 25mg', '20/10/2026', new Date('2026-11-20T12:00:00Z'));
-  assert.equal(r.fila_destino, 'Enfermagem');
-  assert.equal(r.pode_enfermeiro, true);
-  assert.ok(r.motivo_profissional.includes('Enfermeiro'));
-  assert.equal(r.validade_meses, 6);
-  assert.equal(r.data_vencimento, '20/04/2027');
-  assert.equal(r.urgencia, 'normal');
+test('classificarReceita routes Hiperdia branca allowed meds to Enfermagem (uso contínuo 6 meses vs definido sem regra fixa)', () => {
+  // Uso contínuo explícito -> 6 meses com ciclos de 30 em 30 dias
+  const rCont = classificarReceita(
+    'branca',
+    'Losartana 50mg, Metformina 850mg, Hidroclorotiazida 25mg',
+    '20/10/2026',
+    new Date('2026-11-20T12:00:00Z'),
+    { texto_posologia: 'Uso contínuo (período indeterminado) — 30 cp/mês cada' }
+  );
+  assert.equal(rCont.fila_destino, 'Enfermagem');
+  assert.equal(rCont.pode_enfermeiro, true);
+  assert.ok(rCont.motivo_profissional.includes('Enfermeiro'));
+  assert.equal(rCont.data_vencimento, '20/04/2027');
+  assert.equal(rCont.urgencia, 'normal');
+
+  // Sem quantidade/posologia e sem uso contínuo: NÃO aplica 6 meses genérico
+  const rSemRegra = classificarReceita(
+    'branca',
+    'Losartana 50mg',
+    '20/10/2026',
+    new Date('2026-11-20T12:00:00Z')
+  );
+  assert.equal(rSemRegra.fila_destino, 'Enfermagem');
+  assert.equal(rSemRegra.data_vencimento, null);
+  assert.equal(rSemRegra.urgencia, 'pendente');
 });
 
 test('classificarReceita routes branca with Sinvastatina or unknown med to Medico', () => {
@@ -179,44 +196,43 @@ test('classificarDocumentoPrevia routes SISREG docs to Regulacao and recipes to 
   assert.equal(resumoPdf[0].nome_arquivo, 'ficha.pdf');
 });
 
-test('classificarReceita combina duração dos comprimidos com o teto legal de 6/2 meses', () => {
+test('classificarReceita aplica prazo definido exato (sem 6 meses genérico) e teto legal apenas quando uso contínuo', () => {
   assert.equal(adicionarDiasDataBR('01/11/2026', 30), '01/12/2026');
 
-  // Caso 1: 60 cp com 2/dia = 30 dias (< 6 meses legais) -> vence em 30 dias
+  // Caso 1: 60 cp com 2/dia = 30 dias -> vence em 30 dias (01/12/2026)
   const r30 = classificarReceita(
-    'branca',
+    'comum',
     'Losartana 50mg',
     '01/11/2026',
     new Date('2026-11-23T12:00:00Z'),
-    { itens_posologia: [{ medicamento: 'Losartana 50mg', quantidade_total: 60, dose_diaria: 2 }] }
+    { itens_posologia: [{ medicamento: 'Losartana 50mg', tipo_uso: 'definido', quantidade_total: 60, doses_por_dia: 2 }] }
   );
   assert.equal(r30.dias_tratamento, 30);
   assert.equal(r30.data_vencimento, '01/12/2026');
-  assert.equal(r30.data_limite_legal, '01/05/2027');
   assert.ok(r30.regra_validade.includes('30 dias'));
 
-  // Caso 2: 360 cp com 1/dia = 360 dias (> 6 meses legais) -> trava no teto legal de 6 meses
-  const rTeto = classificarReceita(
-    'branca',
+  // Caso 2: Uso contínuo (período indeterminado / 30 cp/mês) -> validade de 6 meses (01/05/2027) e 6 ciclos
+  const rCont = classificarReceita(
+    'comum',
     'Losartana 50mg',
     '01/11/2026',
     new Date('2026-11-23T12:00:00Z'),
-    { itens_posologia: [{ medicamento: 'Losartana 50mg', quantidade_total: 360, dose_diaria: 1 }] }
+    { itens_posologia: [{ medicamento: 'Losartana 50mg', tipo_uso: 'continuo', cota_mensal: 30, doses_por_dia: 1 }] }
   );
-  assert.equal(rTeto.dias_tratamento, 360);
-  assert.equal(rTeto.data_vencimento, '01/05/2027');
-  assert.ok(rTeto.regra_validade.includes('teto legal'));
+  assert.equal(rCont.data_vencimento, '01/05/2027');
+  assert.equal(rCont.itens_avaliados[0].ciclos_totais, 6);
+  assert.equal(rCont.itens_avaliados[0].saldo_a_retirar, 180);
 
-  // Caso 3: Multiplos medicamentos (30 dias e 60 dias) -> vence no que acaba primeiro (30 dias)
+  // Caso 3: Multiplos medicamentos (30 dias e 60 dias) -> receita reflete o que vence primeiro (30 dias)
   const rMulti = classificarReceita(
-    'branca',
+    'comum',
     'Losartana 50mg, Metformina 850mg',
     '01/11/2026',
     new Date('2026-11-23T12:00:00Z'),
     {
       itens_posologia: [
-        { medicamento: 'Metformina 850mg', quantidade_total: 120, dose_diaria: 2 },
-        { medicamento: 'Losartana 50mg', quantidade_total: 30, dose_diaria: 1 }
+        { medicamento: 'Metformina 850mg', quantidade_total: 120, doses_por_dia: 2 },
+        { medicamento: 'Losartana 50mg', quantidade_total: 30, doses_por_dia: 1 }
       ]
     }
   );
@@ -225,7 +241,7 @@ test('classificarReceita combina duração dos comprimidos com o teto legal de 6
 
   // Caso 4: Fallback por texto sem itens_posologia estruturados
   const rTexto = classificarReceita(
-    'branca',
+    'comum',
     'Losartana 50mg',
     '01/11/2026',
     new Date('2026-11-23T12:00:00Z'),
@@ -235,12 +251,18 @@ test('classificarReceita combina duração dos comprimidos com o teto legal de 6
   assert.equal(rTexto.data_vencimento, '01/12/2026');
 });
 
-test('calcularSaldoComprimidos calcula saldo, bloqueia retirada em receita vencida e limita pelo prazo restante', () => {
+test('calcularSaldoComprimidos calcula Saldo a Retirar na Rede e Em Casa Hoje respeitando vencimento', () => {
   const ref = new Date('2026-11-23T12:00:00Z'); // 22 dias após 01/11/2026
 
-  // Ainda tem comprimidos (60 cp, 2/dia, 22d decorridos -> 44 consumidos -> 16 restantes / 8d)
+  // Retirou 60 cp em 01/11/2026 (2/dia -> após 22 dias restam 16 cp em casa, 8 dias restantes)
   const tem = calcularSaldoComprimidos(
-    [{ medicamento: 'Losartana', quantidade_total: 60, dose_diaria: 2 }],
+    [{
+      medicamento: 'Losartana',
+      tipo_uso: 'definido',
+      quantidade_total: 60,
+      doses_por_dia: 2,
+      eventos: [{ id: 'e1', tipo: 'retirada', data: '01/11/2026', quantidade: 60, unidade: 'USF Chico Mendes' }]
+    }],
     '',
     '01/11/2026',
     ref
@@ -248,12 +270,12 @@ test('calcularSaldoComprimidos calcula saldo, bloqueia retirada em receita venci
   assert.equal(tem.ainda_tem, true);
   assert.equal(tem.comprimidos_restantes_est, 16);
   assert.equal(tem.dias_restantes_est, 8);
-  assert.ok(tem.resumo.includes('16'));
+  assert.equal(tem.falta_receber, 0);
+  assert.ok(tem.resumo.includes('16 cp'));
 
-  // Caso reportado: Losartana 180 cp, 1/dia, retirou 60, emitida ha 200 dias (vencida!)
-  // Mesmo faltando 120 na soma bruta, receita vencida nao tem comprimido disponivel para retirar
+  // Caso reportado: receita vencida bloqueia retirada restante
   const vencidaComRetirada = calcularSaldoComprimidos(
-    [{ medicamento: 'Losartana', quantidade_total: 180, dose_diaria: 1, quantidade_ja_retirada: 60 }],
+    [{ medicamento: 'Losartana', tipo_uso: 'continuo', cota_mensal: 30, doses_por_dia: 1, quantidade_ja_retirada: 60 }],
     '',
     '07/05/2026',
     ref,
@@ -263,20 +285,19 @@ test('calcularSaldoComprimidos calcula saldo, bloqueia retirada em receita venci
   assert.equal(vencidaComRetirada.comprimidos_restantes_est, 0);
   assert.equal(vencidaComRetirada.falta_receber, 0);
   assert.ok(vencidaComRetirada.resumo.includes('Receita vencida'));
-  assert.equal(vencidaComRetirada.resumo.includes('falta receber'), false);
 
-  // Receita valida: 180 cp, 1/dia, retirou 60, emitida ha 100 dias (restam 80 dias -> pode retirar ate 80 cp, nao 120)
-  const ref100d = new Date('2026-08-09T12:00:00Z'); // 100d após 01/05/2026
+  // Uso contínuo válida emitida em 01/05/2026 (ref 09/08/2026): retirou 60 em 01/05, cota 30/mês x 6 = 180 -> ainda pode retirar 120 na rede
+  const ref100d = new Date('2026-08-09T12:00:00Z');
   const parcialValida = calcularSaldoComprimidos(
-    [{ medicamento: 'Losartana', quantidade_total: 180, dose_diaria: 1, quantidade_ja_retirada: 60 }],
+    [{ medicamento: 'Losartana', tipo_uso: 'continuo', cota_mensal: 30, doses_por_dia: 1, quantidade_ja_retirada: 60 }],
     '',
     '01/05/2026',
     ref100d,
     false
   );
   assert.equal(parcialValida.ainda_tem, true);
-  assert.equal(parcialValida.falta_receber, 80);
-  assert.ok(parcialValida.resumo.includes('80 cp'));
+  assert.equal(parcialValida.falta_receber, 120);
+  assert.ok(parcialValida.resumo.includes('120 cp'));
 });
 
 test('identificarPerfilClinicoReceita classifica Hipertenso, Diabetico, Ambos (Hiperdia) e Prevencao', () => {
@@ -350,4 +371,109 @@ test('separarCnsECpf, formatadores e normalizarBairroUsf (Cacote/Areias/Estancia
   assert.equal(ext.paciente_bairro, 'Areias');
   assert.equal(ext.paciente_cep, '50860-000');
   assert.equal(ext.paciente_telefone, '(81) 99999-8888');
+});
+
+test('Refatoração SUS Recife: parsers de turnos e frações, C1/B1 (30d 1ª retirada + teto 60d), Falta ("F") na rede e dois saldos por medicamento', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const receitasLib = require('../lib/receitas');
+  const calculoUmd = require('../public/receitas-calculo');
+
+  // 1. Parsers clínicos: turnos médicos e quantidades fracionadas
+  assert.equal(calculoUmd.parsePosologiaTurnos('0 + 0 + 1'), 1);
+  assert.equal(calculoUmd.parsePosologiaTurnos('1 + 0 + 1'), 2);
+  assert.equal(calculoUmd.parsePosologiaTurnos('1 + 1 + 1'), 3);
+  assert.deepEqual(calculoUmd.parseQuantidadeFracionada('30 + 30'), { quantidade_total: 60, cota_mensal: 30, ciclos_prescritos: 2 });
+
+  // Detecção automática pelo cabeçalho do documento
+  assert.equal(calculoUmd.normalizarTipoReceita('', 'RECEITUÁRIO DE CONTROLE ESPECIAL').canonico, 'controle_especial');
+  assert.equal(calculoUmd.normalizarTipoReceita('', 'NOTIFICAÇÃO DE RECEITA B').canonico, 'notificacao_b');
+
+  // 2. Controle Especial C1: se NÃO retirou em 30 dias, vence automaticamente no 31º dia
+  const c1Vencida = receitasLib.classificarReceita(
+    'controle_especial',
+    'Amitriptilina 25mg',
+    '01/10/2026',
+    new Date('2026-11-05T12:00:00Z'), // 35 dias sem retirada
+    { itens_posologia: [{ medicamento: 'Amitriptilina 25mg', posologia_texto: '30 + 30 | 0 + 0 + 1', quantidade_total: 60, cota_mensal: 30, doses_por_dia: 1 }] }
+  );
+  assert.equal(c1Vencida.urgencia, 'vencida');
+  assert.equal(c1Vencida.itens_avaliados[0].vencida_sem_primeira_retirada, true);
+
+  // 3. Controle Especial C1 com 1ª retirada dentro de 30 dias -> teto 60 dias e 2º ciclo programado para +30 dias
+  const c1Com1aRet = receitasLib.classificarReceita(
+    'controle_especial',
+    'Amitriptilina 25mg',
+    '01/10/2026',
+    new Date('2026-10-15T12:00:00Z'),
+    {
+      itens_posologia: [{
+        medicamento: 'Amitriptilina 25mg',
+        quantidade_total: 60,
+        cota_mensal: 30,
+        doses_por_dia: 1,
+        eventos: [{ id: 'e1', tipo: 'retirada', data: '05/10/2026', quantidade: 30, unidade: 'USF Chico Mendes' }]
+      }]
+    }
+  );
+  const medC1 = c1Com1aRet.itens_avaliados[0];
+  assert.equal(c1Com1aRet.urgencia, 'normal');
+  assert.equal(c1Com1aRet.data_vencimento, '30/11/2026'); // 60 dias da emissão
+  assert.equal(medC1.saldo_a_retirar, 30); // 60 - 30
+  assert.equal(medC1.saldo_em_casa_hoje, 20); // 30 - (15/10 - 05/10) * 1
+  assert.equal(medC1.data_termino_em_casa, '04/11/2026');
+  assert.equal(medC1.proxima_data_retirada, '04/11/2026'); // 05/10 + 30d
+  assert.equal(medC1.status_dispensacao, 'aguardando_ciclo');
+  assert.equal(medC1.badge_label, 'Aguardando Ciclo (30 dias)');
+
+  // 4. Evento Falta ("F") NÃO abate saldo, NÃO inicia 30 dias e libera retirada na rede do Recife
+  const faltaF = receitasLib.classificarReceita(
+    'comum',
+    'Losartana 50mg, Fluoxetina 20mg',
+    '01/11/2026',
+    new Date('2026-11-15T12:00:00Z'),
+    {
+      itens_posologia: [
+        {
+          medicamento: 'Losartana 50mg',
+          tipo_uso: 'continuo',
+          cota_mensal: 30,
+          doses_por_dia: 1,
+          eventos: [{ id: 'f1', tipo: 'falta_f', data: '10/11/2026', quantidade: 0, unidade: 'USF Chico Mendes' }]
+        },
+        {
+          medicamento: 'Fluoxetina 20mg',
+          tipo_uso: 'definido',
+          quantidade_total: 30,
+          doses_por_dia: 1,
+          eventos: [{ id: 'r1', tipo: 'retirada', data: '10/11/2026', quantidade: 30, unidade: 'USF Chico Mendes' }]
+        }
+      ]
+    }
+  );
+  const medLos = faltaF.itens_avaliados[0];
+  const medFlu = faltaF.itens_avaliados[1];
+  assert.equal(faltaF.tem_falta_f, true);
+  assert.equal(medLos.total_entregue, 0);
+  assert.equal(medLos.saldo_a_retirar, 180); // 30 * 6 sem abater "F"
+  assert.equal(medLos.saldo_em_casa_hoje, 0);
+  assert.equal(medLos.proxima_data_retirada, null); // "F" não inicia ciclo de 30d
+  assert.equal(medLos.status_dispensacao, 'falta_f');
+  assert.equal(medLos.badge_label, 'Falta ("F") - Retirar na Rede');
+  assert.ok(medLos.alerta_rede.includes('outra farmácia da rede do Recife'));
+  assert.equal(medFlu.saldo_a_retirar, 0);
+  assert.equal(medFlu.saldo_em_casa_hoje, 25); // 30 - 5 dias em casa
+  assert.equal(medFlu.status_dispensacao, 'entregue_ciclo_ativo');
+
+  // 5. Unificação Scanner vs Fila (mesmo cálculo centralizado) + UI de eventos e validação de data
+  const previaHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  const previaJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'receitas-previa.js'), 'utf8');
+  const libJs = fs.readFileSync(path.join(__dirname, '..', 'lib', 'receitas.js'), 'utf8');
+  assert.equal(previaHtml.includes('src="receitas-calculo.js?v=1.0"'), true);
+  assert.equal(previaHtml.includes('id="pr-data-alerta"'), true);
+  assert.equal(previaHtml.includes('id="vp-medicamentos-controle"'), true);
+  assert.equal(previaJs.includes('window.ReceitasCalculo.avaliarReceitaUnificada'), true);
+  assert.equal(previaJs.includes('Registrar Retirada'), true);
+  assert.equal(previaJs.includes('Registrar Falta (F)'), true);
+  assert.equal(libJs.includes('/api/patients/:id/previa-receita/medicamentos/:medId/evento'), true);
 });

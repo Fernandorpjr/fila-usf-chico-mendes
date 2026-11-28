@@ -155,6 +155,9 @@ window.limparRascunhoRecepcaoPrevia = limparRascunhoRecepcaoPrevia;
 
 let _previaAnexosCaptura = [];
 let _previaDadosExtrasAtual = null;
+let _previaItensCaptura = [];
+let _previaDataIlegivel = false;
+let _previaCabecalhoDoc = '';
 let _previaZoom = 1;
 let _previaRot = 0;
 let _previaPanX = 0;
@@ -293,10 +296,182 @@ function atualizarBotaoPreviaReceitaRecepcao() {
   }
 }
 
+function mapearTipoParaSelectCaptura(tipoRaw) {
+  const s = normStrPrevia(tipoRaw);
+  if (s === 'sisreg' || s === 'encaminhamento') return 'sisreg';
+  if (s === 'notificacao_b' || s === 'azul' || s === 'receita_azul') return 'notificacao_b';
+  if (s === 'controle_especial' || s === 'receita_c1') return 'controle_especial';
+  if (s === 'odonto') return 'odonto';
+  return 'comum';
+}
+
+function validarAlertaDataEmissaoCaptura(forcarExibir = false) {
+  const tipo = document.getElementById('pr-tipo')?.value || 'comum';
+  const input = document.getElementById('pr-data-emissao');
+  const alerta = document.getElementById('pr-data-alerta');
+  if (!input || !alerta) return true;
+
+  if (tipo === 'sisreg') {
+    input.classList.remove('pr-input-alerta-data');
+    alerta.style.display = 'none';
+    return true;
+  }
+
+  const val = input.value.trim();
+  const calc = window.ReceitasCalculo;
+  const valida = calc ? Boolean(calc.parseDataBR(val)) : /^\d{2}\/\d{2}\/\d{4}$/.test(val);
+  const temConteudoReceita = _previaAnexosCaptura.length > 0 ||
+    Boolean(document.getElementById('pr-medicamentos')?.value.trim()) ||
+    _previaItensCaptura.length > 0;
+  const mostrar = !valida && (_previaDataIlegivel || forcarExibir || (temConteudoReceita && val.length > 0) || (_previaAnexosCaptura.length > 0 && !val));
+
+  input.classList.toggle('pr-input-alerta-data', mostrar);
+  alerta.style.display = mostrar ? 'block' : 'none';
+  if (valida) _previaDataIlegivel = false;
+  return valida;
+}
+
+function sincronizarItensCapturaComTextos(forcarReleitura = false) {
+  const calc = window.ReceitasCalculo;
+  if (!calc) return;
+  const medsTxt = document.getElementById('pr-medicamentos')?.value.trim() || '';
+  const obsTxt = document.getElementById('pr-observacoes')?.value.trim() || '';
+  const dataEm = document.getElementById('pr-data-emissao')?.value.trim() || '';
+  if (_previaItensCaptura.length === 0 || forcarReleitura) {
+    const posTexto = _previaDadosExtrasAtual?.medicamentos_posologia || '';
+    const extraidos = calc.normalizarItensMedicamentos(null, {
+      medicamentosTexto: medsTxt,
+      textoPosologia: posTexto,
+      observacoes: obsTxt,
+      dataEmissao: dataEm
+    });
+    if (extraidos.length > 0 || forcarReleitura) {
+      _previaItensCaptura = extraidos;
+    }
+  }
+}
+
+function renderEditorItensMedicamentosCaptura() {
+  const sec = document.getElementById('pr-itens-meds-section');
+  const cont = document.getElementById('pr-itens-meds-container');
+  if (!cont || !sec) return;
+  const tipo = document.getElementById('pr-tipo')?.value || 'comum';
+  sec.style.display = tipo === 'sisreg' ? 'none' : 'block';
+  if (tipo === 'sisreg') {
+    cont.innerHTML = '';
+    return;
+  }
+
+  if (_previaItensCaptura.length === 0) {
+    cont.innerHTML = '<div style="font-size:11.5px;color:#64748b;font-weight:700;padding:6px 8px;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:8px;">Nenhum medicamento detalhado ainda. Preencha acima ou clique em "+ Adicionar Medicamento" para informar turnos (ex.: 1+0+1), quantidade (ex.: 30+30) e regime.</div>';
+    return;
+  }
+
+  cont.innerHTML = _previaItensCaptura.map((it, idx) => `
+    <div class="pr-med-editor-card">
+      <div class="pr-med-editor-top">
+        <input type="text" value="${escSafe(it.medicamento || '')}" placeholder="Nome e dosagem do medicamento" onchange="atualizarItemMedicamentoCaptura(${idx}, 'medicamento', this.value)">
+        <button type="button" class="btn btn-danger btn-sm" style="padding:4px 8px;min-height:30px;font-size:11px;" onclick="removerItemMedicamentoCaptura(${idx})" title="Remover medicamento">✕</button>
+      </div>
+      <div class="pr-med-editor-grid">
+        <div class="form-group" style="margin:0;">
+          <label>Regime</label>
+          <select onchange="atualizarItemMedicamentoCaptura(${idx}, 'tipo_uso', this.value)">
+            <option value="definido"${it.tipo_uso !== 'continuo' ? ' selected' : ''}>Prazo Definido</option>
+            <option value="continuo"${it.tipo_uso === 'continuo' ? ' selected' : ''}>Uso Contínuo (6m)</option>
+          </select>
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label>Doses / dia</label>
+          <input type="text" value="${it.doses_por_dia ?? ''}" placeholder="Ex: 2 ou 1+0+1" onchange="atualizarItemMedicamentoCaptura(${idx}, 'doses_por_dia', this.value)">
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label>Qtd Total</label>
+          <input type="text" value="${it.quantidade_total ?? ''}" placeholder="Ex: 60 ou 30+30" onchange="atualizarItemMedicamentoCaptura(${idx}, 'quantidade_total', this.value)">
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label>Cota / mês</label>
+          <input type="text" value="${it.cota_mensal ?? ''}" placeholder="Ex: 30" onchange="atualizarItemMedicamentoCaptura(${idx}, 'cota_mensal', this.value)">
+        </div>
+      </div>
+    </div>
+  `).join('');
+}
+
+function adicionarItemMedicamentoCaptura() {
+  _previaItensCaptura.push({
+    id: `med_${Date.now().toString(36)}_${_previaItensCaptura.length + 1}`,
+    medicamento: '',
+    tipo_uso: 'definido',
+    doses_por_dia: null,
+    quantidade_total: null,
+    cota_mensal: null,
+    posologia_texto: null,
+    eventos: []
+  });
+  renderEditorItensMedicamentosCaptura();
+  atualizarSugestaoReceitaLocal();
+}
+
+function atualizarItemMedicamentoCaptura(idx, campo, valor) {
+  const it = _previaItensCaptura[idx];
+  if (!it) return;
+  const calc = window.ReceitasCalculo;
+  if (campo === 'medicamento') {
+    it.medicamento = String(valor || '').trim();
+    const medsNomes = _previaItensCaptura.map(x => x.medicamento).filter(Boolean).join(', ');
+    const elMed = document.getElementById('pr-medicamentos');
+    if (elMed && medsNomes) elMed.value = medsNomes;
+  } else if (campo === 'tipo_uso') {
+    it.tipo_uso = valor === 'continuo' ? 'continuo' : 'definido';
+  } else if (campo === 'doses_por_dia') {
+    const parsedTurnos = calc ? calc.extrairDoseDiariaDeTrecho(valor) : null;
+    const n = Number(String(valor || '').replace(',', '.'));
+    it.doses_por_dia = (Number.isFinite(n) && n > 0) ? n : (parsedTurnos || null);
+  } else if (campo === 'quantidade_total') {
+    const fr = calc ? calc.parseQuantidadeFracionada(`${valor} cp`) : null;
+    const n = Number(valor);
+    if (fr && fr.quantidade_total > 0) {
+      it.quantidade_total = fr.quantidade_total;
+      if (fr.cota_mensal && !it.cota_mensal) it.cota_mensal = fr.cota_mensal;
+    } else {
+      it.quantidade_total = (Number.isFinite(n) && n > 0) ? n : null;
+    }
+  } else if (campo === 'cota_mensal') {
+    const n = Number(valor);
+    it.cota_mensal = (Number.isFinite(n) && n > 0) ? n : null;
+  }
+  renderEditorItensMedicamentosCaptura();
+  atualizarSugestaoReceitaLocal();
+}
+
+function removerItemMedicamentoCaptura(idx) {
+  _previaItensCaptura.splice(idx, 1);
+  renderEditorItensMedicamentosCaptura();
+  atualizarSugestaoReceitaLocal();
+}
+
+function aoAlterarCamposReceitaCaptura() {
+  if (_previaItensCaptura.length === 0) {
+    sincronizarItensCapturaComTextos(false);
+    renderEditorItensMedicamentosCaptura();
+  }
+  validarAlertaDataEmissaoCaptura(false);
+  atualizarSugestaoReceitaLocal();
+}
+
+window.aoAlterarCamposReceitaCaptura = aoAlterarCamposReceitaCaptura;
+window.adicionarItemMedicamentoCaptura = adicionarItemMedicamentoCaptura;
+window.atualizarItemMedicamentoCaptura = atualizarItemMedicamentoCaptura;
+window.removerItemMedicamentoCaptura = removerItemMedicamentoCaptura;
+
 function limparPreviaReceitaPendente() {
   window._previaReceitaPendente = null;
   _previaAnexosCaptura = [];
   _previaDadosExtrasAtual = null;
+  _previaItensCaptura = [];
+  _previaDataIlegivel = false;
+  _previaCabecalhoDoc = '';
   atualizarBotaoPreviaReceitaRecepcao();
 }
 
@@ -350,9 +525,12 @@ function abrirModalCapturaReceita() {
     _previaAnexosCaptura = [];
   }
   _previaDadosExtrasAtual = p.dados_extras ? { ...p.dados_extras } : null;
+  _previaItensCaptura = Array.isArray(p.itens_medicamentos) ? p.itens_medicamentos.map(x => ({ ...x, eventos: [...(x.eventos || [])] })) : [];
+  _previaDataIlegivel = Boolean(p.dados_extras?.data_emissao_ilegivel);
+  _previaCabecalhoDoc = p.dados_extras?.cabecalho_documento || '';
 
   const setorAtual = document.getElementById('input-setor')?.value || '';
-  const tipoDefault = p.tipo_receita || (setorAtual === 'Odontologia' ? 'odonto' : setorAtual === 'Regulação' ? 'sisreg' : 'branca');
+  const tipoDefault = mapearTipoParaSelectCaptura(p.tipo_receita || (setorAtual === 'Odontologia' ? 'odonto' : setorAtual === 'Regulação' ? 'sisreg' : 'comum'));
 
   const extInit = p.dados_extras && typeof p.dados_extras === 'object' ? p.dados_extras : {};
   document.getElementById('pr-tipo').value = tipoDefault;
@@ -370,7 +548,10 @@ function abrirModalCapturaReceita() {
   const statusEl = document.getElementById('pr-ocr-status');
   if (statusEl) statusEl.style.display = 'none';
 
+  sincronizarItensCapturaComTextos(false);
   renderGaleriaCapturaReceita();
+  renderEditorItensMedicamentosCaptura();
+  validarAlertaDataEmissaoCaptura(false);
   atualizarSugestaoReceitaLocal();
   modal.classList.add('show');
 }
@@ -383,9 +564,12 @@ function abrirModalAnalisarReceituario(setor = 'Médico') {
 
   _previaAnexosCaptura = [];
   _previaDadosExtrasAtual = null;
+  _previaItensCaptura = [];
+  _previaDataIlegivel = false;
+  _previaCabecalhoDoc = '';
 
   const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
-  setVal('pr-tipo', setor === 'Odontologia' ? 'odonto' : 'branca');
+  setVal('pr-tipo', setor === 'Odontologia' ? 'odonto' : 'comum');
   setVal('pr-paciente-nome', '');
   setVal('pr-paciente-cns', '');
   setVal('pr-paciente-cpf', '');
@@ -401,6 +585,8 @@ function abrirModalAnalisarReceituario(setor = 'Médico') {
   if (statusEl) statusEl.style.display = 'none';
 
   renderGaleriaCapturaReceita();
+  renderEditorItensMedicamentosCaptura();
+  validarAlertaDataEmissaoCaptura(false);
   atualizarSugestaoReceitaLocal();
   modal.classList.add('show');
 }
@@ -414,7 +600,10 @@ async function abrirModalCapturaReceitaPaciente(patientId, nomePaciente, setor) 
 
   _previaAnexosCaptura = [];
   _previaDadosExtrasAtual = null;
-  document.getElementById('pr-tipo').value = setor === 'Odontologia' ? 'odonto' : setor === 'Regulação' ? 'sisreg' : 'branca';
+  _previaItensCaptura = [];
+  _previaDataIlegivel = false;
+  _previaCabecalhoDoc = '';
+  document.getElementById('pr-tipo').value = setor === 'Odontologia' ? 'odonto' : setor === 'Regulação' ? 'sisreg' : 'comum';
   document.getElementById('pr-paciente-nome').value = nomePaciente || '';
   document.getElementById('pr-paciente-cns').value = '';
   if (document.getElementById('pr-paciente-cpf')) document.getElementById('pr-paciente-cpf').value = '';
@@ -429,6 +618,8 @@ async function abrirModalCapturaReceitaPaciente(patientId, nomePaciente, setor) 
   if (statusEl) statusEl.style.display = 'none';
 
   renderGaleriaCapturaReceita();
+  renderEditorItensMedicamentosCaptura();
+  validarAlertaDataEmissaoCaptura(false);
   atualizarSugestaoReceitaLocal();
   modal.classList.add('show');
 
@@ -449,7 +640,12 @@ async function abrirModalCapturaReceitaPaciente(patientId, nomePaciente, setor) 
       }
       const extPac = p.dados_extras && typeof p.dados_extras === 'object' ? p.dados_extras : {};
       _previaDadosExtrasAtual = p.dados_extras ? { ...p.dados_extras } : null;
-      if (p.tipo_receita) document.getElementById('pr-tipo').value = p.tipo_receita;
+      _previaItensCaptura = Array.isArray(p.itens_medicamentos)
+        ? p.itens_medicamentos.map(x => ({ ...x, eventos: [...(x.eventos || [])] }))
+        : (Array.isArray(extPac.itens_posologia) ? extPac.itens_posologia.map(x => ({ ...x })) : []);
+      _previaCabecalhoDoc = extPac.cabecalho_documento || '';
+      _previaDataIlegivel = Boolean(extPac.data_emissao_ilegivel);
+      if (p.tipo_receita) document.getElementById('pr-tipo').value = mapearTipoParaSelectCaptura(p.tipo_receita_canonico || p.tipo_receita);
       document.getElementById('pr-paciente-nome').value = p.paciente_nome_ocr || nomePaciente || '';
       document.getElementById('pr-paciente-cns').value = p.paciente_cns || '';
       if (document.getElementById('pr-paciente-cpf')) document.getElementById('pr-paciente-cpf').value = extPac.paciente_cpf || '';
@@ -460,8 +656,11 @@ async function abrirModalCapturaReceitaPaciente(patientId, nomePaciente, setor) 
       document.getElementById('pr-data-emissao').value = p.data_emissao || '';
       document.getElementById('pr-medico-emitente').value = p.medico_emitente || '';
       document.getElementById('pr-observacoes').value = p.observacoes || '';
+      sincronizarItensCapturaComTextos(false);
       renderGaleriaCapturaReceita();
-      atualizarSugestaoReceitaLocal();
+      renderEditorItensMedicamentosCaptura();
+      validarAlertaDataEmissaoCaptura(false);
+      atualizarSugestaoReceitaLocal(p.classificacao || null);
     }
   } catch (_) {}
 }
@@ -663,8 +862,8 @@ function atualizarTipoGlobalPorAnexos() {
   }
   const cats = _previaAnexosCaptura.map(a => a.categoria);
   const temReceita = cats.some(c => c === 'receita_branca' || c === 'receita_azul' || c === 'odonto');
-  if (cats.includes('receita_azul')) sel.value = 'azul';
-  else if (cats.includes('odonto') && sel.value !== 'azul') sel.value = 'odonto';
+  if (cats.includes('receita_azul')) sel.value = mapearTipoParaSelectCaptura(sel.value) === 'controle_especial' ? 'controle_especial' : 'notificacao_b';
+  else if (cats.includes('odonto') && !['notificacao_b', 'controle_especial'].includes(sel.value)) sel.value = 'odonto';
   else if (cats.includes('encaminhamento') && !temReceita) sel.value = 'sisreg';
   atualizarSugestaoReceitaLocal();
 }
@@ -794,16 +993,51 @@ function mesclarOcrNoFormularioCaptura(o) {
   if (!document.getElementById('pr-observacoes')?.value.trim() && (ext.observacoes_revisada || ext.justificativa)) {
     setIfBlank('pr-observacoes', ext.observacoes_revisada || ext.justificativa);
   }
+  if (o.cabecalho_documento && !_previaCabecalhoDoc) {
+    _previaCabecalhoDoc = String(o.cabecalho_documento).trim();
+  }
+  if (o.data_emissao_ilegivel || !o.data_emissao) {
+    _previaDataIlegivel = true;
+  } else {
+    _previaDataIlegivel = false;
+  }
+
+  const selTipo = document.getElementById('pr-tipo');
+  if (selTipo && o.destino_ia !== 'sisreg') {
+    const tipoOcr = o.tipo_receita_canonico || o.tipo_receita || o.tipo_documento;
+    if (tipoOcr) selTipo.value = mapearTipoParaSelectCaptura(tipoOcr);
+  }
+
+  const novosItensOcr = Array.isArray(o.itens_medicamentos) && o.itens_medicamentos.length > 0
+    ? o.itens_medicamentos
+    : (Array.isArray(ext.itens_posologia) && ext.itens_posologia.length > 0 ? ext.itens_posologia : null);
+  if (novosItensOcr) {
+    const existentes = new Set(_previaItensCaptura.map(it => normStrPrevia(it.medicamento)));
+    novosItensOcr.forEach(it => {
+      const k = normStrPrevia(it.medicamento);
+      if (!k || existentes.has(k)) return;
+      existentes.add(k);
+      _previaItensCaptura.push({ ...it, eventos: [...(it.eventos || [])] });
+    });
+  } else {
+    sincronizarItensCapturaComTextos(false);
+  }
+
   const merged = { ...(_previaDadosExtrasAtual || {}) };
   [
     'paciente_cpf', 'paciente_rg', 'paciente_endereco', 'paciente_numero', 'paciente_complemento',
     'paciente_bairro', 'paciente_cep', 'paciente_municipio', 'paciente_uf',
     'paciente_data_nascimento', 'paciente_sexo', 'paciente_telefone', 'paciente_mae',
     'especialidade', 'tipo_vaga', 'risco', 'hipotese_diagnostica', 'cid10',
-    'codigo_solicitacao', 'observacoes_revisada', 'destino_ia'
+    'codigo_solicitacao', 'observacoes_revisada', 'destino_ia', 'cabecalho_documento', 'tipo_receita_canonico'
   ].forEach(k => {
     if (!merged[k] && ext[k]) merged[k] = ext[k];
   });
+  if (!merged.cabecalho_documento && o.cabecalho_documento) merged.cabecalho_documento = o.cabecalho_documento;
+  if (!merged.tipo_receita_canonico && o.tipo_receita_canonico) merged.tipo_receita_canonico = o.tipo_receita_canonico;
+  if (_previaDataIlegivel) merged.data_emissao_ilegivel = true;
+  else delete merged.data_emissao_ilegivel;
+  if (_previaItensCaptura.length > 0) merged.itens_posologia = _previaItensCaptura;
   if (!merged.paciente_cpf && o.paciente_cpf) merged.paciente_cpf = o.paciente_cpf;
   if (typeof ext.tem_hipertensao === 'boolean') merged.tem_hipertensao = merged.tem_hipertensao || ext.tem_hipertensao;
   if (typeof ext.tem_diabetes === 'boolean') merged.tem_diabetes = merged.tem_diabetes || ext.tem_diabetes;
@@ -826,6 +1060,8 @@ function mesclarOcrNoFormularioCaptura(o) {
     }
   }
   _previaDadosExtrasAtual = Object.values(merged).some(Boolean) ? merged : null;
+  renderEditorItensMedicamentosCaptura();
+  validarAlertaDataEmissaoCaptura(false);
 }
 
 async function processarListaImagensReceita(fileList) {
@@ -958,7 +1194,11 @@ async function executarOcrEmListaPrevia(novosAnexos) {
           anexo.categoria = cat;
           anexo.ocr = {
             destino_ia: ehSisreg ? 'sisreg' : 'receita',
-            tipo_receita: o.tipo_receita || null,
+            tipo_receita: o.tipo_receita_canonico || o.tipo_receita || null,
+            tipo_receita_canonico: o.tipo_receita_canonico || null,
+            cabecalho_documento: o.cabecalho_documento || null,
+            data_emissao_ilegivel: Boolean(o.data_emissao_ilegivel),
+            itens_medicamentos: o.itens_medicamentos || null,
             tipo_documento: cat,
             medicamento: o.medicamento || null,
             medicamentos_posologia: o.dados_extras?.medicamentos_posologia || null,
@@ -1041,9 +1281,9 @@ async function processarImagemReceitaFile(file) {
   if (file) await processarListaImagensReceita([file]);
 }
 
-function renderDecisionHeroPrevia(box, { tipo = 'branca', clfServer = null, extras = null, scrollContainerSelector = '' } = {}) {
+function renderDecisionHeroPrevia(box, { tipo = 'comum', clfServer = null, extras = null, scrollContainerSelector = '' } = {}) {
   if (!box) return;
-  const tipoNorm = tipo || 'branca';
+  const tipoNorm = tipo || 'comum';
   const dadosExtras = extras || _previaDadosExtrasAtual || {};
   const ehSisreg = tipoNorm === 'sisreg' || clfServer?.categoria_destino === 'sisreg' || dadosExtras?.destino_ia === 'sisreg';
 
@@ -1083,16 +1323,30 @@ function renderDecisionHeroPrevia(box, { tipo = 'branca', clfServer = null, extr
     return;
   }
 
-  const filaSug = clfServer?.fila_destino || (tipoNorm === 'azul' ? 'Médico' : tipoNorm === 'odonto' ? 'Odontologia' : 'Médico');
-  const validadeTxt = clfServer?.regra_validade || (tipoNorm === 'azul' ? '2 meses (Azul)' : '6 meses');
-  const tipoRotulo = tipoNorm === 'azul' ? '💊 RECEITA AZUL' : tipoNorm === 'odonto' ? '🦷 RECEITA ODONTO' : '💊 RECEITA';
+  const calc = window.ReceitasCalculo;
+  const tipoInfo = calc
+    ? calc.normalizarTipoReceita(clfServer?.tipo_receita_canonico || tipoNorm, dadosExtras?.cabecalho_documento || '')
+    : { canonico: tipoNorm, rotulo: tipoNorm };
+  const tipoCanon = clfServer?.tipo_receita_canonico || tipoInfo.canonico;
+
+  const filaSug = clfServer?.fila_destino || (
+    (tipoCanon === 'notificacao_b' || tipoCanon === 'controle_especial') ? 'Médico' : tipoInfo.eh_odonto ? 'Odontologia' : 'Médico'
+  );
+  const validadeTxt = clfServer?.regra_validade || 'Informe a data de emissão e a posologia para cálculo';
+  const tipoRotulo = tipoCanon === 'notificacao_b'
+    ? '🔵 NOTIFICAÇÃO B (LISTA B1)'
+    : tipoCanon === 'controle_especial'
+      ? '🟣 CONTROLE ESPECIAL (LISTA C1)'
+      : tipoInfo.eh_odonto
+        ? '🦷 RECEITA ODONTO'
+        : '💊 RECEITA COMUM (e-SUS)';
 
   const heroTema = filaSug === 'Enfermagem'
     ? 'pr-verdict-enfermagem'
     : filaSug === 'Odontologia'
       ? 'pr-verdict-odonto'
       : 'pr-verdict-medico';
-  const urgClass = (clfServer && clfServer.data_vencimento)
+  const urgClass = clfServer
     ? (clfServer.urgencia === 'vencida' ? 'is-vencida' : clfServer.urgencia === 'urgente' ? 'is-urgente' : '')
     : '';
   box.className = ['pr-decision-hero', heroTema, urgClass].filter(Boolean).join(' ');
@@ -1105,12 +1359,16 @@ function renderDecisionHeroPrevia(box, { tipo = 'branca', clfServer = null, extr
 
   let statusPill = `<span class="pr-verdict-status-pill pr-status-info">🎯 Setor: ${escSafe(filaSug)}</span>`;
   let validadeCardCls = 'pr-verdict-card--info';
-  let vencimentoHtml = `<div class="pr-vc-value">Setor sugerido: ${escSafe(filaSug)}</div><div class="pr-vc-sub">Validade padrão: ${escSafe(validadeTxt)}</div>`;
+  let vencimentoHtml = `<div class="pr-vc-value">Setor sugerido: ${escSafe(filaSug)}</div><div class="pr-vc-sub">${escSafe(validadeTxt)}</div>`;
 
-  if (clfServer && clfServer.data_vencimento) {
+  if (clfServer && clfServer.exige_confirmacao_data) {
+    statusPill = '<span class="pr-verdict-status-pill pr-status-urgente">⚠️ Confirmar Data de Emissão</span>';
+    validadeCardCls = 'pr-verdict-card--warn';
+    vencimentoHtml = `<div class="pr-vc-value" style="font-size:15px;color:#92400e;">Data em branco ou ilegível</div><div class="pr-vc-sub">Preencha DD/MM/AAAA para calcular a validade (${escSafe(validadeTxt)}).</div>`;
+  } else if (clfServer && clfServer.data_vencimento) {
     const urgMap = {
-      vencida: { cls: 'pr-status-vencida', cardCls: 'pr-verdict-card--danger', txt: '🔴 Receita Vencida', color: '#991b1b' },
-      urgente: { cls: 'pr-status-urgente', cardCls: 'pr-verdict-card--warn', txt: `🟠 Vence em ${clfServer.dias_restantes}d`, color: '#92400e' },
+      vencida: { cls: 'pr-status-vencida', cardCls: 'pr-verdict-card--danger', txt: '🔴 Vencida / Concluída', color: '#991b1b' },
+      urgente: { cls: 'pr-status-urgente', cardCls: 'pr-verdict-card--warn', txt: `🟠 Próx. Vencimento (${clfServer.dias_restantes}d)`, color: '#92400e' },
       normal: { cls: 'pr-status-normal', cardCls: 'pr-verdict-card--ok', txt: `🟢 Válida (${clfServer.dias_restantes}d)`, color: '#166534' }
     };
     const u = urgMap[clfServer.urgencia] || { cls: 'pr-status-info', cardCls: 'pr-verdict-card--info', txt: '', color: '#0f172a' };
@@ -1118,7 +1376,7 @@ function renderDecisionHeroPrevia(box, { tipo = 'branca', clfServer = null, extr
       ? `<span class="pr-verdict-status-pill ${u.cls}">${escSafe(u.txt)}</span>`
       : `<span class="pr-verdict-status-pill pr-status-info">🎯 Setor: ${escSafe(filaSug)}</span>`;
     validadeCardCls = u.cardCls;
-    vencimentoHtml = `<div class="pr-vc-value" style="font-size:17px;color:${u.color};">Vencimento: ${escSafe(clfServer.data_vencimento)}</div><div class="pr-vc-sub">Validade: ${escSafe(validadeTxt)}</div>`;
+    vencimentoHtml = `<div class="pr-vc-value" style="font-size:17px;color:${u.color};">Vencimento: ${escSafe(clfServer.data_vencimento)}</div><div class="pr-vc-sub">${escSafe(validadeTxt)}</div>`;
     box.dataset.dataVenc = clfServer.data_vencimento;
     box.dataset.diasRest = clfServer.dias_restantes ?? '';
     box.dataset.urgencia = clfServer.urgencia || 'normal';
@@ -1133,15 +1391,20 @@ function renderDecisionHeroPrevia(box, { tipo = 'branca', clfServer = null, extr
     : '';
   const motivoHtml = clfServer?.motivo_profissional
     ? `<div class="pr-vc-value" style="font-size:14px;">${escSafe(clfServer.motivo_profissional)}</div>`
-    : (!perfil?.label ? `<div class="pr-vc-sub">Classificação aplicada pelo tipo de documento (${escSafe(filaSug)}).</div>` : '');
+    : (!perfil?.label ? `<div class="pr-vc-sub">Classificação aplicada: ${escSafe(tipoInfo.rotulo || filaSug)}.</div>` : '');
 
+  const temFalta = Boolean(clfServer?.tem_falta_f);
   const saldo = clfServer?.saldo_comprimidos;
-  const saldoCardCls = saldo?.resumo
-    ? (saldo.ainda_tem ? 'pr-verdict-card--ok' : 'pr-verdict-card--danger')
-    : 'pr-verdict-card--info';
-  const saldoHtml = saldo?.resumo
-    ? `<div class="pr-vc-label">💊 Saldo de Comprimidos</div><div class="pr-vc-value" style="color:${saldo.ainda_tem ? '#166534' : '#991b1b'};">${escSafe(saldo.resumo)}</div>`
-    : `<div class="pr-vc-label">🎯 Direcionamento</div><div class="pr-vc-value">${escSafe(filaSug)}</div><div class="pr-vc-sub">Confira a data de emissão ao lado para cálculo exato de validade e saldo.</div>`;
+  const saldoCardCls = temFalta
+    ? 'pr-verdict-card--warn'
+    : (saldo?.resumo
+      ? (saldo.ainda_tem ? 'pr-verdict-card--ok' : 'pr-verdict-card--danger')
+      : 'pr-verdict-card--info');
+  const saldoHtml = temFalta
+    ? `<div class="pr-vc-label">⚠️ Falta na Unidade ("F")</div><div class="pr-vc-value" style="color:#92400e;">Liberado p/ retirada em outra farmácia da rede do Recife</div><div class="pr-vc-sub">${escSafe(saldo?.resumo || 'Não abate saldo nem inicia ciclo de 30 dias.')}</div>`
+    : (saldo?.resumo
+      ? `<div class="pr-vc-label">💊 Saldo &amp; Ciclos</div><div class="pr-vc-value" style="color:${saldo.ainda_tem ? '#166534' : '#991b1b'};">${escSafe(saldo.resumo)}</div>`
+      : `<div class="pr-vc-label">🎯 Direcionamento</div><div class="pr-vc-value">${escSafe(filaSug)}</div><div class="pr-vc-sub">Informe data de emissão e quantidade/posologia para calcular saldo.</div>`);
 
   box.innerHTML = `
     <div class="pr-verdict-head">
@@ -1177,17 +1440,40 @@ function renderDecisionHeroPrevia(box, { tipo = 'branca', clfServer = null, extr
 function atualizarSugestaoReceitaLocal(clfServer) {
   const box = document.getElementById('pr-sugestao-box');
   if (!box) return;
-  const tipo = document.getElementById('pr-tipo')?.value || 'branca';
+  const tipo = document.getElementById('pr-tipo')?.value || 'comum';
+  let clfFinal = clfServer || null;
+
+  if (!clfFinal && tipo !== 'sisreg' && window.ReceitasCalculo) {
+    const medsTxt = document.getElementById('pr-medicamentos')?.value.trim() || '';
+    const obsTxt = document.getElementById('pr-observacoes')?.value.trim() || '';
+    const dataEm = document.getElementById('pr-data-emissao')?.value.trim() || '';
+    const av = window.ReceitasCalculo.avaliarReceitaUnificada({
+      tipo_receita: tipo,
+      cabecalho_documento: _previaCabecalhoDoc,
+      medicamentos: medsTxt,
+      texto_posologia: _previaDadosExtrasAtual?.medicamentos_posologia || '',
+      observacoes: obsTxt,
+      data_emissao: dataEm,
+      data_emissao_ilegivel: _previaDataIlegivel,
+      itens_medicamentos: _previaItensCaptura.length > 0 ? _previaItensCaptura : null
+    });
+    clfFinal = {
+      ...av,
+      categoria_destino: 'receita',
+      fila_destino: (av.eh_controlado ? 'Médico' : av.eh_odonto ? 'Odontologia' : 'Médico')
+    };
+  }
+
   renderDecisionHeroPrevia(box, {
     tipo,
-    clfServer,
+    clfServer: clfFinal,
     extras: _previaDadosExtrasAtual,
     scrollContainerSelector: '#modal-captura-receita .previa-modal-body'
   });
 }
 
 async function confirmarPreviaReceitaRecepcao(aplicarSetorSugerido = false) {
-  const tipo_receita = document.getElementById('pr-tipo')?.value || 'branca';
+  const tipo_receita = document.getElementById('pr-tipo')?.value || 'comum';
   const paciente_nome_ocr = document.getElementById('pr-paciente-nome')?.value.trim() || '';
   const paciente_cns = document.getElementById('pr-paciente-cns')?.value.trim() || '';
   const paciente_cpf = document.getElementById('pr-paciente-cpf')?.value.trim() || '';
@@ -1199,12 +1485,29 @@ async function confirmarPreviaReceitaRecepcao(aplicarSetorSugerido = false) {
   const medico_emitente = document.getElementById('pr-medico-emitente')?.value.trim() || '';
   const observacoes = document.getElementById('pr-observacoes')?.value.trim() || '';
   const box = document.getElementById('pr-sugestao-box');
-  const fila_sugerida = box?.dataset?.filaSugerida || (tipo_receita === 'sisreg' ? 'Regulação' : tipo_receita === 'azul' ? 'Médico' : tipo_receita === 'odonto' ? 'Odontologia' : 'Médico');
+  const ehControlado = tipo_receita === 'notificacao_b' || tipo_receita === 'controle_especial' || tipo_receita === 'azul';
+  const fila_sugerida = box?.dataset?.filaSugerida || (tipo_receita === 'sisreg' ? 'Regulação' : ehControlado ? 'Médico' : tipo_receita === 'odonto' ? 'Odontologia' : 'Médico');
 
   if (_previaAnexosCaptura.length === 0 && !medicamentos && !paciente_nome_ocr && !observacoes) {
     showToast('Anexe ao menos um arquivo (foto/PDF) ou informe os dados da prévia!', true);
     return;
   }
+
+  // Exige preenchimento / confirmação manual da Data de Emissão em receitas medicamentosas
+  if (tipo_receita !== 'sisreg') {
+    const dataValida = window.ReceitasCalculo
+      ? Boolean(window.ReceitasCalculo.parseDataBR(data_emissao))
+      : /^\d{2}\/\d{2}\/\d{4}$/.test(data_emissao);
+    if (!dataValida) {
+      validarAlertaDataEmissaoCaptura(true);
+      document.getElementById('pr-data-emissao')?.focus();
+      showToast('⚠️ Confirme a Data de Emissão (DD/MM/AAAA) antes de concluir o cadastro da receita!', true);
+      return;
+    }
+  }
+
+  sincronizarItensCapturaComTextos(false);
+  const itensValidos = _previaItensCaptura.filter(it => it && (it.medicamento || it.posologia_texto));
 
   const dadosExtrasFinal = { ...(_previaDadosExtrasAtual || {}) };
   if (paciente_cpf) dadosExtrasFinal.paciente_cpf = paciente_cpf;
@@ -1212,10 +1515,14 @@ async function confirmarPreviaReceitaRecepcao(aplicarSetorSugerido = false) {
   if (paciente_telefone) dadosExtrasFinal.paciente_telefone = paciente_telefone;
   if (paciente_cep) dadosExtrasFinal.paciente_cep = paciente_cep;
   if (paciente_bairro) dadosExtrasFinal.paciente_bairro = paciente_bairro;
+  if (_previaCabecalhoDoc) dadosExtrasFinal.cabecalho_documento = _previaCabecalhoDoc;
+  delete dadosExtrasFinal.data_emissao_ilegivel;
+  if (itensValidos.length > 0) dadosExtrasFinal.itens_posologia = itensValidos;
   const temDadosExtras = Object.values(dadosExtrasFinal).some(v => v !== null && v !== undefined && v !== '');
 
   const payload = {
     tipo_receita,
+    cabecalho_documento: _previaCabecalhoDoc || null,
     paciente_nome_ocr: paciente_nome_ocr || null,
     paciente_cns: paciente_cns || null,
     medicamentos: medicamentos || null,
@@ -1225,6 +1532,7 @@ async function confirmarPreviaReceitaRecepcao(aplicarSetorSugerido = false) {
     fila_sugerida,
     imagem_base64: _previaAnexosCaptura[0]?.imagem_base64 || null,
     anexos: _previaAnexosCaptura.map(a => ({ ...a })),
+    itens_medicamentos: itensValidos,
     dados_extras: temDadosExtras ? dadosExtrasFinal : null
   };
 
@@ -1299,25 +1607,37 @@ function renderPreviaReceitaBadgeLinha(p) {
   const temPdf = meta.some(m => m?.mime_type === 'application/pdf');
   const ehReg = pr.tipo_receita === 'sisreg' || p.setor === 'Regulação' || pr.dados_extras?.destino_ia === 'sisreg' || (!pr.medicamentos && temEnc);
 
+  const tipoCanon = pr.tipo_receita_canonico || pr.tipo_receita;
   const tipoBadge = ehReg
     ? '<span class="previa-pill previa-pill-enc">📋 Prévia SISREG</span>'
-    : pr.tipo_receita === 'azul'
-      ? '<span class="previa-pill previa-pill-azul">🔵 Receita Azul</span>'
-      : pr.tipo_receita === 'odonto'
-        ? '<span class="previa-pill previa-pill-odonto">🦷 Receita Odonto</span>'
-        : '<span class="previa-pill previa-pill-branca">⚪ Receita Branca</span>';
+    : (tipoCanon === 'notificacao_b' || tipoCanon === 'azul')
+      ? '<span class="previa-pill previa-pill-azul">🔵 Notif. B (B1)</span>'
+      : tipoCanon === 'controle_especial'
+        ? '<span class="previa-pill previa-pill-azul">🟣 Controle C1</span>'
+        : tipoCanon === 'odonto'
+          ? '<span class="previa-pill previa-pill-odonto">🦷 Receita Odonto</span>'
+          : '<span class="previa-pill previa-pill-branca">⚪ Receita Comum</span>';
 
   let urgBadge = '';
   if (!ehReg) {
     if (pr.urgencia === 'vencida') {
-      urgBadge = '<span class="previa-pill previa-pill-vencida">🔴 Vencida</span>';
+      urgBadge = '<span class="previa-pill previa-pill-vencida">🔴 Vencida / Concluída</span>';
     } else if (pr.urgencia === 'urgente') {
       const dTxt = pr.dias_restantes !== null && pr.dias_restantes !== undefined ? `${pr.dias_restantes}d` : 'logo';
       urgBadge = `<span class="previa-pill previa-pill-urgente">🟠 Vence em ${dTxt}</span>`;
     } else if (pr.data_vencimento) {
       urgBadge = `<span class="previa-pill previa-pill-ok">🟢 Válida até ${escSafe(pr.data_vencimento)}</span>`;
+    } else if (pr.exige_confirmacao_data) {
+      urgBadge = '<span class="previa-pill previa-pill-urgente">⚠️ Confirmar Data</span>';
     }
   }
+
+  const faltaBadge = (!ehReg && pr.tem_falta_f)
+    ? '<span class="previa-pill previa-pill-falta">⚠️ Falta ("F") - Retirar na Rede</span>'
+    : '';
+  const cicloBadge = (!ehReg && !pr.tem_falta_f && pr.tem_aguardando_ciclo)
+    ? '<span class="previa-pill previa-pill-ciclo">⏳ Aguardando Ciclo (30 dias)</span>'
+    : '';
 
   const qtd = Number(pr.qtd_anexos) || meta.length || (pr.tem_imagem ? 1 : 0);
   const anexosBadge = qtd > 1
@@ -1332,12 +1652,15 @@ function renderPreviaReceitaBadgeLinha(p) {
     : '';
 
   const textoResumo = pr.medicamentos || pr.dados_extras?.especialidade || '';
+  const saldoLinha = (!ehReg && pr.saldo_comprimidos?.resumo)
+    ? ` · ${pr.saldo_comprimidos.resumo}`
+    : '';
   const iconeResumo = pr.medicamentos ? '💊' : '📋';
-  const medPreview = textoResumo
-    ? `<div class="previa-med-resumo">${iconeResumo} ${escSafe(String(textoResumo).slice(0, 90))}${String(textoResumo).length > 90 ? '...' : ''}</div>`
+  const medPreview = (textoResumo || saldoLinha)
+    ? `<div class="previa-med-resumo">${iconeResumo} ${escSafe(String(textoResumo).slice(0, 75))}${String(textoResumo).length > 75 ? '...' : ''}${escSafe(saldoLinha)}</div>`
     : '';
 
-  return `<div class="previa-row-box">${tipoBadge}${urgBadge}${pdfBadge}${anexosBadge}${encBadge}${exmBadge}${revBadge}${medPreview}</div>`;
+  return `<div class="previa-row-box">${tipoBadge}${urgBadge}${faltaBadge}${cicloBadge}${pdfBadge}${anexosBadge}${encBadge}${exmBadge}${revBadge}${medPreview}</div>`;
 }
 
 function renderBotaoPreviaReceitaLinha(p, setor) {
@@ -1607,17 +1930,20 @@ async function abrirModalVerPreviaReceita(patientId, nomePaciente, setor) {
         contatoRow.style.display = 'none';
       }
     }
-    document.getElementById('vp-tipo').textContent = pr.tipo_receita === 'sisreg'
+    const tipoCanonVp = pr.tipo_receita_canonico || pr.tipo_receita;
+    document.getElementById('vp-tipo').textContent = tipoCanonVp === 'sisreg'
       ? '📋 SISREG / Encaminhamento'
-      : pr.tipo_receita === 'azul'
-        ? '🔵 Azul (Controle Especial)'
-        : pr.tipo_receita === 'odonto'
-          ? '🦷 Odontológica'
-          : '⚪ Branca (PEC)';
+      : (tipoCanonVp === 'notificacao_b' || tipoCanonVp === 'azul')
+        ? '🔵 Notificação de Receita B (Lista B1)'
+        : tipoCanonVp === 'controle_especial'
+          ? '🟣 Controle Especial (Lista C1)'
+          : tipoCanonVp === 'odonto'
+            ? '🦷 Odontológica'
+            : '⚪ Receita Comum (e-SUS)';
     document.getElementById('vp-emissao').textContent = pr.data_emissao || 'Não informada';
     document.getElementById('vp-vencimento').textContent = pr.data_vencimento
       ? `${pr.data_vencimento}${pr.dias_restantes !== null && pr.dias_restantes !== undefined ? ` (${pr.dias_restantes < 0 ? 'Vencida' : pr.dias_restantes + ' dias'})` : ''}`
-      : '—';
+      : 'Confirmar data/posologia';
     document.getElementById('vp-medico').textContent = pr.medico_emitente || 'Não informado';
     document.getElementById('vp-medicamentos').textContent = pr.medicamentos || pr.dados_extras?.especialidade || 'Nenhum item extraído';
     document.getElementById('vp-obs').textContent = pr.observacoes || pr.dados_extras?.justificativa || 'Sem observações';
@@ -1636,13 +1962,14 @@ async function abrirModalVerPreviaReceita(patientId, nomePaciente, setor) {
         urgencia: pr.urgencia || 'normal'
       };
       renderDecisionHeroPrevia(heroVpEl, {
-        tipo: pr.tipo_receita || 'branca',
+        tipo: pr.tipo_receita_canonico || pr.tipo_receita || 'comum',
         clfServer: clfFallback,
         extras: pr.dados_extras || {},
         scrollContainerSelector: '#modal-ver-previa-receita .previa-modal-body'
       });
     }
 
+    renderControleMedicamentosModal(pr);
     renderFotoAtivaPreviaModal();
 
     const btnRev = document.getElementById('vp-btn-revisar');
@@ -1662,6 +1989,227 @@ function fecharModalVerPreviaReceita() {
   revogarVpPdfBlobUrl();
   _previaModalPacienteId = null;
 }
+
+function renderControleMedicamentosModal(pr) {
+  const box = document.getElementById('vp-medicamentos-controle');
+  if (!box) return;
+  const ehSisreg = pr?.tipo_receita === 'sisreg' || pr?.classificacao?.categoria_destino === 'sisreg' || pr?.dados_extras?.destino_ia === 'sisreg';
+  const itens = Array.isArray(pr?.classificacao?.itens_avaliados) ? pr.classificacao.itens_avaliados : [];
+
+  if (ehSisreg || itens.length === 0) {
+    box.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }
+
+  box.style.display = 'flex';
+  const calc = window.ReceitasCalculo;
+  const hojeBR = calc ? calc.getDataHojeRecifeBR() : '';
+  const pid = Number(_previaModalPacienteId || pr?.patient_id || 0);
+
+  const cardsHtml = itens.map((it, idx) => {
+    const medId = String(it.id || `med_${idx + 1}`);
+    const medIdSafe = escSafe(medId);
+    const badgeMap = {
+      entregue_ciclo_ativo: { badge: 'vp-med-badge--ativo', card: 'is-ativo' },
+      falta_f: { badge: 'vp-med-badge--falta', card: 'is-falta' },
+      aguardando_ciclo: { badge: 'vp-med-badge--ciclo', card: 'is-ciclo' },
+      vencida_concluida: { badge: 'vp-med-badge--vencida', card: 'is-vencida' },
+      pronto_retirada: { badge: 'vp-med-badge--pronto', card: '' }
+    };
+    const st = badgeMap[it.status_dispensacao] || badgeMap.pronto_retirada;
+
+    const saldoRetirarTxt = it.saldo_a_retirar !== null && it.saldo_a_retirar !== undefined
+      ? `${it.saldo_a_retirar} cp`
+      : (it.quantidade_total ? `${it.quantidade_total} cp` : 'Informar qtd.');
+    const ciclosSub = it.ciclos_totais
+      ? `${it.ciclos_restantes ?? 0}/${it.ciclos_totais} ciclo(s) rest.`
+      : (it.total_entregue > 0 ? `${it.total_entregue} entregues` : 'Nenhuma retirada');
+
+    const emCasaVal = (it.ultima_retirada && it.saldo_em_casa_hoje !== null && it.saldo_em_casa_hoje !== undefined)
+      ? `${it.saldo_em_casa_hoje} cp`
+      : (it.ultima_retirada ? 'Informar doses/dia' : '0 cp');
+    const emCasaSub = it.data_termino_em_casa
+      ? `Termina em ${it.data_termino_em_casa}`
+      : (it.ultima_retirada ? `Retirado ${it.ultima_retirada.quantidade} em ${it.ultima_retirada.data}` : 'Sem retirada efetiva');
+
+    let proxDataTxt = 'Disponível agora';
+    let proxSub = it.data_vencimento ? `Validade até ${it.data_vencimento}` : 'Sem prazo calculado';
+    if (it.vencida) {
+      proxDataTxt = 'Bloqueada (Vencida)';
+      proxSub = it.regra_validade || 'Prazo expirado';
+    } else if (it.status_dispensacao === 'falta_f') {
+      proxDataTxt = 'Liberada na Rede';
+      proxSub = 'Sem espera de 30 dias ("F")';
+    } else if (it.proxima_data_retirada) {
+      proxDataTxt = it.proxima_data_retirada;
+      proxSub = it.dias_para_proxima_retirada > 0
+        ? `Faltam ${it.dias_para_proxima_retirada} dia(s)`
+        : 'Ciclo de 30d liberado!';
+    } else if (it.data_limite_primeira_retirada && !it.ultima_retirada) {
+      proxDataTxt = `Até ${it.data_limite_primeira_retirada}`;
+      proxSub = 'Prazo 1ª retirada (30d)';
+    }
+
+    const sugestaoQtd = it.cota_mensal || (it.saldo_a_retirar > 0 ? it.saldo_a_retirar : it.quantidade_total) || 30;
+    const histEventos = Array.isArray(it.eventos) ? it.eventos : [];
+    const histHtml = histEventos.length > 0
+      ? `<div class="vp-med-history-list">${histEventos.map(ev => {
+          const evTxt = ev.tipo === 'falta_f'
+            ? `⚠️ Falta ("F") em ${ev.data} · ${ev.unidade || 'USF'}`
+            : `✅ Retirada: ${ev.quantidade} cp em ${ev.data} · ${ev.unidade || 'Farmácia SUS'}`;
+          return `<div class="vp-med-history-item">
+            <span>${escSafe(evTxt)}</span>
+            <button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px;min-height:22px;font-size:10px;" onclick="excluirEventoMedPrevia(${pid},'${medIdSafe}','${escSafe(ev.id)}')" title="Desfazer lançamento">↩️</button>
+          </div>`;
+        }).join('')}</div>`
+      : '';
+
+    return `<div class="vp-med-card ${st.card}">
+      <div class="vp-med-head">
+        <div>
+          <div class="vp-med-nome">${escSafe(it.medicamento || 'Medicamento')}</div>
+          <div class="vp-med-sub">${it.tipo_uso === 'continuo' ? '🔄 Uso Contínuo (6m)' : '📅 Prazo Definido'}${it.doses_por_dia ? ` · ${it.doses_por_dia}/dia` : ''}${it.regra_validade ? ` · ${escSafe(it.regra_validade)}` : ''}</div>
+        </div>
+        <span class="vp-med-badge ${st.badge}">${escSafe(it.badge_label || 'Disponível')}</span>
+      </div>
+      ${it.alerta_rede ? `<div class="vp-med-alerta-rede">🚨 ${escSafe(it.alerta_rede)}</div>` : ''}
+      <div class="vp-med-metrics">
+        <div class="vp-med-metric">
+          <div class="vp-med-metric-lbl">Saldo a Retirar</div>
+          <div class="vp-med-metric-val">${escSafe(saldoRetirarTxt)}</div>
+          <div class="vp-med-metric-sub">${escSafe(ciclosSub)}</div>
+        </div>
+        <div class="vp-med-metric">
+          <div class="vp-med-metric-lbl">Em Casa Hoje</div>
+          <div class="vp-med-metric-val">${escSafe(emCasaVal)}</div>
+          <div class="vp-med-metric-sub">${escSafe(emCasaSub)}</div>
+        </div>
+        <div class="vp-med-metric">
+          <div class="vp-med-metric-lbl">Próxima Retirada</div>
+          <div class="vp-med-metric-val">${escSafe(proxDataTxt)}</div>
+          <div class="vp-med-metric-sub">${escSafe(proxSub)}</div>
+        </div>
+      </div>
+      <div class="vp-med-actions">
+        <button type="button" class="vp-med-btn vp-med-btn--retirada" ${it.vencida ? 'disabled' : ''} onclick="abrirFormEventoMedPrevia('${medIdSafe}','retirada')">✅ Registrar Retirada</button>
+        <button type="button" class="vp-med-btn vp-med-btn--falta" ${it.vencida ? 'disabled' : ''} onclick="abrirFormEventoMedPrevia('${medIdSafe}','falta_f')">⚠️ Registrar Falta (F)</button>
+      </div>
+      <div id="vp-ev-form-${medIdSafe}" class="vp-med-event-form" data-tipo="retirada">
+        <div style="font-size:11.5px;font-weight:900;color:#1e3a8a;" id="vp-ev-titulo-${medIdSafe}">Registrar Retirada</div>
+        <div class="vp-med-event-grid">
+          <input type="text" id="vp-ev-data-${medIdSafe}" value="${escSafe(hojeBR)}" placeholder="DD/MM/AAAA" title="Data (DD/MM/AAAA)">
+          <input type="number" id="vp-ev-qtd-${medIdSafe}" value="${escSafe(String(sugestaoQtd))}" min="1" placeholder="Qtd cp" title="Quantidade entregue">
+          <input type="text" id="vp-ev-unid-${medIdSafe}" value="USF Chico Mendes" placeholder="Unidade / Farmácia da rede" title="Unidade da Rede Recife">
+        </div>
+        <div style="display:flex;gap:6px;justify-content:flex-end;">
+          <button type="button" class="btn btn-outline btn-sm" style="min-height:28px;padding:3px 9px;font-size:11px;" onclick="document.getElementById('vp-ev-form-${medIdSafe}').classList.remove('show')">Cancelar</button>
+          <button type="button" class="btn btn-primary btn-sm" style="min-height:28px;padding:3px 10px;font-size:11px;" onclick="salvarEventoMedPrevia(${pid},'${medIdSafe}')">💾 Confirmar</button>
+        </div>
+      </div>
+      ${histHtml}
+    </div>`;
+  }).join('');
+
+  box.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+      <span style="font-size:11.5px;font-weight:900;color:#1e40af;text-transform:uppercase;">💊 Dispensação, Falta ("F") &amp; Saldos por Medicamento</span>
+      <span style="font-size:11px;font-weight:700;color:#475569;">Ciclo 30/30d · Rede Recife</span>
+    </div>
+    ${cardsHtml}
+  `;
+}
+
+function abrirFormEventoMedPrevia(medId, tipo) {
+  const form = document.getElementById(`vp-ev-form-${medId}`);
+  if (!form) return;
+  form.dataset.tipo = tipo;
+  const tit = document.getElementById(`vp-ev-titulo-${medId}`);
+  const qtdEl = document.getElementById(`vp-ev-qtd-${medId}`);
+  const unidEl = document.getElementById(`vp-ev-unid-${medId}`);
+  if (tipo === 'falta_f') {
+    if (tit) tit.textContent = '⚠️ Registrar Falta na Unidade ("F") — Libera na Rede do Recife';
+    if (qtdEl) qtdEl.style.display = 'none';
+    if (unidEl) unidEl.value = 'USF Chico Mendes (Em Falta)';
+  } else {
+    if (tit) tit.textContent = '✅ Registrar Retirada Efetiva (Ciclo 30 dias)';
+    if (qtdEl) qtdEl.style.display = '';
+    if (unidEl && unidEl.value.includes('Em Falta')) unidEl.value = 'Outra Farmácia da Rede Recife';
+  }
+  form.classList.add('show');
+}
+
+async function salvarEventoMedPrevia(patientId, medId) {
+  const form = document.getElementById(`vp-ev-form-${medId}`);
+  const tipo = form?.dataset?.tipo || 'retirada';
+  const data = document.getElementById(`vp-ev-data-${medId}`)?.value.trim() || '';
+  const qtd = Number(document.getElementById(`vp-ev-qtd-${medId}`)?.value || 0);
+  const unidade = document.getElementById(`vp-ev-unid-${medId}`)?.value.trim() || '';
+
+  try {
+    const r = await fetch(`${API_URL}/patients/${patientId}/previa-receita/medicamentos/${encodeURIComponent(medId)}/evento`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tipo, data, quantidade: tipo === 'falta_f' ? 0 : qtd, unidade })
+    });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      showToast(out.error || 'Erro ao registrar movimentação do medicamento.', true);
+      return;
+    }
+    const pr = out.previa;
+    if (window._previaModalDadosAtuais) {
+      window._previaModalDadosAtuais.previa = pr;
+    }
+    renderControleMedicamentosModal(pr);
+    const heroVpEl = document.getElementById('vp-scan-result-hero');
+    if (heroVpEl && pr?.classificacao) {
+      renderDecisionHeroPrevia(heroVpEl, {
+        tipo: pr.tipo_receita_canonico || pr.tipo_receita || 'comum',
+        clfServer: pr.classificacao,
+        extras: pr.dados_extras || {}
+      });
+    }
+    showToast(tipo === 'falta_f'
+      ? '⚠️ Falta ("F") registrada — liberado para retirada em outra farmácia da rede!'
+      : '✅ Retirada registrada e saldos atualizados!');
+    if (typeof loadQueues === 'function') await loadQueues();
+  } catch (_) {
+    showToast('Erro de conexão ao salvar movimentação.', true);
+  }
+}
+
+async function excluirEventoMedPrevia(patientId, medId, eventoId) {
+  try {
+    const r = await fetch(`${API_URL}/patients/${patientId}/previa-receita/medicamentos/${encodeURIComponent(medId)}/evento/${encodeURIComponent(eventoId)}`, {
+      method: 'DELETE'
+    });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      showToast(out.error || 'Erro ao remover evento.', true);
+      return;
+    }
+    const pr = out.previa;
+    if (window._previaModalDadosAtuais) window._previaModalDadosAtuais.previa = pr;
+    renderControleMedicamentosModal(pr);
+    const heroVpEl = document.getElementById('vp-scan-result-hero');
+    if (heroVpEl && pr?.classificacao) {
+      renderDecisionHeroPrevia(heroVpEl, {
+        tipo: pr.tipo_receita_canonico || pr.tipo_receita || 'comum',
+        clfServer: pr.classificacao,
+        extras: pr.dados_extras || {}
+      });
+    }
+    showToast('↩️ Movimentação removida e saldos recalculados.');
+    if (typeof loadQueues === 'function') await loadQueues();
+  } catch (_) {
+    showToast('Erro ao remover movimentação.', true);
+  }
+}
+
+window.abrirFormEventoMedPrevia = abrirFormEventoMedPrevia;
+window.salvarEventoMedPrevia = salvarEventoMedPrevia;
+window.excluirEventoMedPrevia = excluirEventoMedPrevia;
 
 function aplicarTransformImgPrevia() {
   const img = document.getElementById('vp-img');
