@@ -145,7 +145,10 @@
       tNorm === 'receita_c1' ||
       combinado.includes('receituario de controle especial') ||
       combinado.includes('controle especial') ||
-      combinado.includes('lista c1')
+      combinado.includes('lista c1') ||
+      combinado.includes('identificacao do comprador') ||
+      combinado.includes('retencao da farmacia') ||
+      combinado.includes('1a via retencao')
     ) {
       return {
         canonico: 'controle_especial',
@@ -166,6 +169,88 @@
       lista: null,
       rotulo: ehOdonto ? 'Receita Odontológica' : 'Receita Comum (Branca / e-SUS)'
     };
+  }
+
+  const RX_MEDS_CONTROLADOS = /\b(?:fluoxetina|sertralina|amitriptilina|nortriptilina|imipramina|clomipramina|paroxetina|citalopram|escitalopram|venlafaxina|desvenlafaxina|duloxetina|trazodona|mirtazapina|bupropiona|carbamazepina|oxcarbazepina|fenobarbital|fenitoina|acido valproico|valproato|divalproato|topiramato|lamotrigina|levetiracetam|gabapentina|pregabalina|haloperidol|risperidona|clorpromazina|levomepromazina|quetiapina|olanzapina|clozapina|sulpirida|aripiprazol|biperideno|carbonato de litio|clonazepam|diazepam|alprazolam|bromazepam|lorazepam|midazolam|nitrazepam|zolpidem|tramadol|codeina|morfina|metadona|metilfenidato|lisdexanfetamina)\b/;
+
+  function contemMedicamentoControlado(texto) {
+    const s = normText(texto);
+    if (!s) return false;
+    return RX_MEDS_CONTROLADOS.test(s);
+  }
+
+  function sugerirFormularioPecPrevia(previa, anexoAtivo = null) {
+    const pr = previa && typeof previa === 'object' ? previa : {};
+    const ext = pr.dados_extras && typeof pr.dados_extras === 'object' ? pr.dados_extras : {};
+    const ocrAnx = anexoAtivo?.ocr && typeof anexoAtivo.ocr === 'object' ? anexoAtivo.ocr : null;
+    const catAnx = normText(anexoAtivo?.categoria || '');
+    const tipoAnxOcr = normText(ocrAnx?.tipo_documento || ocrAnx?.tipo_receita_canonico || ocrAnx?.tipo_receita || '');
+
+    const medsAnx = String(ocrAnx?.medicamento || ocrAnx?.medicamentos_posologia || '').trim();
+    const medsPrevia = String(pr.medicamentos || ext.medicamentos_posologia || '').trim();
+    const medsTexto = medsAnx || medsPrevia;
+
+    const textoContexto = normText([
+      anexoAtivo?.rotulo,
+      ocrAnx?.especialidade,
+      ocrAnx?.tipo_documento,
+      ocrAnx?.cabecalho_documento,
+      ocrAnx?.observacoes,
+      ocrAnx?.justificativa,
+      !anexoAtivo ? ext.especialidade : '',
+      !anexoAtivo ? pr.observacoes : '',
+      !anexoAtivo ? ext.justificativa : ''
+    ].filter(Boolean).join(' '));
+
+    // 1. Citopatológico
+    if (/citopatologic|papanicolau|preventivo|colo do utero/.test(textoContexto) ||
+        /citopatologic|papanicolau|preventivo|colo do utero/.test(normText(ext.especialidade || ''))) {
+      return { formKey: 'citopatologico', label: 'Citopatológico' };
+    }
+
+    // 2. Exames Laboratoriais
+    const ehCatExame = catAnx === 'exame' || tipoAnxOcr === 'exame';
+    const rxExameLab = /\b(?:exame laboratorial|exames laboratoriais|patologia clinica|hemograma|glicemia|colesterol|triglicerideos|sumario de urina|tsh|creatinina|ureia)\b/;
+    if (ehCatExame || (!medsTexto && (rxExameLab.test(textoContexto) || rxExameLab.test(normText(ext.especialidade || ''))))) {
+      return { formKey: 'exames-laboratoriais', label: 'Exames Lab.' };
+    }
+
+    // 3. Ficha Ambulatorial / SISREG
+    const ehCatEnc = catAnx === 'encaminhamento' || catAnx === 'sisreg' || tipoAnxOcr === 'encaminhamento' || tipoAnxOcr === 'sisreg';
+    const ehPrevSisreg = normText(pr.tipo_receita_canonico || pr.tipo_receita) === 'sisreg' ||
+      normText(ext.destino_ia) === 'sisreg' ||
+      normText(pr.classificacao?.categoria_destino) === 'sisreg' ||
+      Boolean(ext.codigo_solicitacao) ||
+      (!medsTexto && Boolean(ext.especialidade));
+    if (ehCatEnc || (!anexoAtivo && ehPrevSisreg) || (ehPrevSisreg && catAnx !== 'controle_especial' && catAnx !== 'receita_azul' && !medsAnx)) {
+      return { formKey: 'ficha-ambulatorial', label: 'Ficha Ambulatorial' };
+    }
+
+    // 4. Receituário de Controle Especial (C1 / B1 / Azul / cabeçalho ou substância controlada)
+    const tipoAnxInfo = ocrAnx
+      ? normalizarTipoReceita(
+          ocrAnx.tipo_receita_canonico || ocrAnx.tipo_receita || ocrAnx.tipo_documento,
+          ocrAnx.cabecalho_documento || '',
+          `${ocrAnx.observacoes || ''} ${ocrAnx.medicamentos_posologia || ''}`
+        )
+      : null;
+    const tipoPrevInfo = normalizarTipoReceita(
+      pr.tipo_receita_canonico || pr.tipo_receita,
+      ext.cabecalho_documento || '',
+      `${pr.observacoes || ''} ${ext.medicamentos_posologia || ''}`
+    );
+
+    const ehCatControlado = catAnx === 'controle_especial' || catAnx === 'receita_azul' || catAnx === 'azul' || catAnx === 'notificacao_b';
+    const ehOcrAnxControlado = Boolean(tipoAnxInfo && tipoAnxInfo.eh_controlado);
+    const ehPrevControlada = !ehCatExame && !ehCatEnc && Boolean(pr.classificacao?.eh_controlado || tipoPrevInfo.eh_controlado);
+    const medsAvaliarCtrl = medsAnx || medsPrevia;
+    const ehMedControlado = contemMedicamentoControlado(medsAvaliarCtrl);
+
+    if (ehCatControlado || ehOcrAnxControlado || ehPrevControlada || ehMedControlado) {
+      return { formKey: 'controle-especial', label: 'Controle Especial' };
+    }
+
+    return { formKey: 'receituario', label: 'Receituário' };
   }
 
   // ====== PARSERS CLÍNICOS (TURNOS MÉDICOS E QUANTIDADES FRACIONADAS) ======
@@ -745,6 +830,37 @@
         ? 'urgente'
         : classificarUrgencia(dias_restantes);
 
+    let estimativa_automatica = false;
+    let saldo_em_casa_auto = null;
+    let ciclos_restantes_auto = null;
+    let saldo_a_retirar_auto = null;
+    let proxima_retirada_auto = null;
+    let data_termino_auto = null;
+
+    if (retiradas.length === 0 && dataValida && !vencidaPorData) {
+      estimativa_automatica = true;
+      const diasDesdeEmissao = Math.max(0, diferencaDiasBR(data_emissao, hojeBR) || 0);
+      if (ciclos_totais && ciclos_totais > 1) {
+        const cicloAtual = Math.min(ciclos_totais, Math.floor(diasDesdeEmissao / 30) + 1);
+        const diasNoCiclo = diasDesdeEmissao % 30;
+        const cotaCiclo = cota_mensal_efetiva || (dosesDia ? Math.round(dosesDia * 30) : null);
+        saldo_em_casa_auto = (cotaCiclo && dosesDia) ? Math.max(0, Math.round(cotaCiclo - diasNoCiclo * dosesDia)) : null;
+        ciclos_restantes_auto = Math.max(0, ciclos_totais - cicloAtual);
+        saldo_a_retirar_auto = cotaCiclo ? cotaCiclo * ciclos_restantes_auto : null;
+        proxima_retirada_auto = ciclos_restantes_auto > 0 ? adicionarDiasDataBR(data_emissao, cicloAtual * 30) : null;
+        const terminoCalc = adicionarDiasDataBR(data_emissao, cicloAtual * 30);
+        data_termino_auto = (terminoCalc && data_vencimento && compararDataBR(terminoCalc, data_vencimento) > 0)
+          ? data_vencimento
+          : terminoCalc;
+      } else {
+        saldo_em_casa_auto = (total_autorizado && dosesDia) ? Math.max(0, Math.round(total_autorizado - diasDesdeEmissao * dosesDia)) : null;
+        ciclos_restantes_auto = 0;
+        saldo_a_retirar_auto = 0;
+        proxima_retirada_auto = null;
+        data_termino_auto = data_vencimento;
+      }
+    }
+
     return {
       ...item,
       tipo_uso: tipoUsoEfetivo,
@@ -776,7 +892,13 @@
       dias_para_proxima_retirada,
       status_dispensacao,
       badge_label,
-      alerta_rede
+      alerta_rede,
+      estimativa_automatica,
+      saldo_em_casa_auto,
+      ciclos_restantes_auto,
+      saldo_a_retirar_auto,
+      proxima_retirada_auto,
+      data_termino_auto
     };
   }
 
@@ -951,6 +1073,8 @@
     calcularDiasRestantes,
     classificarUrgencia,
     normalizarTipoReceita,
+    contemMedicamentoControlado,
+    sugerirFormularioPecPrevia,
     parsePosologiaTurnos,
     extrairDoseDiariaDeTrecho,
     parseQuantidadeFracionada,

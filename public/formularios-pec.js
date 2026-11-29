@@ -1194,6 +1194,9 @@ function abrirMenuFormulariosPaciente(event, patientId, setor) {
   _filaFormsPopoverPid = Number(patientId);
   const pac = typeof buscarPacienteNaMemoria === 'function' ? buscarPacienteNaMemoria(patientId, setor) : null;
   const nomePac = pac?.nome ? String(pac.nome).trim() : 'Paciente';
+  const sugPrevia = (pac?.previa_receita && window.ReceitasCalculo?.sugerirFormularioPecPrevia)
+    ? window.ReceitasCalculo.sugerirFormularioPecPrevia(pac.previa_receita, null)
+    : null;
   const esc = (v) => (typeof escapeText === 'function'
     ? escapeText(v)
     : String(v || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
@@ -1202,8 +1205,9 @@ function abrirMenuFormulariosPaciente(event, patientId, setor) {
   const itensHtml = lista.map(k => {
     const f = FORMULARIOS_PEC_REG[k];
     if (!f) return '';
-    return `<button type="button" class="fila-form-popover-item" role="menuitem" onclick="fecharMenuFormulariosPaciente();abrirFormularioPacienteFila(${Number(patientId)},'${esc(setor)}','${esc(k)}')" title="${esc(f.titulo)}">
-      <span class="ffp-label">${esc(f.shortLabel)}</span>
+    const isSug = sugPrevia?.formKey === k;
+    return `<button type="button" class="fila-form-popover-item${isSug ? ' sugerido' : ''}" role="menuitem" onclick="fecharMenuFormulariosPaciente();abrirFormularioPacienteFila(${Number(patientId)},'${esc(setor)}','${esc(k)}')" title="${esc(f.titulo)}">
+      <span class="ffp-label">${esc(f.shortLabel)}</span>${isSug ? '<span class="ffp-sug-badge">✨ Sugerido</span>' : ''}
     </button>`;
   }).join('');
 

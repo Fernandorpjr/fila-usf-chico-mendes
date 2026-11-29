@@ -469,11 +469,86 @@ test('Refatoração SUS Recife: parsers de turnos e frações, C1/B1 (30d 1ª re
   const previaHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const previaJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'receitas-previa.js'), 'utf8');
   const libJs = fs.readFileSync(path.join(__dirname, '..', 'lib', 'receitas.js'), 'utf8');
-  assert.equal(previaHtml.includes('src="receitas-calculo.js?v=1.0"'), true);
+  assert.equal(previaHtml.includes('src="receitas-calculo.js?v=1.1"'), true);
   assert.equal(previaHtml.includes('id="pr-data-alerta"'), true);
   assert.equal(previaHtml.includes('id="vp-medicamentos-controle"'), true);
   assert.equal(previaJs.includes('window.ReceitasCalculo.avaliarReceitaUnificada'), true);
-  assert.equal(previaJs.includes('Registrar Retirada'), true);
-  assert.equal(previaJs.includes('Registrar Falta (F)'), true);
+  assert.equal(previaJs.includes('sugerirFormularioPecPrevia'), true);
+  assert.equal(previaJs.includes('Registrar Retirada'), false);
+  assert.equal(previaJs.includes('Registrar Falta (F)'), false);
   assert.equal(libJs.includes('/api/patients/:id/previa-receita/medicamentos/:medId/evento'), true);
+});
+
+test('Sugestão automática de Formulário PEC (Controle Especial C1/B1) e cálculo automático sem botões manuais', () => {
+  const { normalizarCategoriaAnexo } = require('../lib/receitas');
+  const calculoUmd = require('../public/receitas-calculo');
+
+  assert.equal(normalizarCategoriaAnexo('controle_especial'), 'controle_especial');
+  assert.equal(normalizarCategoriaAnexo('notificacao_b'), 'receita_azul');
+
+  // (a) tipo_receita controle_especial mesmo com anexo legado marcado como receita_branca
+  assert.equal(
+    calculoUmd.sugerirFormularioPecPrevia(
+      { tipo_receita: 'controle_especial', medicamentos: 'Amitriptilina 25mg' },
+      { categoria: 'receita_branca', ocr: null }
+    ).formKey,
+    'controle-especial'
+  );
+
+  // (b) Notificação B / Azul
+  assert.equal(
+    calculoUmd.sugerirFormularioPecPrevia({ tipo_receita: 'notificacao_b', medicamentos: 'Clonazepam 2mg' }).formKey,
+    'controle-especial'
+  );
+  assert.equal(
+    calculoUmd.sugerirFormularioPecPrevia({ tipo_receita: 'azul', medicamentos: 'Diazepam 10mg' }).formKey,
+    'controle-especial'
+  );
+
+  // (c) Cabeçalho RECEITUÁRIO DE CONTROLE ESPECIAL mesmo se tipo_receita veio como comum
+  assert.equal(
+    calculoUmd.sugerirFormularioPecPrevia({
+      tipo_receita: 'comum',
+      dados_extras: { cabecalho_documento: 'RECEITUÁRIO DE CONTROLE ESPECIAL' }
+    }).formKey,
+    'controle-especial'
+  );
+
+  // (d) Medicamentos controlados detectados mesmo sem cabeçalho explícito
+  for (const med of ['Amitriptilina 25mg', 'Clonazepam 2mg', 'Fluoxetina 20mg']) {
+    assert.equal(
+      calculoUmd.sugerirFormularioPecPrevia({ tipo_receita: 'comum', medicamentos: med }).formKey,
+      'controle-especial'
+    );
+  }
+
+  // (e) Demais formulários: comum -> receituario, SISREG -> ficha-ambulatorial, exame -> exames-laboratoriais, citopatologico -> citopatologico
+  assert.equal(
+    calculoUmd.sugerirFormularioPecPrevia({ tipo_receita: 'comum', medicamentos: 'Losartana 50mg' }).formKey,
+    'receituario'
+  );
+  assert.equal(
+    calculoUmd.sugerirFormularioPecPrevia({ tipo_receita: 'sisreg', dados_extras: { especialidade: 'Cardiologia' } }).formKey,
+    'ficha-ambulatorial'
+  );
+  assert.equal(
+    calculoUmd.sugerirFormularioPecPrevia({ tipo_receita: 'comum' }, { categoria: 'exame', ocr: { tipo_documento: 'exame' } }).formKey,
+    'exames-laboratoriais'
+  );
+  assert.equal(
+    calculoUmd.sugerirFormularioPecPrevia({ tipo_receita: 'comum', dados_extras: { especialidade: 'Exame Citopatológico / Preventivo' } }).formKey,
+    'citopatologico'
+  );
+
+  // Estimativa automática em calcularEstadoMedicamento sem eventos manuais (uso contínuo 6m emitido há 10 dias)
+  const est = calculoUmd.calcularEstadoMedicamento(
+    { medicamento: 'Losartana 50mg', tipo_uso: 'continuo', cota_mensal: 30, doses_por_dia: 1 },
+    { tipo_receita_canonico: 'comum', data_emissao: '01/11/2026', refDate: new Date('2026-11-11T12:00:00Z') }
+  );
+  assert.equal(est.estimativa_automatica, true);
+  assert.equal(est.saldo_em_casa_auto, 20);
+  assert.equal(est.ciclos_restantes_auto, 5);
+  assert.equal(est.saldo_a_retirar_auto, 150);
+  assert.equal(est.proxima_retirada_auto, '01/12/2026');
+  assert.equal(est.data_termino_auto, '01/12/2026');
 });
