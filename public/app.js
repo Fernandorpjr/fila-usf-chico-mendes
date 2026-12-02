@@ -537,7 +537,7 @@ document.addEventListener('DOMContentLoaded', () => {
 /* === MELHORIA F: TRAVA DE EXPEDIENTE E PAUSA MANUAL === */
 
 // --- Estado global de pausa e referências aos intervalos controlados ---
-const EXPEDIENTE_EXTRA_HOJE_ATE_MS = Date.parse('2026-11-26T20:00:00-03:00');
+const EXPEDIENTE_EXTRA_HOJE_ATE_MS = Date.parse('2026-12-02T21:45:00-03:00');
 let isPausado = false;
 let _pausaIniciadaEmMs = 0;
 let intervalPauseClock = null;

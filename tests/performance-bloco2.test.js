@@ -18,7 +18,7 @@ function extractFnSlice(src, startMarker, endMarker) {
   return src.slice(i1, i2);
 }
 
-test('Prorrogação de +2h hoje (26/11/2026 até 20h Recife) funciona e expira automaticamente depois das 20h', () => {
+test('Prorrogação temporária hoje (02/12/2026 até 21h45 Recife) funciona e expira automaticamente depois das 21h45', () => {
   // 1. Extrair e validar lógica do backend (aplicarPisoExpedienteExtra)
   const serverFloorSlice = extractFnSlice(
     serverSrc,
@@ -28,20 +28,20 @@ test('Prorrogação de +2h hoje (26/11/2026 até 20h Recife) funciona e expira a
   const serverCtx = {};
   vm.runInNewContext(serverFloorSlice, serverCtx);
 
-  const dentro1830 = Date.parse('2026-11-26T18:30:00-03:00');
-  const dentro1959 = Date.parse('2026-11-26T19:59:59-03:00');
-  const depois2001 = Date.parse('2026-11-26T20:00:01-03:00');
-  const amanha1830 = Date.parse('2026-11-27T18:30:00-03:00');
+  const dentro2045 = Date.parse('2026-12-02T20:45:00-03:00');
+  const dentro2144 = Date.parse('2026-12-02T21:44:59-03:00');
+  const depois2145 = Date.parse('2026-12-02T21:45:01-03:00');
+  const amanha1830 = Date.parse('2026-12-03T18:30:00-03:00');
 
-  const cfg1830 = serverCtx.aplicarPisoExpedienteExtra('', dentro1830);
-  assert.equal(cfg1830.extraAteIso, '2026-11-26T23:00:00.000Z');
-  assert.equal(dentro1830 < cfg1830.extraAteMs, true);
+  const cfg2045 = serverCtx.aplicarPisoExpedienteExtra('', dentro2045);
+  assert.equal(cfg2045.extraAteIso, '2026-12-03T00:45:00.000Z');
+  assert.equal(dentro2045 < cfg2045.extraAteMs, true);
 
-  const cfg1959 = serverCtx.aplicarPisoExpedienteExtra('', dentro1959);
-  assert.equal(dentro1959 < cfg1959.extraAteMs, true);
+  const cfg2144 = serverCtx.aplicarPisoExpedienteExtra('', dentro2144);
+  assert.equal(dentro2144 < cfg2144.extraAteMs, true);
 
-  const cfg2001 = serverCtx.aplicarPisoExpedienteExtra('', depois2001);
-  assert.equal(cfg2001.extraAteMs, 0);
+  const cfg2145 = serverCtx.aplicarPisoExpedienteExtra('', depois2145);
+  assert.equal(cfg2145.extraAteMs, 0);
 
   const cfgAmanha = serverCtx.aplicarPisoExpedienteExtra('', amanha1830);
   assert.equal(cfgAmanha.extraAteMs, 0);
@@ -74,10 +74,10 @@ test('Prorrogação de +2h hoje (26/11/2026 até 20h Recife) funciona e expira a
     return ctx.isDentroDoHorario();
   }
 
-  assert.equal(evalFrontDentroHorario('2026-11-26T18:30:00-03:00'), true);
-  assert.equal(evalFrontDentroHorario('2026-11-26T19:59:59-03:00'), true);
-  assert.equal(evalFrontDentroHorario('2026-11-26T20:00:01-03:00'), false);
-  assert.equal(evalFrontDentroHorario('2026-11-27T18:30:00-03:00'), false);
+  assert.equal(evalFrontDentroHorario('2026-12-02T20:45:00-03:00'), true);
+  assert.equal(evalFrontDentroHorario('2026-12-02T21:44:59-03:00'), true);
+  assert.equal(evalFrontDentroHorario('2026-12-02T21:45:01-03:00'), false);
+  assert.equal(evalFrontDentroHorario('2026-12-03T18:30:00-03:00'), false);
 });
 
 test('responderJsonComEtag gera ETag W/"...", evita cache compartilhado e responde 304 no If-None-Match', () => {

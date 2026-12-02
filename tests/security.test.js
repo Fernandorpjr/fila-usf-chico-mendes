@@ -708,7 +708,7 @@ test('Sala de Agendamento (Admin-only manual), Atendidos e SISREG invariants are
   assert.equal(indexHtml.includes('dispositivos.js?v=5.4'), true);
   assert.equal(indexHtml.includes('receitas-calculo.js?v=1.2'), true);
   assert.equal(indexHtml.includes('receitas-previa.js?v=2.8'), true);
-  assert.equal(indexHtml.includes('app.js?v=8.9'), true);
+  assert.equal(indexHtml.includes('app.js?v=9.0'), true);
   const dispFront = fs.readFileSync(path.join(__dirname, '..', 'public', 'dispositivos.js'), 'utf8');
   assert.equal(dispFront.includes('bloqueio_total_emergencia'), true);
   assert.equal(dispFront.includes('BLOQUEIO TOTAL DO APARELHO'), true);
