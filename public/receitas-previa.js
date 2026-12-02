@@ -1794,6 +1794,7 @@ function renderFotoAtivaPreviaModal() {
   const btnAmb = document.getElementById('vp-btn-form-amb');
   const btnLab = document.getElementById('vp-btn-form-lab');
   const btnCito = document.getElementById('vp-btn-form-cito');
+  const btnMamo = document.getElementById('vp-btn-form-mamo');
   if (btnCito) {
     btnCito.style.display = 'inline-flex';
   }
@@ -1816,7 +1817,8 @@ function renderFotoAtivaPreviaModal() {
     'controle-especial': btnEsp,
     'ficha-ambulatorial': btnAmb,
     'exames-laboratoriais': btnLab,
-    'citopatologico': btnCito
+    'citopatologico': btnCito,
+    'mamografia': btnMamo
   };
   Object.entries(mapaBtns).forEach(([key, el]) => {
     if (el) el.classList.toggle('destaque', key === sug?.formKey);

@@ -35,6 +35,12 @@ const FORMULARIOS_PEC_REG = {
     shortLabel: '🔬 Citopatológico',
     icon: '🔬'
   },
+  'mamografia': {
+    url: '/formularios/requisicao-mamografia.html?v=1.0',
+    titulo: '🎀 Requisição de Mamografia (A4 Frente e Verso)',
+    shortLabel: '🎀 Mamografia',
+    icon: '🎀'
+  },
   'registro-soap': {
     url: '/formularios/registro-tardio-soap.html?v=1.0',
     titulo: '📝 Ficha de Registro Tardio — SOAP',
@@ -50,9 +56,9 @@ const FORMULARIOS_PEC_REG = {
 };
 
 const FORMULARIOS_POR_SETOR = {
-  'Médico': ['receituario', 'controle-especial', 'exames-laboratoriais', 'ficha-ambulatorial', 'registro-soap', 'citopatologico', 'declaracao-residencia'],
-  'Enfermagem': ['receituario', 'citopatologico', 'exames-laboratoriais', 'ficha-ambulatorial', 'registro-soap', 'controle-especial', 'declaracao-residencia'],
-  'Odontologia': ['receituario', 'controle-especial', 'ficha-ambulatorial', 'registro-soap', 'exames-laboratoriais', 'declaracao-residencia'],
+  'Médico': ['receituario', 'controle-especial', 'exames-laboratoriais', 'ficha-ambulatorial', 'registro-soap', 'citopatologico', 'mamografia', 'declaracao-residencia'],
+  'Enfermagem': ['receituario', 'citopatologico', 'mamografia', 'exames-laboratoriais', 'ficha-ambulatorial', 'registro-soap', 'controle-especial', 'declaracao-residencia'],
+  'Odontologia': ['receituario', 'controle-especial', 'ficha-ambulatorial', 'registro-soap', 'exames-laboratoriais', 'mamografia', 'declaracao-residencia'],
   'ACS': ['declaracao-residencia', 'ficha-ambulatorial'],
   'Recepção': ['declaracao-residencia', 'ficha-ambulatorial', 'exames-laboratoriais'],
   'Regulação': ['ficha-ambulatorial', 'exames-laboratoriais', 'declaracao-residencia'],
@@ -62,9 +68,9 @@ const FORMULARIOS_POR_SETOR = {
 };
 
 const FORMULARIOS_LINHA_FILA = {
-  'Médico': ['receituario', 'controle-especial', 'exames-laboratoriais', 'ficha-ambulatorial', 'registro-soap', 'citopatologico'],
-  'Enfermagem': ['receituario', 'citopatologico', 'exames-laboratoriais', 'ficha-ambulatorial', 'registro-soap'],
-  'Odontologia': ['receituario', 'controle-especial', 'ficha-ambulatorial', 'registro-soap', 'exames-laboratoriais']
+  'Médico': ['receituario', 'controle-especial', 'exames-laboratoriais', 'ficha-ambulatorial', 'registro-soap', 'citopatologico', 'mamografia'],
+  'Enfermagem': ['receituario', 'citopatologico', 'mamografia', 'exames-laboratoriais', 'ficha-ambulatorial', 'registro-soap'],
+  'Odontologia': ['receituario', 'controle-especial', 'ficha-ambulatorial', 'registro-soap', 'exames-laboratoriais', 'mamografia']
 };
 
 let _foEstadoAtual = {
@@ -577,7 +583,8 @@ function atualizarUITopoModalFormulario() {
   Object.keys(FORMULARIOS_PEC_REG).forEach(k => {
     const btn = document.getElementById(`fo-tab-${k}`);
     if (btn) {
-      const visivel = k !== 'registro-soap' || SETORES_CLINICOS_FILA.includes(_foEstadoAtual.setor) || _foEstadoAtual.tipo === 'registro-soap';
+      const restritoClinico = k === 'registro-soap' || k === 'mamografia';
+      const visivel = !restritoClinico || SETORES_CLINICOS_FILA.includes(_foEstadoAtual.setor) || _foEstadoAtual.tipo === k;
       btn.style.display = visivel ? 'inline-flex' : 'none';
       btn.classList.toggle('active', k === _foEstadoAtual.tipo);
     }

@@ -469,7 +469,7 @@ test('Refatoração SUS Recife: parsers de turnos e frações, C1/B1 (30d 1ª re
   const previaHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const previaJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'receitas-previa.js'), 'utf8');
   const libJs = fs.readFileSync(path.join(__dirname, '..', 'lib', 'receitas.js'), 'utf8');
-  assert.equal(previaHtml.includes('src="receitas-calculo.js?v=1.1"'), true);
+  assert.equal(previaHtml.includes('src="receitas-calculo.js?v=1.2"'), true);
   assert.equal(previaHtml.includes('id="pr-data-alerta"'), true);
   assert.equal(previaHtml.includes('id="vp-medicamentos-controle"'), true);
   assert.equal(previaJs.includes('window.ReceitasCalculo.avaliarReceitaUnificada'), true);
@@ -538,6 +538,10 @@ test('Sugestão automática de Formulário PEC (Controle Especial C1/B1) e cálc
   assert.equal(
     calculoUmd.sugerirFormularioPecPrevia({ tipo_receita: 'comum', dados_extras: { especialidade: 'Exame Citopatológico / Preventivo' } }).formKey,
     'citopatologico'
+  );
+  assert.equal(
+    calculoUmd.sugerirFormularioPecPrevia({ tipo_receita: 'comum', dados_extras: { especialidade: 'Mamografia bilateral / Rastreamento BI-RADS' } }).formKey,
+    'mamografia'
   );
 
   // Estimativa automática em calcularEstadoMedicamento sem eventos manuais (uso contínuo 6m emitido há 10 dias)

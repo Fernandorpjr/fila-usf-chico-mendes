@@ -541,3 +541,56 @@ test('Aba Atendidos restrita a Gerente/Admin, barra Admin organizada e Aviso Lei
   assert.equal(appSrc.includes('Lei de Prioridade número 10.048 de 2000'), true);
   assert.equal(dashHtml.includes("'__AVISO_LEI_PRIORIDADE__'"), true);
 });
+
+test('Formulário PEC Offline: Requisição de Mamografia A4 Frente e Verso com logotipos aprimorados nas filas Médico, Enfermagem e Odontologia', () => {
+  const mamoHtml = fs.readFileSync(path.join(ROOT, 'public', 'formularios', 'requisicao-mamografia.html'), 'utf8');
+  const formsSrc = fs.readFileSync(path.join(ROOT, 'public', 'formularios-pec.js'), 'utf8');
+
+  // 1. Formato A4 frente e verso (2 páginas) e ausência de placeholders
+  assert.equal(mamoHtml.includes('@page { size: A4 portrait; margin: 0; }'), true);
+  assert.equal(mamoHtml.includes('break-after: page'), true);
+  assert.equal(mamoHtml.includes('%%LOGO_'), false);
+  const pageMatches = mamoHtml.match(/<div class="page">/g) || [];
+  assert.equal(pageMatches.length, 2, 'Mamografia deve ter exatamente 2 páginas (Frente e Verso)');
+
+  // 2. Logotipos melhorados (SUS, USF Chico Mendes, Recife Cuida), barra padronizada e chaves únicas p2_*
+  assert.equal(mamoHtml.includes('alt="Sistema Único de Saúde (SUS)"'), true);
+  assert.equal(mamoHtml.includes('alt="USF Chico Mendes - DS5"'), true);
+  assert.equal(mamoHtml.includes('alt="Recife Cuida"'), true);
+  assert.equal(mamoHtml.includes('Limpar campos'), false);
+  assert.equal(mamoHtml.includes('Deixar em Branco'), true);
+  assert.equal(mamoHtml.includes('Salvar Responsável'), true);
+  for (const k of ['data-k="p2_dd"', 'data-k="p2_mm"', 'data-k="p2_aa"', 'data-k="p2_resp"', 'data-k="p2_num_exame"']) {
+    assert.equal(mamoHtml.includes(k), true, `Chave única ausente na página 2: ${k}`);
+  }
+
+  // 3. Contrato postMessage
+  assert.equal(mamoHtml.includes("form: 'mamografia'"), true);
+  assert.equal(mamoHtml.includes("'FORM_PREENCHER'"), true);
+  assert.equal(mamoHtml.includes("'FORM_BRANCO'"), true);
+  assert.equal(mamoHtml.includes("'FORM_IMPRIMIR'"), true);
+  assert.equal(mamoHtml.includes('d.profissional || saved.resp_mamo'), true);
+
+  // 4. Integração restrita a Médico, Enfermagem e Odontologia em formularios-pec.js
+  assert.equal(formsSrc.includes("'mamografia'"), true);
+  assert.equal(formsSrc.includes('/formularios/requisicao-mamografia.html?v=1.0'), true);
+  const setoresSlice = extractSlice(formsSrc, 'const FORMULARIOS_POR_SETOR = {', 'const FORMULARIOS_LINHA_FILA = {');
+  for (const setor of ["'Médico':", "'Enfermagem':", "'Odontologia':"]) {
+    const linha = setoresSlice.split('\n').find(l => l.includes(setor)) || '';
+    assert.equal(linha.includes("'mamografia'"), true, `${setor} deve incluir mamografia em FORMULARIOS_POR_SETOR`);
+  }
+  for (const setorRestrito of ["'Recepção':", "'ACS':", "'Regulação':", "'Acolhimento':", "'Farmácia':", "'Téc. Enfermagem':"]) {
+    const linha = setoresSlice.split('\n').find(l => l.includes(setorRestrito)) || '';
+    assert.equal(linha.includes("'mamografia'"), false, `${setorRestrito} não deve incluir mamografia`);
+  }
+
+  const linhaFilaSlice = extractSlice(formsSrc, 'const FORMULARIOS_LINHA_FILA = {', 'let _foEstadoAtual = {');
+  for (const setor of ["'Médico':", "'Enfermagem':", "'Odontologia':"]) {
+    const linha = linhaFilaSlice.split('\n').find(l => l.includes(setor)) || '';
+    assert.equal(linha.includes("'mamografia'"), true, `${setor} deve incluir mamografia no popover da fila`);
+  }
+
+  // 5. Botões em index.html
+  assert.equal(indexHtml.includes('id="fo-tab-mamografia"'), true);
+  assert.equal(indexHtml.includes('id="vp-btn-form-mamo"'), true);
+});

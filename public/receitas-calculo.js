@@ -208,6 +208,12 @@
       return { formKey: 'citopatologico', label: 'Citopatológico' };
     }
 
+    // 1b. Mamografia (SISCAN)
+    if (/mamografia|bi-?rads|rastreamento.*mama/.test(textoContexto) ||
+        /mamografia|bi-?rads|rastreamento.*mama/.test(normText(ext.especialidade || ''))) {
+      return { formKey: 'mamografia', label: 'Mamografia' };
+    }
+
     // 2. Exames Laboratoriais
     const ehCatExame = catAnx === 'exame' || tipoAnxOcr === 'exame';
     const rxExameLab = /\b(?:exame laboratorial|exames laboratoriais|patologia clinica|hemograma|glicemia|colesterol|triglicerideos|sumario de urina|tsh|creatinina|ureia)\b/;
