@@ -36,7 +36,7 @@ const FORMULARIOS_PEC_REG = {
     icon: '🔬'
   },
   'mamografia': {
-    url: '/formularios/requisicao-mamografia.html?v=1.1',
+    url: '/formularios/requisicao-mamografia.html?v=1.2',
     titulo: '🎀 Requisição de Mamografia (A4 Frente e Verso)',
     shortLabel: '🎀 Mamografia',
     icon: '🎀'
@@ -463,8 +463,8 @@ function montarPayloadFormulario({ modo, setor, acsNome, paciente, previa, anexo
     paciente_endereco: endDecomp.endereco_completo || endDecomp.logradouro || '',
     paciente_dn: ocrAtivo?.paciente_data_nascimento || ext.paciente_data_nascimento || '',
     paciente_sexo: ocrAtivo?.paciente_sexo || ext.paciente_sexo || '',
-    paciente_raca: ocrAtivo?.paciente_raca || ext.paciente_raca || paciente?.raca || '',
-    paciente_etnia: ocrAtivo?.paciente_etnia || ext.paciente_etnia || paciente?.etnia || '',
+    paciente_raca: ocrAtivo?.paciente_raca || ocrAtivo?.dados_extras?.paciente_raca || ext.paciente_raca || paciente?.raca || '',
+    paciente_etnia: ocrAtivo?.paciente_etnia || ocrAtivo?.dados_extras?.paciente_etnia || ext.paciente_etnia || paciente?.etnia || '',
     paciente_telefone: telFmt,
     paciente_mae: ocrAtivo?.paciente_mae || ext.paciente_mae || '',
     prescricao,

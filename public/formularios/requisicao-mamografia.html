@@ -11,6 +11,8 @@
   .toolbar { position: sticky; top: 0; z-index: 10; background: #fff; border-bottom: 1px solid #bbb; padding: 2.5mm; display: flex; flex-wrap: wrap; gap: 3mm; justify-content: center; align-items: center; font-size: 10pt; }
   .toolbar button { font-size: 11pt; padding: 2mm 5mm; border: 1px solid #555; border-radius: 2mm; background: #f2f2f2; cursor: pointer; }
   .toolbar button.main { background: #1f5fbf; color: #fff; border-color: #1f5fbf; font-weight: bold; }
+  .toolbar label { font-size: 9.5pt; font-weight: bold; color: #111; display: inline-flex; align-items: center; gap: 1.5mm; }
+  .toolbar select { font-size: 9.8pt; padding: 1.4mm 2.5mm; border: 1px solid #555; border-radius: 2mm; background: #fff; font-weight: bold; color: #111; cursor: pointer; }
   .toolbar span { color: #555; font-size: 9.2pt; }
   .page { position: relative; width: 210mm; height: 297mm; margin: 4mm auto; background: #fff; overflow: hidden; box-shadow: 0 2px 10px rgba(0, 0, 0, .15); page-break-after: always; break-after: page; }
   .page:last-of-type { page-break-after: auto; break-after: auto; }
@@ -32,31 +34,33 @@
   .hdr-sub { font-size: 6.4pt; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: .3px; margin-top: .7mm; }
   .hdr-logos-right { display: flex; align-items: center; gap: 2mm; flex-shrink: 0; }
   .hdr-logos-right img { height: 11mm; width: auto; max-width: 34mm; object-fit: contain; display: block; border-radius: .8mm; }
-  .t { white-space: nowrap; font-size: 8.4pt; font-weight: 700; color: #000; line-height: 1.1; }
-  .t span { display: inline-block; transform: scaleX(.71); transform-origin: left center; -webkit-text-stroke: .2px #000; }
-  .t.o { white-space: normal; font-size: 7.6pt; }
+  .t { white-space: nowrap; font-size: 9pt; font-weight: 700; color: #000; line-height: 1.1; }
+  .t span { display: inline-block; transform: scaleX(.73); transform-origin: left center; -webkit-text-stroke: .28px #000; }
+  .t.o { white-space: normal; font-size: 7.9pt; }
   .t.o span { display: block; width: 140%; }
-  .t.b { font-weight: 800; }
-  .t.b span { -webkit-text-stroke: .45px #000; }
-  .t.l { font-size: 9.2pt; }
+  .t.b { font-weight: 900; }
+  .t.b span { -webkit-text-stroke: .5px #000; }
+  .t.l { font-size: 9.6pt; }
+  .t[data-for] { cursor: pointer; }
+  .t[data-for]:hover { background-color: #fff8c4; }
   .t[style*="translate(-50%"] span { transform-origin: center center; }
-  .cb { width: 3.4mm; height: 3.1mm; border: .4mm solid #000; margin-top: -1.55mm; cursor: pointer; background: #fff; }
-  .cb.on::after { content: "✓"; position: absolute; left: .1mm; top: -1.3mm; font-size: 12pt; font-weight: 900; color: #000; line-height: 1; }
+  .cb { width: 3.4mm; height: 3.1mm; border: .45mm solid #000; margin-top: -1.55mm; cursor: pointer; background: #fff; }
+  .cb.on::after { content: "✓"; position: absolute; left: .1mm; top: -1.45mm; font-size: 13pt; font-weight: 900; color: #000; line-height: 1; }
   .cb:hover, .comb:hover, .ln:hover, .comb:focus, .ln:focus { background-color: #fff8c4; }
-  .bar { border: .45mm solid #000; text-align: center; display: flex; align-items: center; justify-content: center; font-weight: 800; color: #000; font-size: 8.6pt; }
+  .bar { border: .5mm solid #000; text-align: center; display: flex; align-items: center; justify-content: center; font-weight: 900; color: #000; font-size: 9pt; }
   .bar span { display: inline-block; transform: scaleX(.8); -webkit-text-stroke: .35px #000; }
   .hl { border-top: .45mm solid #000; height: 0; }
   .vl { border-left: .45mm solid #000; width: 0; }
-  .comb { height: 3.4mm; margin-top: -3.4mm; width: calc(var(--n) * var(--w)); border-bottom: .4mm solid #000; font-family: "Courier New", Courier, monospace; font-size: 9pt; font-weight: 700; color: #000; line-height: 3.3mm; letter-spacing: calc(var(--w) - 1ch); padding-left: calc((var(--w) - 1ch) / 2); white-space: pre; overflow: hidden; outline: none;
-    background: repeating-linear-gradient(90deg, #000 0, #000 .35mm, transparent .35mm, transparent var(--w)) left bottom / 100% 2.5mm no-repeat; }
-  .comb::after { content: ""; position: absolute; right: 0; bottom: 0; width: .35mm; height: 2.5mm; background: #000; }
-  .ln { height: 3.6mm; margin-top: -3.6mm; border-bottom: .4mm solid #000; border-left: .35mm solid #000; border-right: .35mm solid #000; font-size: 9.2pt; font-weight: 700; color: #000; line-height: 3.5mm; padding: 0 1mm; white-space: nowrap; overflow: hidden; outline: none; }
+  .comb { height: 4.0mm; margin-top: -4.0mm; width: calc(var(--n) * var(--w)); border-bottom: .45mm solid #000; font-family: Consolas, "Liberation Mono", "Courier New", monospace; font-size: 10.5pt; font-weight: 900; color: #000; -webkit-text-stroke: .3px #000; line-height: 4.4mm; letter-spacing: calc(var(--w) - 1ch); padding-left: calc((var(--w) - 1ch) / 2); white-space: pre; overflow: hidden; outline: none;
+    background: repeating-linear-gradient(90deg, #000 0, #000 .38mm, transparent .38mm, transparent var(--w)) left bottom / 100% 2.6mm no-repeat; }
+  .comb::after { content: ""; position: absolute; right: 0; bottom: 0; width: .38mm; height: 2.6mm; background: #000; }
+  .ln { height: 4.1mm; margin-top: -4.1mm; border-bottom: .45mm solid #000; border-left: .35mm solid #000; border-right: .35mm solid #000; font-size: 10.5pt; font-weight: 800; color: #000; -webkit-text-stroke: .2px #000; line-height: 4.4mm; padding: 0 1mm; white-space: nowrap; overflow: hidden; outline: none; }
   @media print {
     html, body { background: #fff; }
     .toolbar { display: none !important; }
     .page { width: 210mm; height: 296.5mm; margin: 0; box-shadow: none; break-after: page; page-break-after: always; }
     .page:last-of-type { break-after: auto; page-break-after: auto; }
-    .cb:hover, .comb:hover, .ln:hover, .comb:focus, .ln:focus { background-color: transparent; }
+    .cb:hover, .comb:hover, .ln:hover, .comb:focus, .ln:focus, .t[data-for]:hover { background-color: transparent; }
   }
 </style>
 </head>
@@ -65,7 +69,17 @@
   <button class="main" onclick="window.print()">🖨 Imprimir (A4 Frente e Verso)</button>
   <button onclick="deixarEmBranco()">📄 Deixar em Branco</button>
   <button onclick="salvarResponsavel()">💾 Salvar Responsável</button>
-  <span>A4 · Frente e Verso (bordas longas). Folha 1 = Frente, Folha 2 = Verso. Clique nos campos para digitar e nos quadrados para marcar.</span>
+  <label for="tb-raca-select">Cor/Raça:
+    <select id="tb-raca-select" onchange="selecionarRacaToolbar(this.value)">
+      <option value="">Em branco</option>
+      <option value="Branca">Branca</option>
+      <option value="Preta">Preta</option>
+      <option value="Parda">Parda</option>
+      <option value="Amarela">Amarela</option>
+      <option value="Indígena">Indígena</option>
+    </select>
+  </label>
+  <span>A4 · Frente e Verso (bordas longas). Folha 1 = Frente, Folha 2 = Verso. Clique nos campos ou opções para marcar.</span>
 </div>
 <div class="page"><div class="sheet-inner p1">
   <div class="a hdr-box">
@@ -90,8 +104,8 @@
   <div class="a t " style="left:115.59mm;top:35.22mm;transform:translateY(-50%)"><span>Nº Protocolo</span></div>
   <div class="a ln" data-k="l3" style="left:128.36mm;top:36.02mm;width:55.78mm"></div>
   <div class="a t " style="left:128.36mm;top:37.90mm;transform:translateY(-50%)"><span>(nº gerado automaticamente pelo SISCAN)</span></div>
-  <div class="a t " style="left:12.50mm;top:39.65mm;transform:translateY(-50%)"><span>Unidade de Saúde</span></div>
-  <div class="a comb" data-k="c4" data-max="47" style="left:12.50mm;top:44.40mm;--n:47;--w:3.652mm"></div>
+  <div class="a t " style="left:12.50mm;top:39.45mm;transform:translateY(-50%)"><span>Unidade de Saúde</span></div>
+  <div class="a comb" data-k="c4" data-max="47" style="left:12.50mm;top:44.50mm;--n:47;--w:3.652mm"></div>
   <div class="a t " style="left:12.50mm;top:47.04mm;transform:translateY(-50%)"><span>Código Município</span></div>
   <div class="a comb" data-k="c5" data-max="7" style="left:12.50mm;top:51.48mm;--n:7;--w:4.800mm"></div>
   <div class="a t " style="left:50.67mm;top:46.77mm;transform:translateY(-50%)"><span>Município</span></div>
@@ -103,9 +117,9 @@
   <div class="a comb" data-k="c8" data-max="15" style="left:12.37mm;top:65.86mm;--n:15;--w:4.758mm"></div>
   <div class="a t " style="left:91.67mm;top:60.22mm;transform:translateY(-50%)"><span>Sexo</span></div>
   <div id="cb-sexo-m" class="a cb" style="left:91.67mm;top:64.52mm"></div>
-  <div class="a t " style="left:96.77mm;top:64.52mm;transform:translateY(-50%)"><span>Masculino</span></div>
+  <div class="a t " data-for="cb-sexo-m" style="left:96.77mm;top:64.52mm;transform:translateY(-50%)"><span>Masculino</span></div>
   <div id="cb-sexo-f" class="a cb" style="left:106.99mm;top:64.52mm"></div>
-  <div class="a t " style="left:110.75mm;top:64.52mm;transform:translateY(-50%)"><span>Feminino</span></div>
+  <div class="a t " data-for="cb-sexo-f" style="left:110.75mm;top:64.52mm;transform:translateY(-50%)"><span>Feminino</span></div>
   <div class="a t " style="left:12.37mm;top:68.28mm;transform:translateY(-50%)"><span>Nome Completo do(a) paciente*</span></div>
   <div class="a comb" data-k="c9" data-max="47" style="left:12.37mm;top:72.85mm;--n:47;--w:3.660mm"></div>
   <div class="a comb" data-k="c10" data-max="21" style="left:12.37mm;top:78.90mm;--n:21;--w:3.667mm"></div>
@@ -115,7 +129,7 @@
   <div class="a comb" data-k="c12" data-max="47" style="left:12.23mm;top:86.02mm;--n:47;--w:3.672mm"></div>
   <div class="a t " style="left:12.10mm;top:88.98mm;transform:translateY(-50%)"><span>CPF</span></div>
   <div class="a comb" data-k="c13" data-max="11" style="left:12.10mm;top:93.68mm;--n:11;--w:4.863mm"></div>
-  <div class="a t " style="left:86.69mm;top:88.55mm;transform:translateY(-50%)"><span>Nacionalidade</span></div>
+  <div class="a t " style="left:86.69mm;top:88.45mm;transform:translateY(-50%)"><span>Nacionalidade</span></div>
   <div class="a ln" data-k="l14" style="left:86.69mm;top:93.68mm;width:58.20mm"></div>
   <div class="a t " style="left:11.42mm;top:96.77mm;transform:translateY(-50%)"><span>Data de Nascimento*</span></div>
   <div class="a comb" data-k="c15" data-max="2" style="left:11.42mm;top:101.48mm;--n:2;--w:5.175mm"></div>
@@ -127,18 +141,18 @@
   <div class="a comb" data-k="c18" data-max="3" style="left:65.19mm;top:101.48mm;--n:3;--w:3.271mm"></div>
   <div class="a t " style="left:86.56mm;top:96.77mm;transform:translateY(-50%)"><span>Cor/Raça</span></div>
   <div id="cb-raca-branca" class="a cb" style="left:87.10mm;top:100.13mm"></div>
-  <div class="a t " style="left:91.13mm;top:100.13mm;transform:translateY(-50%)"><span>Branca</span></div>
+  <div class="a t " data-for="cb-raca-branca" style="left:91.13mm;top:100.13mm;transform:translateY(-50%)"><span>Branca</span></div>
   <div id="cb-raca-preta" class="a cb" style="left:102.02mm;top:100.13mm"></div>
-  <div class="a t " style="left:106.05mm;top:100.13mm;transform:translateY(-50%)"><span>Preta</span></div>
+  <div class="a t " data-for="cb-raca-preta" style="left:106.05mm;top:100.13mm;transform:translateY(-50%)"><span>Preta</span></div>
   <div id="cb-raca-parda" class="a cb" style="left:114.92mm;top:100.13mm"></div>
-  <div class="a t " style="left:118.95mm;top:100.13mm;transform:translateY(-50%)"><span>Parda</span></div>
+  <div class="a t " data-for="cb-raca-parda" style="left:118.95mm;top:100.13mm;transform:translateY(-50%)"><span>Parda</span></div>
   <div id="cb-raca-amarela" class="a cb" style="left:127.69mm;top:100.13mm"></div>
-  <div class="a t " style="left:131.72mm;top:100.13mm;transform:translateY(-50%)"><span>Amarela</span></div>
+  <div class="a t " data-for="cb-raca-amarela" style="left:131.72mm;top:100.13mm;transform:translateY(-50%)"><span>Amarela</span></div>
   <div id="cb-raca-indigena" class="a cb" style="left:144.09mm;top:100.13mm"></div>
-  <div class="a t " style="left:148.12mm;top:100.13mm;transform:translateY(-50%)"><span>Indígena/ Etnia</span></div>
+  <div class="a t " data-for="cb-raca-indigena" style="left:148.12mm;top:100.13mm;transform:translateY(-50%)"><span>Indígena/ Etnia</span></div>
   <div class="a ln" data-k="l19" style="left:165.32mm;top:100.81mm;width:19.49mm"></div>
   <div class="a t " style="left:11.29mm;top:104.17mm;transform:translateY(-50%)"><span>Dados Residenciais</span></div>
-  <div class="a t " style="left:11.29mm;top:107.93mm;transform:translateY(-50%)"><span>Logradouro</span></div>
+  <div class="a t " style="left:11.29mm;top:107.60mm;transform:translateY(-50%)"><span>Logradouro</span></div>
   <div class="a comb" data-k="c20" data-max="47" style="left:11.02mm;top:112.23mm;--n:47;--w:3.698mm"></div>
   <div class="a t " style="left:11.29mm;top:114.92mm;transform:translateY(-50%)"><span>Número</span></div>
   <div class="a comb" data-k="c21" data-max="7" style="left:11.29mm;top:119.62mm;--n:7;--w:4.205mm"></div>
@@ -581,6 +595,44 @@
     ['cb-sexo-m', 'cb-sexo-f'],
     ['cb-raca-branca', 'cb-raca-preta', 'cb-raca-parda', 'cb-raca-amarela', 'cb-raca-indigena']
   ];
+  var RACA_ID_PARA_VALOR = {
+    'cb-raca-branca': 'Branca',
+    'cb-raca-preta': 'Preta',
+    'cb-raca-parda': 'Parda',
+    'cb-raca-amarela': 'Amarela',
+    'cb-raca-indigena': 'Indígena'
+  };
+  function sincronizarSelectRacaToolbar(){
+    var sel = document.getElementById('tb-raca-select');
+    if (!sel) return;
+    var val = '';
+    Object.keys(RACA_ID_PARA_VALOR).forEach(function(id){
+      var el = document.getElementById(id);
+      if (el && el.classList.contains('on')) val = RACA_ID_PARA_VALOR[id];
+    });
+    sel.value = val;
+  }
+  function resolverIdRaca(raw){
+    var r = String(raw || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    if (r.indexOf('branc') === 0) return 'cb-raca-branca';
+    if (r.indexOf('pret') === 0 || r.indexOf('negr') === 0) return 'cb-raca-preta';
+    if (r.indexOf('pard') === 0) return 'cb-raca-parda';
+    if (r.indexOf('amarel') === 0) return 'cb-raca-amarela';
+    if (r.indexOf('indig') === 0) return 'cb-raca-indigena';
+    return '';
+  }
+  window.selecionarRacaToolbar = function(valor){
+    ['cb-raca-branca', 'cb-raca-preta', 'cb-raca-parda', 'cb-raca-amarela', 'cb-raca-indigena'].forEach(function(id){
+      var el = document.getElementById(id);
+      if (el) el.classList.remove('on');
+    });
+    var idAlvo = resolverIdRaca(valor);
+    if (idAlvo) {
+      var cbAlvo = document.getElementById(idAlvo);
+      if (cbAlvo) cbAlvo.classList.add('on');
+    }
+    sincronizarSelectRacaToolbar();
+  };
   document.querySelectorAll('.cb').forEach(function(b){
     b.addEventListener('click', function(){
       var vaiMarcar = !b.classList.contains('on');
@@ -597,6 +649,13 @@
         });
       }
       b.classList.toggle('on');
+      sincronizarSelectRacaToolbar();
+    });
+  });
+  document.querySelectorAll('.t[data-for]').forEach(function(lbl){
+    lbl.addEventListener('click', function(){
+      var alvo = document.getElementById(lbl.getAttribute('data-for'));
+      if (alvo) alvo.click();
     });
   });
 
@@ -648,6 +707,7 @@
     if (!skipConfirm && !confirm('Deixar todo o formulário em branco?')) return;
     document.querySelectorAll('[data-k]').forEach(function(el){ el.textContent = ''; });
     document.querySelectorAll('.cb.on').forEach(function(el){ el.classList.remove('on'); });
+    sincronizarSelectRacaToolbar();
   };
 
   window.salvarResponsavel = function(){
@@ -695,13 +755,7 @@
     if (d.paciente_mae) setK('c12', String(d.paciente_mae).trim().toUpperCase());
     setK('l14', 'BRASILEIRA');
 
-    var racaRaw = String(d.paciente_raca || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-    var racaId = '';
-    if (racaRaw.indexOf('branc') === 0) racaId = 'cb-raca-branca';
-    else if (racaRaw.indexOf('pret') === 0 || racaRaw.indexOf('negr') === 0) racaId = 'cb-raca-preta';
-    else if (racaRaw.indexOf('pard') === 0) racaId = 'cb-raca-parda';
-    else if (racaRaw.indexOf('amarel') === 0) racaId = 'cb-raca-amarela';
-    else if (racaRaw.indexOf('indig') === 0) racaId = 'cb-raca-indigena';
+    var racaId = resolverIdRaca(d.paciente_raca);
     if (racaId) {
       var cbRaca = document.getElementById(racaId);
       if (cbRaca) cbRaca.classList.add('on');
@@ -709,6 +763,7 @@
         setK('l19', String(d.paciente_etnia).trim().toUpperCase());
       }
     }
+    sincronizarSelectRacaToolbar();
 
     var dnStr = String(d.paciente_dn || '').trim();
     var mDnBR = dnStr.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);

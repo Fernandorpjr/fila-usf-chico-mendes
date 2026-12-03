@@ -47,7 +47,7 @@ function salvarRascunhoRecepcaoPrevia(modalAberto = false) {
     const motivo = val('input-motivo-primeira-escuta').trim();
     const prIds = [
       'pr-tipo', 'pr-paciente-nome', 'pr-paciente-cns', 'pr-paciente-cpf',
-      'pr-paciente-telefone', 'pr-paciente-cep', 'pr-paciente-bairro',
+      'pr-paciente-telefone', 'pr-paciente-cep', 'pr-paciente-bairro', 'pr-paciente-raca',
       'pr-medicamentos', 'pr-data-emissao', 'pr-medico-emitente', 'pr-observacoes'
     ];
     const prFields = {};
@@ -555,6 +555,7 @@ function abrirModalCapturaReceita() {
   if (document.getElementById('pr-paciente-telefone')) document.getElementById('pr-paciente-telefone').value = extInit.paciente_telefone || '';
   if (document.getElementById('pr-paciente-cep')) document.getElementById('pr-paciente-cep').value = extInit.paciente_cep || '';
   if (document.getElementById('pr-paciente-bairro')) document.getElementById('pr-paciente-bairro').value = extInit.paciente_bairro || '';
+  if (document.getElementById('pr-paciente-raca')) document.getElementById('pr-paciente-raca').value = extInit.paciente_raca || '';
   document.getElementById('pr-medicamentos').value = p.medicamentos || '';
   document.getElementById('pr-data-emissao').value = p.data_emissao || '';
   document.getElementById('pr-medico-emitente').value = p.medico_emitente || '';
@@ -591,6 +592,7 @@ function abrirModalAnalisarReceituario(setor = 'Médico') {
   setVal('pr-paciente-telefone', '');
   setVal('pr-paciente-cep', '');
   setVal('pr-paciente-bairro', '');
+  setVal('pr-paciente-raca', '');
   setVal('pr-medicamentos', '');
   setVal('pr-data-emissao', '');
   setVal('pr-medico-emitente', '');
@@ -625,6 +627,7 @@ async function abrirModalCapturaReceitaPaciente(patientId, nomePaciente, setor) 
   if (document.getElementById('pr-paciente-telefone')) document.getElementById('pr-paciente-telefone').value = '';
   if (document.getElementById('pr-paciente-cep')) document.getElementById('pr-paciente-cep').value = '';
   if (document.getElementById('pr-paciente-bairro')) document.getElementById('pr-paciente-bairro').value = '';
+  if (document.getElementById('pr-paciente-raca')) document.getElementById('pr-paciente-raca').value = '';
   document.getElementById('pr-medicamentos').value = '';
   document.getElementById('pr-data-emissao').value = '';
   document.getElementById('pr-medico-emitente').value = '';
@@ -667,6 +670,7 @@ async function abrirModalCapturaReceitaPaciente(patientId, nomePaciente, setor) 
       if (document.getElementById('pr-paciente-telefone')) document.getElementById('pr-paciente-telefone').value = extPac.paciente_telefone || '';
       if (document.getElementById('pr-paciente-cep')) document.getElementById('pr-paciente-cep').value = extPac.paciente_cep || '';
       if (document.getElementById('pr-paciente-bairro')) document.getElementById('pr-paciente-bairro').value = extPac.paciente_bairro || '';
+      if (document.getElementById('pr-paciente-raca')) document.getElementById('pr-paciente-raca').value = extPac.paciente_raca || '';
       document.getElementById('pr-medicamentos').value = p.medicamentos || '';
       document.getElementById('pr-data-emissao').value = p.data_emissao || '';
       document.getElementById('pr-medico-emitente').value = p.medico_emitente || '';
@@ -986,6 +990,7 @@ function mesclarOcrNoFormularioCaptura(o) {
   setIfBlank('pr-paciente-telefone', ext.paciente_telefone);
   setIfBlank('pr-paciente-cep', ext.paciente_cep);
   setIfBlank('pr-paciente-bairro', ext.paciente_bairro);
+  setIfBlank('pr-paciente-raca', o.paciente_raca || ext.paciente_raca);
   setIfBlank('pr-data-emissao', o.data_emissao);
   setIfBlank('pr-medico-emitente', o.medico_emitente);
 
@@ -1496,6 +1501,7 @@ async function confirmarPreviaReceitaRecepcao(aplicarSetorSugerido = false) {
   const paciente_telefone = document.getElementById('pr-paciente-telefone')?.value.trim() || '';
   const paciente_cep = document.getElementById('pr-paciente-cep')?.value.trim() || '';
   const paciente_bairro = document.getElementById('pr-paciente-bairro')?.value.trim() || '';
+  const paciente_raca = document.getElementById('pr-paciente-raca')?.value.trim() || '';
   const medicamentos = document.getElementById('pr-medicamentos')?.value.trim() || '';
   const data_emissao = document.getElementById('pr-data-emissao')?.value.trim() || '';
   const medico_emitente = document.getElementById('pr-medico-emitente')?.value.trim() || '';
@@ -1531,6 +1537,8 @@ async function confirmarPreviaReceitaRecepcao(aplicarSetorSugerido = false) {
   if (paciente_telefone) dadosExtrasFinal.paciente_telefone = paciente_telefone;
   if (paciente_cep) dadosExtrasFinal.paciente_cep = paciente_cep;
   if (paciente_bairro) dadosExtrasFinal.paciente_bairro = paciente_bairro;
+  if (paciente_raca) dadosExtrasFinal.paciente_raca = paciente_raca;
+  else delete dadosExtrasFinal.paciente_raca;
   if (_previaCabecalhoDoc) dadosExtrasFinal.cabecalho_documento = _previaCabecalhoDoc;
   delete dadosExtrasFinal.data_emissao_ilegivel;
   if (itensValidos.length > 0) dadosExtrasFinal.itens_posologia = itensValidos;
