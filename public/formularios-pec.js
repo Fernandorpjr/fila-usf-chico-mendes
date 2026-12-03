@@ -36,7 +36,7 @@ const FORMULARIOS_PEC_REG = {
     icon: '🔬'
   },
   'mamografia': {
-    url: '/formularios/requisicao-mamografia.html?v=1.2',
+    url: '/formularios/requisicao-mamografia.html?v=1.3',
     titulo: '🎀 Requisição de Mamografia (A4 Frente e Verso)',
     shortLabel: '🎀 Mamografia',
     icon: '🎀'

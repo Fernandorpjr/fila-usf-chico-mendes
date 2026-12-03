@@ -570,7 +570,9 @@ test('Formulário PEC Offline: Requisição de Mamografia A4 Frente e Verso com 
   assert.equal(mamoHtml.includes("'FORM_BRANCO'"), true);
   assert.equal(mamoHtml.includes("'FORM_IMPRIMIR'"), true);
   assert.equal(mamoHtml.includes('d.profissional || saved.resp_mamo'), true);
-  assert.equal(mamoHtml.includes('.t { white-space: nowrap; font-size: 9pt; font-weight: 700; color: #000; line-height: 1.1; }'), true);
+  assert.equal(mamoHtml.includes('.t { white-space: nowrap; font-size: 8.4pt; font-weight: 400; color: #000; line-height: 1.1; }'), true);
+  assert.equal(mamoHtml.includes('-webkit-text-stroke: .38px #000;'), true);
+  assert.equal(mamoHtml.includes('-webkit-text-stroke: .62px #000;'), true);
   assert.equal(mamoHtml.includes('font-size: 10.5pt; font-weight: 900; color: #000;'), true);
   assert.equal(mamoHtml.includes('top:39.45mm;transform:translateY(-50%)"><span>Unidade de Saúde</span>'), true);
   assert.equal(mamoHtml.includes('data-k="c4" data-max="47" style="left:12.50mm;top:44.50mm;'), true);
@@ -586,7 +588,7 @@ test('Formulário PEC Offline: Requisição de Mamografia A4 Frente e Verso com 
 
   // 4. Integração restrita a Médico, Enfermagem e Odontologia em formularios-pec.js
   assert.equal(formsSrc.includes("'mamografia'"), true);
-  assert.equal(formsSrc.includes('/formularios/requisicao-mamografia.html?v=1.2'), true);
+  assert.equal(formsSrc.includes('/formularios/requisicao-mamografia.html?v=1.3'), true);
   const setoresSlice = extractSlice(formsSrc, 'const FORMULARIOS_POR_SETOR = {', 'const FORMULARIOS_LINHA_FILA = {');
   for (const setor of ["'Médico':", "'Enfermagem':", "'Odontologia':"]) {
     const linha = setoresSlice.split('\n').find(l => l.includes(setor)) || '';
