@@ -1348,6 +1348,16 @@
                 : calcularIdadePorDataBR(d.paciente_dn);
             setInputByLabel('Idade', idadeCalc, 0);
             setInputByLabel('Nome Completo da Mãe', d.paciente_mae || '', 0);
+            const racaNorm = String(d.paciente_raca || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+            const racaMapId = racaNorm.startsWith('branc') ? 'branca'
+              : (racaNorm.startsWith('pret') || racaNorm.startsWith('negr')) ? 'preta'
+              : racaNorm.startsWith('pard') ? 'parda'
+              : racaNorm.startsWith('amarel') ? 'amarela'
+              : racaNorm.startsWith('indig') ? 'indigena' : '';
+            if (racaMapId) {
+                const cbRacaCito = document.getElementById(racaMapId);
+                if (cbRacaCito) cbRacaCito.checked = true;
+            }
             setInputByLabel('Endereço (Logradouro)', d.paciente_logradouro || d.paciente_endereco || '', 0);
             setInputByLabel('Número', d.paciente_numero || '', 0);
             setInputByLabel('Complemento', d.paciente_complemento || '', 0);

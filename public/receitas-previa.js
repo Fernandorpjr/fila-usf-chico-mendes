@@ -1043,7 +1043,7 @@ function mesclarOcrNoFormularioCaptura(o) {
   [
     'paciente_cpf', 'paciente_rg', 'paciente_endereco', 'paciente_numero', 'paciente_complemento',
     'paciente_bairro', 'paciente_cep', 'paciente_municipio', 'paciente_uf',
-    'paciente_data_nascimento', 'paciente_sexo', 'paciente_telefone', 'paciente_mae',
+    'paciente_data_nascimento', 'paciente_sexo', 'paciente_raca', 'paciente_etnia', 'paciente_telefone', 'paciente_mae',
     'especialidade', 'tipo_vaga', 'risco', 'hipotese_diagnostica', 'cid10',
     'codigo_solicitacao', 'observacoes_revisada', 'destino_ia', 'cabecalho_documento', 'tipo_receita_canonico'
   ].forEach(k => {

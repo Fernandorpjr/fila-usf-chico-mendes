@@ -564,16 +564,25 @@ test('Formulário PEC Offline: Requisição de Mamografia A4 Frente e Verso com 
     assert.equal(mamoHtml.includes(k), true, `Chave única ausente na página 2: ${k}`);
   }
 
-  // 3. Contrato postMessage
+  // 3. Contrato postMessage, tipografia em negrito, alinhamento Unidade/Nacionalidade e Cor/Raça via OCR
   assert.equal(mamoHtml.includes("form: 'mamografia'"), true);
   assert.equal(mamoHtml.includes("'FORM_PREENCHER'"), true);
   assert.equal(mamoHtml.includes("'FORM_BRANCO'"), true);
   assert.equal(mamoHtml.includes("'FORM_IMPRIMIR'"), true);
   assert.equal(mamoHtml.includes('d.profissional || saved.resp_mamo'), true);
+  assert.equal(mamoHtml.includes('.t { white-space: nowrap; font-size: 8.4pt; font-weight: 700; color: #000; line-height: 1.1; }'), true);
+  assert.equal(mamoHtml.includes('top:39.65mm;transform:translateY(-50%)"><span>Unidade de Saúde</span>'), true);
+  assert.equal(mamoHtml.includes('data-k="c4" data-max="47" style="left:12.50mm;top:44.40mm;'), true);
+  assert.equal(mamoHtml.includes('top:88.55mm;transform:translateY(-50%)"><span>Nacionalidade</span>'), true);
+  assert.equal(mamoHtml.includes('data-k="l14" style="left:86.69mm;top:93.68mm;'), true);
+  for (const rId of ['cb-raca-branca', 'cb-raca-preta', 'cb-raca-parda', 'cb-raca-amarela', 'cb-raca-indigena']) {
+    assert.equal(mamoHtml.includes(`id="${rId}"`), true, `Checkbox de raça ausente: ${rId}`);
+  }
+  assert.equal(mamoHtml.includes('d.paciente_raca'), true);
 
   // 4. Integração restrita a Médico, Enfermagem e Odontologia em formularios-pec.js
   assert.equal(formsSrc.includes("'mamografia'"), true);
-  assert.equal(formsSrc.includes('/formularios/requisicao-mamografia.html?v=1.0'), true);
+  assert.equal(formsSrc.includes('/formularios/requisicao-mamografia.html?v=1.1'), true);
   const setoresSlice = extractSlice(formsSrc, 'const FORMULARIOS_POR_SETOR = {', 'const FORMULARIOS_LINHA_FILA = {');
   for (const setor of ["'Médico':", "'Enfermagem':", "'Odontologia':"]) {
     const linha = setoresSlice.split('\n').find(l => l.includes(setor)) || '';

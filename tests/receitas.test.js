@@ -555,4 +555,12 @@ test('Sugestão automática de Formulário PEC (Controle Especial C1/B1) e cálc
   assert.equal(est.saldo_a_retirar_auto, 150);
   assert.equal(est.proxima_retirada_auto, '01/12/2026');
   assert.equal(est.data_termino_auto, '01/12/2026');
+
+  // Normalização de Cor/Raça em dados_extras (SUS: Branca, Preta, Parda, Amarela, Indígena; null se ausente)
+  const { normalizarDadosExtras } = require('../lib/receitas');
+  assert.equal(normalizarDadosExtras({ paciente_raca: 'parda' }).paciente_raca, 'Parda');
+  assert.equal(normalizarDadosExtras({ raca: 'negra' }).paciente_raca, 'Preta');
+  assert.equal(normalizarDadosExtras({ cor_raca: 'indigena', paciente_etnia: 'Xukuru' }).paciente_raca, 'Indígena');
+  assert.equal(normalizarDadosExtras({ cor_raca: 'indigena', paciente_etnia: 'Xukuru' }).paciente_etnia, 'Xukuru');
+  assert.equal(normalizarDadosExtras({ paciente_sexo: 'F' }).paciente_raca, undefined);
 });

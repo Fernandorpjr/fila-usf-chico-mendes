@@ -30,13 +30,13 @@ const FORMULARIOS_PEC_REG = {
     icon: '📋'
   },
   'citopatologico': {
-    url: '/formularios/requisicao-exame-citopatologico.html?v=1.3',
+    url: '/formularios/requisicao-exame-citopatologico.html?v=1.4',
     titulo: '🔬 Requisição de Exame Citopatológico',
     shortLabel: '🔬 Citopatológico',
     icon: '🔬'
   },
   'mamografia': {
-    url: '/formularios/requisicao-mamografia.html?v=1.0',
+    url: '/formularios/requisicao-mamografia.html?v=1.1',
     titulo: '🎀 Requisição de Mamografia (A4 Frente e Verso)',
     shortLabel: '🎀 Mamografia',
     icon: '🎀'
@@ -463,6 +463,8 @@ function montarPayloadFormulario({ modo, setor, acsNome, paciente, previa, anexo
     paciente_endereco: endDecomp.endereco_completo || endDecomp.logradouro || '',
     paciente_dn: ocrAtivo?.paciente_data_nascimento || ext.paciente_data_nascimento || '',
     paciente_sexo: ocrAtivo?.paciente_sexo || ext.paciente_sexo || '',
+    paciente_raca: ocrAtivo?.paciente_raca || ext.paciente_raca || paciente?.raca || '',
+    paciente_etnia: ocrAtivo?.paciente_etnia || ext.paciente_etnia || paciente?.etnia || '',
     paciente_telefone: telFmt,
     paciente_mae: ocrAtivo?.paciente_mae || ext.paciente_mae || '',
     prescricao,
@@ -1075,6 +1077,8 @@ window.aplicarProcedimentoSisregNaFicha = function (proc, setor = 'Médico', dad
           paciente_endereco: endProc.endereco_completo || endProc.logradouro || '',
           paciente_dn: d.paciente_dn || '',
           paciente_sexo: d.paciente_sexo || '',
+          paciente_raca: d.paciente_raca || '',
+          paciente_etnia: d.paciente_etnia || '',
           paciente_mae: d.paciente_mae || '',
           tipo_vaga: d.tipo_vaga || '',
           risco: d.risco || '',
@@ -1130,6 +1134,8 @@ window.aplicarProcedimentoSisregNaFicha = function (proc, setor = 'Médico', dad
       paciente_data_nascimento: d.paciente_dn || baseExt.paciente_data_nascimento || null,
       paciente_mae: d.paciente_mae || baseExt.paciente_mae || null,
       paciente_sexo: d.paciente_sexo || baseExt.paciente_sexo || null,
+      paciente_raca: d.paciente_raca || baseExt.paciente_raca || null,
+      paciente_etnia: d.paciente_etnia || baseExt.paciente_etnia || null,
       tipo_vaga: d.tipo_vaga || baseExt.tipo_vaga || null,
       risco: d.risco || baseExt.risco || null,
       codigo_solicitacao: d.codigo_solicitacao || baseExt.codigo_solicitacao || null,
