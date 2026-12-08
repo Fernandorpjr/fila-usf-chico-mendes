@@ -151,8 +151,15 @@ test('isPublicApiRoute restricts public routes to TV, QR status, auth, health, h
   assert.equal(isPublicApiRoute('GET', '/patients/42/status'), true);
   assert.equal(isPublicApiRoute('POST', '/dispositivos/heartbeat'), true);
   assert.equal(isPublicApiRoute('GET', '/cron/limpeza'), true);
+  assert.equal(isPublicApiRoute('GET', '/mobile-scan/0123456789abcdef0123456789abcdef0123456789abcdef/status'), true);
+  assert.equal(isPublicApiRoute('POST', '/mobile-scan/0123456789abcdef0123456789abcdef0123456789abcdef/upload'), true);
 
-  // Protegidas (exigem sessão ou admin)
+  // Protegidas (exigem sessão ou admin) + controle interno da ponte celular
+  assert.equal(isPublicApiRoute('POST', '/mobile-scan/session'), false);
+  assert.equal(isPublicApiRoute('GET', '/mobile-scan/0123456789abcdef0123456789abcdef0123456789abcdef/poll'), false);
+  assert.equal(isPublicApiRoute('POST', '/mobile-scan/0123456789abcdef0123456789abcdef0123456789abcdef/ack'), false);
+  assert.equal(isPublicApiRoute('DELETE', '/mobile-scan/0123456789abcdef0123456789abcdef0123456789abcdef'), false);
+  assert.equal(isPublicApiRoute('GET', '/mobile-scan/curto/status'), false);
   assert.equal(isPublicApiRoute('GET', '/queues'), false);
   assert.equal(isPublicApiRoute('GET', '/history'), false);
   assert.equal(isPublicApiRoute('GET', '/attended'), false);
@@ -707,7 +714,7 @@ test('Sala de Agendamento (Admin-only manual), Atendidos e SISREG invariants are
   assert.equal(indexHtml.includes('formularios-pec.js?v=2.7'), true);
   assert.equal(indexHtml.includes('dispositivos.js?v=5.4'), true);
   assert.equal(indexHtml.includes('receitas-calculo.js?v=1.2'), true);
-  assert.equal(indexHtml.includes('receitas-previa.js?v=3.1'), true);
+  assert.equal(indexHtml.includes('receitas-previa.js?v=3.2'), true);
   assert.equal(indexHtml.includes('app.js?v=9.0'), true);
   const dispFront = fs.readFileSync(path.join(__dirname, '..', 'public', 'dispositivos.js'), 'utf8');
   assert.equal(dispFront.includes('bloqueio_total_emergencia'), true);
@@ -738,7 +745,7 @@ test('Devoluções direcionadas, canal ACS no chat, campo solução, atalhos e P
   assert.equal(sisregFront.includes('id="dev-setor-destino"'), true);
   assert.equal(sisregFront.includes('id="dev-profissional"'), true);
   assert.equal(sisregFront.includes('Mudou de endereço'), true);
-  assert.equal(indexHtml.includes('regulacao-sisreg.js?v=2.6'), true);
+  assert.equal(indexHtml.includes('regulacao-sisreg.js?v=2.7'), true);
   assert.equal(indexHtml.includes('.sisreg-med-modal-backdrop { z-index: 10080; }'), true);
 
   // Conferência de anexo (lazy-load), apagamento imediato ao corrigir, prazo 3d (+3d adiar) e atalho de busca

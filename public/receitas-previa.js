@@ -807,16 +807,39 @@ function abrirWebcamScannerPrevia() {
   });
 }
 
+function abrirCelularScannerPrevia() {
+  fecharCameraInlinePrevia();
+  if (window.WebcamScanner) window.WebcamScanner.fechar();
+  if (!window.MobileScanBridge) {
+    if (typeof showToast === 'function') showToast('Ponte de celular indisponível no momento.', true);
+    return;
+  }
+  const vagas = Math.max(0, MAX_ANEXOS_CAPTURA - _previaAnexosCaptura.length);
+  if (vagas <= 0) {
+    if (typeof showToast === 'function') showToast(`Limite de ${MAX_ANEXOS_CAPTURA} arquivos atingido.`, true);
+    return;
+  }
+  salvarRascunhoRecepcaoPrevia(true);
+  window.MobileScanBridge.abrir({
+    contexto: 'Prévia de Documentos (Recepção / Filas)',
+    maxArquivos: vagas,
+    onReceberArquivos: (files) => processarListaImagensReceita(files),
+    onVoltarWebcam: () => abrirWebcamScannerPrevia()
+  });
+}
+
 window.acionarCameraNativaPrevia = acionarCameraNativaPrevia;
 window.acionarUploadArquivoPrevia = acionarUploadArquivoPrevia;
 window.abrirCameraInlinePrevia = abrirCameraInlinePrevia;
 window.abrirWebcamScannerPrevia = abrirWebcamScannerPrevia;
+window.abrirCelularScannerPrevia = abrirCelularScannerPrevia;
 window.capturarFotoCameraInline = capturarFotoCameraInline;
 window.fecharCameraInlinePrevia = fecharCameraInlinePrevia;
 
 function fecharModalCapturaReceita() {
   fecharCameraInlinePrevia();
   if (window.WebcamScanner) window.WebcamScanner.fechar();
+  if (window.MobileScanBridge) window.MobileScanBridge.fechar();
   marcarCapturaPreviaEmAndamento(false);
   document.getElementById('modal-captura-receita')?.classList.remove('show');
   _previaCapturaTargetPatient = null;
@@ -912,6 +935,14 @@ function atualizarTipoGlobalPorAnexos() {
 }
 
 async function comprimirFotoReceita(file) {
+  if (file && file._preOtimizado && file.size <= 1_400_000) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Falha ao ler foto capturada'));
+      reader.onload = (ev) => resolve(ev.target.result);
+      reader.readAsDataURL(file);
+    });
+  }
   const MAX = 1050;
   if (typeof createImageBitmap === 'function') {
     let bitmap = null;

@@ -1,4 +1,4 @@
-// Módulo Reutilizável — Scanner de Documentos A4 via Webcam USB (SISREG / Prévia)
+// Módulo Reutilizável — Scanner A4 Turbo (Webcam USB) + Ponte Celular → PC via QR Code
 (function (root) {
   'use strict';
 
@@ -73,7 +73,7 @@
         brilho,
         nitidez,
         titulo: '⚠️ Pode estar fora de foco ou tremida',
-        dica: 'Ajuste o foco/distância da webcam e use o Timer 3s/5s para segurar firme.'
+        dica: 'Experimente "📑 2 Metades (HD)" ou "📱 Celular (QR)" se a webcam não focar de perto.'
       };
     }
     return {
@@ -81,8 +81,34 @@
       brilho,
       nitidez,
       titulo: '✅ Nitidez e iluminação adequadas para OCR',
-      dica: 'Confira os textos na prévia A4 e clique em Usar Foto.'
+      dica: 'Confira os textos na prévia e clique em Usar Foto.'
     };
+  }
+
+  function aplicarNitidezPixels(rgba, width, height, forca = 0.45) {
+    if (!rgba || !width || !height || width < 3 || height < 3 || rgba.length < width * height * 4) {
+      return rgba;
+    }
+    const f = Math.max(0, Math.min(1.5, Number(forca) || 0));
+    const out = new Uint8ClampedArray(rgba);
+    if (f <= 0) return out;
+
+    const centroPeso = 1 + 4 * f;
+    const stride = width * 4;
+
+    for (let y = 1; y < height - 1; y++) {
+      for (let x = 1; x < width - 1; x++) {
+        const i = (y * width + x) * 4;
+        for (let c = 0; c < 3; c++) {
+          const val =
+            rgba[i + c] * centroPeso -
+            (rgba[i - 4 + c] + rgba[i + 4 + c] + rgba[i - stride + c] + rgba[i + stride + c]) * f;
+          out[i + c] = val < 0 ? 0 : val > 255 ? 255 : Math.round(val);
+        }
+        out[i + 3] = rgba[i + 3];
+      }
+    }
+    return out;
   }
 
   function calcularDimensoesCaptura(videoW, videoH, rotacaoDeg = 0, maxDim = 1600) {
@@ -122,7 +148,9 @@
     const vh = Number(videoH) || 0;
     const rot = ((Number(opcoes.rotacao) || 0) % 360 + 360) % 360;
     const swapped = rot === 90 || rot === 270;
-    const modo = opcoes.modo === 'horizontal' ? 'horizontal' : 'a4_vertical';
+    const modo = (opcoes.modo === 'horizontal' || opcoes.modo === 'a4_metades')
+      ? opcoes.modo
+      : 'a4_vertical';
     const zoomNum = Number(opcoes.zoom);
     const zoom = Number.isFinite(zoomNum) ? Math.max(1, Math.min(2.2, zoomNum)) : 1;
     const maxDim = Number(opcoes.maxDim) > 0 ? Number(opcoes.maxDim) : 1600;
@@ -133,7 +161,11 @@
 
     const effW = swapped ? vh : vw;
     const effH = swapped ? vw : vh;
-    const targetAspect = modo === 'horizontal' ? (297 / 210) : (210 / 297);
+    const targetAspect = modo === 'a4_metades'
+      ? (297 / 185)
+      : modo === 'horizontal'
+        ? (297 / 210)
+        : (210 / 297);
 
     let cropW;
     let cropH;
@@ -164,8 +196,8 @@
     };
   }
 
-  function desenharFrameNoCanvas(ctx, video, dims, espelhar, realceOcr) {
-    if (!ctx || !video || !dims || !dims.outW || !dims.outH) return;
+  function desenharFrameNoCanvas(ctx, source, dims, espelhar, realceOcr) {
+    if (!ctx || !source || !dims || !dims.outW || !dims.outH) return;
     ctx.save();
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, 0, dims.outW, dims.outH);
@@ -173,11 +205,11 @@
     if (dims.rotacaoDeg) ctx.rotate((dims.rotacaoDeg * Math.PI) / 180);
     ctx.scale(espelhar ? -dims.drawScale : dims.drawScale, dims.drawScale);
     if (realceOcr && typeof ctx.filter !== 'undefined') {
-      ctx.filter = 'contrast(1.18) brightness(1.04)';
+      ctx.filter = 'contrast(1.16) brightness(1.03)';
     } else if (typeof ctx.filter !== 'undefined') {
       ctx.filter = 'none';
     }
-    ctx.drawImage(video, -dims.videoW / 2, -dims.videoH / 2, dims.videoW, dims.videoH);
+    ctx.drawImage(source, -dims.videoW / 2, -dims.videoH / 2, dims.videoW, dims.videoH);
     ctx.restore();
   }
 
@@ -192,7 +224,7 @@
       return 'Permissão da webcam negada. Clique no ícone de cadeado/câmera ao lado do endereço do site, libere a Câmera e clique em "Tentar Novamente".';
     }
     if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-      return 'Nenhuma webcam encontrada neste computador. Conecte a webcam na porta USB e clique em "Atualizar".';
+      return 'Nenhuma webcam encontrada neste computador. Use "📱 Usar Celular (QR)" ou conecte uma webcam USB e clique em "Atualizar".';
     }
     if (name === 'NotReadableError' || name === 'TrackStartError') {
       return 'A webcam está ocupada por outro programa (WhatsApp Web, Zoom, Meet ou outra aba). Feche o outro aplicativo e tente novamente.';
@@ -201,8 +233,29 @@
       return 'A resolução escolhida não foi aceita por esta webcam. Selecione "HD (1280×720)" ou "Padrão" e tente novamente.';
     }
     return msg
-      ? `Não foi possível iniciar a webcam (${msg}). Verifique a conexão USB e as permissões do navegador.`
-      : 'Não foi possível iniciar a webcam. Verifique a conexão USB e as permissões do navegador.';
+      ? `Não foi possível iniciar a webcam (${msg}). Verifique a conexão USB ou use "📱 Celular (QR)".`
+      : 'Não foi possível iniciar a webcam. Verifique a conexão USB ou use "📱 Celular (QR)".';
+  }
+
+  function dataUrlParaArquivo(dataUrl, nomeArquivo = 'celular_doc.jpg') {
+    const parts = String(dataUrl || '').split(',');
+    if (parts.length < 2) throw new Error('Arquivo base64 inválido.');
+    const mimeMatch = parts[0].match(/data:([^;]+);base64/i);
+    const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+    const binStr = atob(parts[1]);
+    const bytes = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i++) {
+      bytes[i] = binStr.charCodeAt(i);
+    }
+    const blob = new Blob([bytes], { type: mime });
+    let file = blob;
+    try {
+      file = new File([blob], nomeArquivo, { type: mime });
+    } catch (_) {
+      file.name = nomeArquivo;
+    }
+    file._preOtimizado = true;
+    return file;
   }
 
   const _state = {
@@ -213,10 +266,12 @@
     realceOcr: true,
     resolucao: 'fullhd',
     modo: 'a4_vertical',
+    etapaMetade: 1,
     zoom: 1,
     deviceId: '',
     countdownId: null,
     rafId: null,
+    capturandoBurst: false,
     lastLiveQualityCheckMs: 0,
     pendenteFile: null,
     pendenteUrl: '',
@@ -237,7 +292,7 @@
         if (typeof p.espelhar === 'boolean') _state.espelhar = p.espelhar;
         if (typeof p.realceOcr === 'boolean') _state.realceOcr = p.realceOcr;
         if (p.resolucao && RESOLUCOES[p.resolucao]) _state.resolucao = p.resolucao;
-        if (p.modo === 'horizontal' || p.modo === 'a4_vertical') _state.modo = p.modo;
+        if (['a4_vertical', 'a4_metades', 'horizontal'].includes(p.modo)) _state.modo = p.modo;
         const z = Number(p.zoom);
         if (Number.isFinite(z) && z >= 1 && z <= 2.2) _state.zoom = Number(z.toFixed(2));
       }
@@ -263,7 +318,7 @@
     const style = document.createElement('style');
     style.id = 'webcam-scanner-styles';
     style.textContent = `
-      #modal-webcam-scanner {
+      #modal-webcam-scanner, #modal-mobile-scan-qr {
         display: none;
         position: fixed;
         inset: 0;
@@ -273,10 +328,11 @@
         justify-content: center;
         padding: 12px;
       }
-      #modal-webcam-scanner.show { display: flex; }
+      #modal-mobile-scan-qr { z-index: 10095; }
+      #modal-webcam-scanner.show, #modal-mobile-scan-qr.show { display: flex; }
       .wc-card {
         width: 100%;
-        max-width: 1080px;
+        max-width: 1120px;
         max-height: 95vh;
         background: #ffffff;
         border-radius: 16px;
@@ -315,7 +371,7 @@
         overflow-y: auto;
         background: #f1f5f9;
         display: grid;
-        grid-template-columns: minmax(0, 1fr) 310px;
+        grid-template-columns: minmax(0, 1fr) 330px;
         gap: 14px;
         align-items: start;
       }
@@ -351,6 +407,12 @@
         height: auto;
         max-height: min(64vh, 520px);
       }
+      .wc-stage.wc-stage--metade {
+        aspect-ratio: 297 / 185;
+        width: 100%;
+        height: auto;
+        max-height: min(64vh, 520px);
+      }
       .wc-live-canvas {
         width: 100%;
         height: 100%;
@@ -376,18 +438,19 @@
         justify-content: space-between;
         width: 100%;
         gap: 6px;
+        flex-wrap: wrap;
       }
       .wc-guide-tag {
-        background: rgba(15, 23, 42, 0.82);
+        background: rgba(15, 23, 42, 0.86);
         color: #ecfdf5;
         font-size: 11px;
         font-weight: 800;
         padding: 3px 9px;
         border-radius: 999px;
-        border: 1px solid rgba(52, 211, 153, 0.5);
+        border: 1px solid rgba(52, 211, 153, 0.55);
       }
       .wc-live-quality {
-        background: rgba(15, 23, 42, 0.84);
+        background: rgba(15, 23, 42, 0.86);
         color: #e2e8f0;
         font-size: 11px;
         font-weight: 800;
@@ -398,7 +461,7 @@
       .wc-live-quality.ok { color: #bbf7d0; border-color: rgba(74, 222, 128, 0.65); }
       .wc-live-quality.warn { color: #fde68a; border-color: rgba(251, 191, 36, 0.7); }
       .wc-guide-hint {
-        background: rgba(15, 23, 42, 0.84);
+        background: rgba(15, 23, 42, 0.86);
         color: #f8fafc;
         font-size: 11px;
         font-weight: 800;
@@ -439,11 +502,7 @@
         background: #ffffff;
         display: block;
       }
-      .wc-side-col {
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-      }
+      .wc-side-col { display: flex; flex-direction: column; gap: 10px; }
       .wc-panel {
         background: #ffffff;
         border: 1.5px solid #cbd5e1;
@@ -466,14 +525,14 @@
         justify-content: center;
         gap: 6px;
         width: 100%;
-        min-height: 40px;
-        padding: 9px 12px;
+        min-height: 38px;
+        padding: 8px 11px;
         border-radius: 10px;
         border: 1.5px solid #cbd5e1;
         background: #ffffff;
         color: #0f172a;
         font-family: 'Nunito', sans-serif;
-        font-size: 13px;
+        font-size: 12.5px;
         font-weight: 800;
         cursor: pointer;
         transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
@@ -483,7 +542,7 @@
         background: linear-gradient(135deg, #16a34a, #15803d);
         border-color: #15803d;
         color: #ffffff;
-        font-size: 14px;
+        font-size: 13.5px;
         font-weight: 900;
         min-height: 44px;
         box-shadow: 0 4px 14px rgba(22, 163, 74, 0.3);
@@ -496,6 +555,13 @@
         font-weight: 800;
       }
       .wc-btn-blue:hover { background: linear-gradient(135deg, #3b82f6, #2563eb); border-color: #2563eb; }
+      .wc-btn-indigo {
+        background: linear-gradient(135deg, #4f46e5, #4338ca);
+        border-color: #4338ca;
+        color: #ffffff;
+        font-weight: 800;
+      }
+      .wc-btn-indigo:hover { background: linear-gradient(135deg, #6366f1, #4f46e5); border-color: #4f46e5; }
       .wc-btn-teal {
         background: linear-gradient(135deg, #0d9488, #0f766e);
         border-color: #0f766e;
@@ -503,28 +569,22 @@
         font-weight: 900;
       }
       .wc-btn-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+      .wc-btn-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
       .wc-seg-btn {
         min-height: 36px;
-        padding: 6px 8px;
+        padding: 5px 6px;
         border-radius: 9px;
         border: 1.5px solid #cbd5e1;
         background: #f8fafc;
         color: #334155;
         font-family: 'Nunito', sans-serif;
-        font-size: 12px;
+        font-size: 11.5px;
         font-weight: 800;
         cursor: pointer;
+        text-align: center;
       }
-      .wc-seg-btn.active {
-        background: #0f766e;
-        border-color: #0f766e;
-        color: #ffffff;
-      }
-      .wc-zoom-row {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-      }
+      .wc-seg-btn.active { background: #0f766e; border-color: #0f766e; color: #ffffff; }
+      .wc-zoom-row { display: flex; align-items: center; gap: 6px; }
       .wc-zoom-mini {
         width: 30px;
         height: 30px;
@@ -592,6 +652,18 @@
         border-radius: 9px;
         padding: 8px 10px;
       }
+      .wc-fixed-alert {
+        display: none;
+        font-size: 11.5px;
+        font-weight: 700;
+        color: #92400e;
+        background: #fffbeb;
+        border: 1px solid #fcd34d;
+        border-radius: 9px;
+        padding: 8px 10px;
+        line-height: 1.45;
+      }
+      .wc-hw-controls { display: none; flex-direction: column; gap: 6px; padding-top: 4px; border-top: 1px dashed #cbd5e1; }
       .wc-queue-strip {
         display: none;
         flex-direction: column;
@@ -603,16 +675,67 @@
       }
       .wc-queue-thumbs { display: flex; gap: 6px; flex-wrap: wrap; }
       .wc-queue-thumb {
-        width: 40px;
+        width: 46px;
         height: 54px;
         object-fit: cover;
         border-radius: 5px;
         border: 1.5px solid #16a34a;
       }
-      @media (max-width: 860px) {
+      .ms-qr-card {
+        width: 100%;
+        max-width: 520px;
+        background: #ffffff;
+        border-radius: 18px;
+        overflow: hidden;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+        font-family: 'Nunito', Arial, sans-serif;
+      }
+      .ms-qr-head {
+        background: linear-gradient(135deg, #312e81, #1d4ed8);
+        color: #ffffff;
+        padding: 13px 16px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .ms-qr-body {
+        padding: 18px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+        text-align: center;
+        background: #f8fafc;
+      }
+      .ms-qr-box {
+        background: #ffffff;
+        padding: 14px;
+        border-radius: 14px;
+        border: 2px solid #c7d2fe;
+        box-shadow: 0 6px 18px rgba(79, 70, 229, 0.12);
+        min-width: 248px;
+        min-height: 248px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .ms-qr-status {
+        width: 100%;
+        padding: 10px 12px;
+        border-radius: 10px;
+        font-size: 13px;
+        font-weight: 800;
+        background: #eff6ff;
+        border: 1.5px solid #93c5fd;
+        color: #1e40af;
+      }
+      .ms-qr-status.ok { background: #ecfdf5; border-color: #6ee7b7; color: #065f46; }
+      .ms-qr-status.err { background: #fef2f2; border-color: #fca5a5; color: #991b1b; }
+      @media (max-width: 880px) {
         .wc-body { grid-template-columns: 1fr; }
-        .wc-viewport-col { min-height: 360px; }
-        .wc-stage { height: min(56vh, 460px); }
+        .wc-viewport-col { min-height: 350px; }
+        .wc-stage { height: min(55vh, 450px); }
       }
     `;
     document.head.appendChild(style);
@@ -638,11 +761,12 @@
       <div class="wc-card">
         <div class="wc-head">
           <div class="wc-head-left">
-            <div class="wc-title" id="wc-modal-title">🎥 Scanner A4 por Webcam USB</div>
-            <div class="wc-sub" id="wc-modal-sub">Enquadre a folha A4 na vertical, teste a nitidez e envie direto para leitura OCR</div>
+            <div class="wc-title" id="wc-modal-title">🎥 Scanner A4 Turbo (Webcam USB)</div>
+            <div class="wc-sub" id="wc-modal-sub">Rajada nítida (5 fotos) + realce de texto ou modo 2 Metades HD</div>
           </div>
           <div class="wc-head-right">
             <span id="wc-res-pill" class="wc-res-pill">⏳ Iniciando webcam...</span>
+            <button type="button" id="wc-btn-trocar-celular" class="wc-btn wc-btn-indigo" style="width:auto;min-height:32px;padding:4px 10px;font-size:12px;" onclick="WebcamScanner.trocarParaCelularQR()">📱 Usar Celular (QR)</button>
             <button type="button" class="previa-btn-close-red" onclick="WebcamScanner.fechar()" title="Fechar webcam">✕ Fechar</button>
           </div>
         </div>
@@ -658,25 +782,28 @@
                   <span class="wc-guide-tag" id="wc-guide-tag">📄 Folha A4 Vertical</span>
                   <span class="wc-live-quality" id="wc-live-quality-pill">⏳ Medindo luz/foco...</span>
                 </div>
-                <span class="wc-guide-hint">Enquadre a folha dentro da moldura · Use Timer 3s/5s ou Espaço</span>
+                <span class="wc-guide-hint" id="wc-guide-hint">Enquadre a folha dentro da moldura · Timer 3s/5s ou Espaço</span>
               </div>
               <div class="wc-countdown" id="wc-countdown">3</div>
               <div class="wc-error-box" id="wc-error-box">
                 <div style="font-size:34px;">📷</div>
                 <div class="wc-error-msg" id="wc-error-msg">Não foi possível abrir a webcam.</div>
-                <button type="button" class="wc-btn wc-btn-primary-green" style="max-width:220px;" onclick="WebcamScanner.iniciarStream()">🔄 Tentar Novamente</button>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
+                  <button type="button" class="wc-btn wc-btn-primary-green" style="width:auto;" onclick="WebcamScanner.iniciarStream()">🔄 Tentar Novamente</button>
+                  <button type="button" class="wc-btn wc-btn-indigo" style="width:auto;" onclick="WebcamScanner.trocarParaCelularQR()">📱 Usar Celular (QR)</button>
+                </div>
               </div>
             </div>
 
             <div class="wc-stage" id="wc-stage-review" style="display:none;border-color:#16a34a;">
-              <img id="wc-review-img" class="wc-review-img" alt="Prévia A4 capturada pela webcam">
+              <img id="wc-review-img" class="wc-review-img" alt="Prévia capturada pela webcam">
             </div>
           </div>
 
           <div class="wc-side-col">
             <div id="wc-panel-live-actions" class="wc-panel">
-              <div class="wc-panel-title">📸 Capturar Documento</div>
-              <button type="button" id="wc-btn-capturar" class="wc-btn wc-btn-primary-green" onclick="WebcamScanner.capturarAgora()">📸 Capturar Folha A4 (Espaço)</button>
+              <div class="wc-panel-title" id="wc-capture-panel-title">📸 Capturar Documento</div>
+              <button type="button" id="wc-btn-capturar" class="wc-btn wc-btn-primary-green" onclick="WebcamScanner.capturarAgora()">📸 Capturar com Rajada Nítida (Espaço)</button>
               <div class="wc-btn-grid-2">
                 <button type="button" class="wc-btn wc-btn-blue" onclick="WebcamScanner.iniciarTimer(3)">⏱️ Timer 3s</button>
                 <button type="button" class="wc-btn wc-btn-blue" onclick="WebcamScanner.iniciarTimer(5)">⏱️ Timer 5s</button>
@@ -697,8 +824,9 @@
 
             <div class="wc-panel">
               <div class="wc-panel-title">📐 Enquadramento A4</div>
-              <div class="wc-btn-grid-2">
+              <div class="wc-btn-grid-3">
                 <button type="button" id="wc-mode-a4" class="wc-seg-btn active" onclick="WebcamScanner.definirModo('a4_vertical')">📄 A4 Vertical</button>
+                <button type="button" id="wc-mode-metades" class="wc-seg-btn" onclick="WebcamScanner.definirModo('a4_metades')">📑 2 Metades</button>
                 <button type="button" id="wc-mode-horiz" class="wc-seg-btn" onclick="WebcamScanner.definirModo('horizontal')">🖼️ Horizontal</button>
               </div>
               <div style="font-size:11.5px;font-weight:800;color:#334155;display:flex;justify-content:space-between;">
@@ -715,14 +843,14 @@
                 <button type="button" id="wc-btn-rotate" class="wc-btn" style="min-height:36px;font-size:12px;" onclick="WebcamScanner.girar90()">🔄 Girar 90° (0°)</button>
                 <button type="button" id="wc-btn-mirror" class="wc-btn" style="min-height:36px;font-size:12px;" onclick="WebcamScanner.toggleEspelhar()">🪞 Espelhar</button>
               </div>
-              <label class="wc-toggle-check" title="Aumenta levemente o contraste para destacar letras na leitura OCR">
+              <label class="wc-toggle-check" title="Aplica filtro de nitidez (Unsharp) + contraste para leitura OCR">
                 <input type="checkbox" id="wc-chk-realce" checked>
-                <span>✨ Realce de Texto (OCR)</span>
+                <span>✨ Nitidez + Realce OCR</span>
               </label>
             </div>
 
             <div class="wc-panel">
-              <div class="wc-panel-title">🎥 Câmera &amp; Resolução</div>
+              <div class="wc-panel-title">🎥 Câmera &amp; Foco</div>
               <div class="wc-select-row">
                 <select id="wc-device-select" title="Selecionar webcam USB" aria-label="Selecionar webcam"></select>
                 <button type="button" class="wc-icon-btn" onclick="WebcamScanner.atualizarDispositivos(true)" title="Procurar webcams USB conectadas">🔄</button>
@@ -732,8 +860,9 @@
                 <option value="hd">HD (1280×720)</option>
                 <option value="padrao">Padrão (Compatível)</option>
               </select>
-              <div class="wc-tip-box">
-                💡 <strong>Dica para folha A4:</strong> clique em <strong>⏱️ Timer 3s</strong> ou <strong>5s</strong> para segurar o papel esticado com as duas mãos. Se quiser aproveitar toda a lente na vertical, vire a webcam 90° no suporte e clique em <strong>Girar 90°</strong>.
+              <div id="wc-hw-controls" class="wc-hw-controls"></div>
+              <div id="wc-fixed-focus-alert" class="wc-fixed-alert">
+                ℹ️ Esta webcam não possui autofoco ajustável. Para leitura nítida de letras pequenas, use <strong>📑 2 Metades</strong> ou clique em <strong>📱 Usar Celular (QR)</strong>.
               </div>
             </div>
 
@@ -782,14 +911,39 @@
 
   function aplicarEstadoControlesUI() {
     const isHoriz = _state.modo === 'horizontal';
+    const isMetades = _state.modo === 'a4_metades';
     ['wc-stage-live', 'wc-stage-review'].forEach((id) => {
-      document.getElementById(id)?.classList.toggle('wc-stage--landscape', isHoriz);
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.toggle('wc-stage--landscape', isHoriz);
+      el.classList.toggle('wc-stage--metade', isMetades);
     });
-    document.getElementById('wc-mode-a4')?.classList.toggle('active', !isHoriz);
+    document.getElementById('wc-mode-a4')?.classList.toggle('active', _state.modo === 'a4_vertical');
+    document.getElementById('wc-mode-metades')?.classList.toggle('active', isMetades);
     document.getElementById('wc-mode-horiz')?.classList.toggle('active', isHoriz);
 
     const tag = document.getElementById('wc-guide-tag');
-    if (tag) tag.textContent = isHoriz ? '🖼️ Documento Horizontal' : '📄 Folha A4 Vertical';
+    const hint = document.getElementById('wc-guide-hint');
+    const capTitle = document.getElementById('wc-capture-panel-title');
+    const btnCap = document.getElementById('wc-btn-capturar');
+    if (isMetades) {
+      if (_state.etapaMetade === 1) {
+        if (tag) tag.textContent = '📑 Parte 1/2 — Metade de CIMA (Nome/CNS/Tel)';
+        if (hint) hint.textContent = 'Aproxime a METADE SUPERIOR da folha usando toda a largura da tela';
+        if (capTitle) capTitle.textContent = '📑 Capturar Parte 1/2 (Topo)';
+        if (btnCap) btnCap.textContent = '📸 Capturar Metade de Cima (Espaço)';
+      } else {
+        if (tag) tag.textContent = '📑 Parte 2/2 — Metade de BAIXO (Pedido/CID)';
+        if (hint) hint.textContent = 'Agora aproxime a METADE INFERIOR da folha usando toda a largura da tela';
+        if (capTitle) capTitle.textContent = '📑 Capturar Parte 2/2 (Baixo)';
+        if (btnCap) btnCap.textContent = '📸 Capturar Metade de Baixo (Espaço)';
+      }
+    } else {
+      if (tag) tag.textContent = isHoriz ? '🖼️ Documento Horizontal' : '📄 Folha A4 Vertical';
+      if (hint) hint.textContent = 'Enquadre a folha dentro da moldura · Timer 3s/5s ou Espaço';
+      if (capTitle) capTitle.textContent = '📸 Capturar Documento';
+      if (btnCap) btnCap.textContent = '📸 Capturar com Rajada Nítida (Espaço)';
+    }
 
     const btnRot = document.getElementById('wc-btn-rotate');
     if (btnRot) btnRot.textContent = `🔄 Girar 90° (${_state.rotacao}°)`;
@@ -804,6 +958,75 @@
     const zv = document.getElementById('wc-zoom-val');
     if (zr) zr.value = String(_state.zoom);
     if (zv) zv.textContent = `${_state.zoom.toFixed(2)}x`;
+  }
+
+  function configurarControlesHardware(track) {
+    const hwBox = document.getElementById('wc-hw-controls');
+    const fixedAlert = document.getElementById('wc-fixed-focus-alert');
+    if (!hwBox || !fixedAlert) return;
+    hwBox.innerHTML = '';
+    hwBox.style.display = 'none';
+    fixedAlert.style.display = 'none';
+
+    if (!track || typeof track.getCapabilities !== 'function') {
+      fixedAlert.style.display = 'block';
+      return;
+    }
+
+    let caps = {};
+    let settings = {};
+    try {
+      caps = track.getCapabilities() || {};
+      settings = typeof track.getSettings === 'function' ? (track.getSettings() || {}) : {};
+    } catch (_) {
+      fixedAlert.style.display = 'block';
+      return;
+    }
+
+    let temControle = false;
+    const temFocoManual = Array.isArray(caps.focusMode) && caps.focusMode.includes('manual') && caps.focusDistance;
+
+    if (temFocoManual) {
+      temControle = true;
+      const fd = caps.focusDistance;
+      const valAtual = Number.isFinite(settings.focusDistance) ? settings.focusDistance : (fd.min + fd.max) / 2;
+      const row = document.createElement('div');
+      row.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;font-weight:800;color:#0f172a;margin-bottom:3px;">
+          <span>🎯 Ajuste de Foco Manual</span>
+          <button type="button" id="wc-btn-af-auto" style="border:1px solid #93c5fd;background:#eff6ff;color:#1d4ed8;border-radius:6px;padding:1px 7px;font-size:11px;font-weight:800;cursor:pointer;">Auto</button>
+        </div>
+        <input type="range" id="wc-focus-range" class="wc-zoom-range" style="width:100%;" min="${fd.min}" max="${fd.max}" step="${fd.step || 0.05}" value="${valAtual}">
+      `;
+      hwBox.appendChild(row);
+      row.querySelector('#wc-focus-range')?.addEventListener('input', (e) => {
+        const v = parseFloat(e.target.value);
+        track.applyConstraints({ advanced: [{ focusMode: 'manual', focusDistance: v }] }).catch(() => {});
+      });
+      row.querySelector('#wc-btn-af-auto')?.addEventListener('click', () => {
+        track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+      });
+    } else {
+      fixedAlert.style.display = 'block';
+    }
+
+    if (caps.exposureCompensation && Number.isFinite(caps.exposureCompensation.min) && Number.isFinite(caps.exposureCompensation.max)) {
+      temControle = true;
+      const ec = caps.exposureCompensation;
+      const ecVal = Number.isFinite(settings.exposureCompensation) ? settings.exposureCompensation : 0;
+      const row = document.createElement('div');
+      row.innerHTML = `
+        <div style="font-size:11.5px;font-weight:800;color:#0f172a;margin-bottom:2px;">☀️ Brilho / Exposição da Lente</div>
+        <input type="range" id="wc-exp-range" class="wc-zoom-range" style="width:100%;" min="${ec.min}" max="${ec.max}" step="${ec.step || 0.25}" value="${ecVal}">
+      `;
+      hwBox.appendChild(row);
+      row.querySelector('#wc-exp-range')?.addEventListener('input', (e) => {
+        const v = parseFloat(e.target.value);
+        track.applyConstraints({ advanced: [{ exposureCompensation: v }] }).catch(() => {});
+      });
+    }
+
+    if (temControle) hwBox.style.display = 'flex';
   }
 
   function cancelarTimer() {
@@ -926,10 +1149,10 @@
       return;
     }
     strip.style.display = 'flex';
-    strip.innerHTML = `<div style="font-size:12px;font-weight:900;color:#065f46;">📎 ${total} página(s) capturada(s):</div>` +
+    strip.innerHTML = `<div style="font-size:12px;font-weight:900;color:#065f46;">📎 ${total} captura(s) pronta(s):</div>` +
       `<div class="wc-queue-thumbs">` +
       _state.filaArquivos.map((item, idx) =>
-        `<img class="wc-queue-thumb" src="${item.url}" alt="Página ${idx + 1}" title="Página ${idx + 1}">`
+        `<img class="wc-queue-thumb" src="${item.url}" alt="Parte ${idx + 1}" title="Parte ${idx + 1}">`
       ).join('') +
       `</div>`;
   }
@@ -1066,6 +1289,7 @@
       _state.deviceId = settings.deviceId;
       salvarPrefs();
     }
+    configurarControlesHardware(track);
     await atualizarDispositivos(false);
     iniciarLoopPreview();
   }
@@ -1092,6 +1316,7 @@
     const qBox = document.getElementById('wc-quality-badge');
     const qTit = document.getElementById('wc-quality-titulo');
     const qDica = document.getElementById('wc-quality-dica');
+    const btnUsar = document.getElementById('wc-btn-usar');
     const btnOutra = document.getElementById('wc-btn-outra');
 
     if (revImg) revImg.src = url;
@@ -1099,9 +1324,17 @@
     if (qTit) qTit.textContent = `${qualidade.titulo} (Brilho ${qualidade.brilho} · Nitidez ${qualidade.nitidez})`;
     if (qDica) qDica.textContent = qualidade.dica;
 
-    const maxArq = Number(_state.opcoes?.maxArquivos) || 1;
-    const permitirMulti = Boolean(_state.opcoes?.permitirMultiplas) && (_state.filaArquivos.length + 1 < maxArq);
-    if (btnOutra) btnOutra.style.display = permitirMulti ? 'inline-flex' : 'none';
+    if (_state.modo === 'a4_metades' && _state.etapaMetade === 1) {
+      if (btnUsar) btnUsar.textContent = '✅ Salvar Parte 1 e Capturar Parte 2';
+      if (btnOutra) btnOutra.style.display = 'none';
+    } else {
+      if (btnUsar) btnUsar.textContent = _state.modo === 'a4_metades'
+        ? '✅ Concluir 2 Partes e Escanear (OCR)'
+        : '✅ Usar Foto e Escanear (OCR)';
+      const maxArq = Number(_state.opcoes?.maxArquivos) || 1;
+      const permitirMulti = Boolean(_state.opcoes?.permitirMultiplas) && (_state.filaArquivos.length + 1 < maxArq);
+      if (btnOutra) btnOutra.style.display = permitirMulti ? 'inline-flex' : 'none';
+    }
 
     if (stLive) stLive.style.display = 'none';
     if (stRev) stRev.style.display = 'flex';
@@ -1128,29 +1361,113 @@
     }
   }
 
-  function capturarAgora() {
+  function aplicarSharpenNoCanvas(canvas) {
+    try {
+      const w = canvas.width;
+      const h = canvas.height;
+      if (w < 8 || h < 8 || w * h > 2_600_000) return;
+      const ctx = canvas.getContext('2d');
+      const imgData = ctx.getImageData(0, 0, w, h);
+      const sharp = aplicarNitidezPixels(imgData.data, w, h, 0.45);
+      imgData.data.set(sharp);
+      ctx.putImageData(imgData, 0, 0);
+    } catch (_) {}
+  }
+
+  async function tentarFotoNativaTakePhoto(track) {
+    if (!track || typeof window === 'undefined' || typeof window.ImageCapture !== 'function') return null;
+    try {
+      const ic = new window.ImageCapture(track);
+      const blob = await Promise.race([
+        ic.takePhoto(),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 1400))
+      ]);
+      if (!blob) return null;
+      const bmp = typeof createImageBitmap === 'function' ? await createImageBitmap(blob) : null;
+      if (!bmp) return null;
+      try {
+        const dims = calcularRecorteA4(bmp.width, bmp.height, {
+          rotacao: _state.rotacao,
+          modo: _state.modo,
+          zoom: _state.zoom,
+          maxDim: 1650
+        });
+        const c = document.createElement('canvas');
+        c.width = dims.outW;
+        c.height = dims.outH;
+        desenharFrameNoCanvas(c.getContext('2d'), bmp, dims, _state.espelhar, _state.realceOcr);
+        return c;
+      } finally {
+        if (typeof bmp.close === 'function') bmp.close();
+      }
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function capturarMelhorFrameRajada(video, totalFrames = 5) {
+    let melhorCanvas = null;
+    let melhorNota = -1;
+
+    for (let i = 0; i < totalFrames; i++) {
+      if (!_state.aberto || !video || !video.videoWidth || !video.videoHeight) break;
+      const dims = calcularRecorteA4(video.videoWidth, video.videoHeight, {
+        rotacao: _state.rotacao,
+        modo: _state.modo,
+        zoom: _state.zoom,
+        maxDim: 1600
+      });
+      if (!dims.outW || !dims.outH) break;
+      const c = document.createElement('canvas');
+      c.width = dims.outW;
+      c.height = dims.outH;
+      desenharFrameNoCanvas(c.getContext('2d'), video, dims, _state.espelhar, _state.realceOcr);
+      const q = medirQualidadeCanvas(c);
+      if (q.nitidez > melhorNota) {
+        if (melhorCanvas) {
+          melhorCanvas.width = 0;
+          melhorCanvas.height = 0;
+        }
+        melhorCanvas = c;
+        melhorNota = q.nitidez;
+      } else {
+        c.width = 0;
+        c.height = 0;
+      }
+      if (i < totalFrames - 1) {
+        await new Promise((r) => setTimeout(r, 45));
+      }
+    }
+    return melhorCanvas;
+  }
+
+  async function capturarAgora() {
     cancelarTimer();
+    if (_state.capturandoBurst) return;
     const video = document.getElementById('wc-video');
     if (!video || !video.videoWidth || !video.videoHeight) {
       if (typeof window.showToast === 'function') window.showToast('⏳ Aguarde a webcam carregar a imagem.', true);
       return;
     }
 
-    const dims = calcularRecorteA4(video.videoWidth, video.videoHeight, {
-      rotacao: _state.rotacao,
-      modo: _state.modo,
-      zoom: _state.zoom,
-      maxDim: 1600
-    });
-    if (!dims.outW || !dims.outH) return;
+    _state.capturandoBurst = true;
+    const btnCap = document.getElementById('wc-btn-capturar');
+    const textoAnt = btnCap ? btnCap.textContent : '';
+    if (btnCap) btnCap.textContent = '📸 Capturando melhor foco (rajada)...';
 
-    const canvas = document.createElement('canvas');
-    canvas.width = dims.outW;
-    canvas.height = dims.outH;
-    const ctx = canvas.getContext('2d');
-
+    let canvas = null;
     try {
-      desenharFrameNoCanvas(ctx, video, dims, _state.espelhar, _state.realceOcr);
+      const track = _state.stream ? _state.stream.getVideoTracks()[0] : null;
+      canvas = await tentarFotoNativaTakePhoto(track);
+      if (!canvas) {
+        canvas = await capturarMelhorFrameRajada(video, 5);
+      }
+      if (!canvas) return;
+
+      if (_state.realceOcr) {
+        aplicarSharpenNoCanvas(canvas);
+      }
+
       const qualidade = medirQualidadeCanvas(canvas);
       canvas.toBlob((blob) => {
         if (!blob) {
@@ -1160,17 +1477,22 @@
         limparPendente();
         let file = blob;
         try {
-          file = new File([blob], `webcam_a4_${Date.now()}.jpg`, { type: 'image/jpeg' });
+          file = new File([blob], `webcam_hd_${Date.now()}.jpg`, { type: 'image/jpeg' });
         } catch (_) {
-          file.name = `webcam_a4_${Date.now()}.jpg`;
+          file.name = `webcam_hd_${Date.now()}.jpg`;
         }
+        file._preOtimizado = true;
         _state.pendenteFile = file;
         _state.pendenteUrl = URL.createObjectURL(blob);
         mostrarReview(_state.pendenteUrl, qualidade);
-      }, 'image/jpeg', 0.90);
+      }, 'image/jpeg', 0.92);
     } finally {
-      canvas.width = 0;
-      canvas.height = 0;
+      _state.capturandoBurst = false;
+      if (btnCap) btnCap.textContent = textoAnt;
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
     }
   }
 
@@ -1213,13 +1535,70 @@
     if (!_state.stream) iniciarStream();
   }
 
+  async function juntarDuasMetadesEmUmaFoto(url1, url2) {
+    const load = (src) => new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = src;
+    });
+    const [img1, img2] = await Promise.all([load(url1), load(url2)]);
+    const w = Math.max(img1.naturalWidth || img1.width, img2.naturalWidth || img2.width);
+    const h1 = Math.round((img1.naturalHeight || img1.height) * (w / (img1.naturalWidth || img1.width || w)));
+    const h2 = Math.round((img2.naturalHeight || img2.height) * (w / (img2.naturalWidth || img2.width || w)));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h1 + h2;
+    try {
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img1, 0, 0, w, h1);
+      ctx.drawImage(img2, 0, h1, w, h2);
+      const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.90));
+      if (!blob) return null;
+      let file = blob;
+      try {
+        file = new File([blob], `webcam_a4_metades_${Date.now()}.jpg`, { type: 'image/jpeg' });
+      } catch (_) {
+        file.name = `webcam_a4_metades_${Date.now()}.jpg`;
+      }
+      file._preOtimizado = true;
+      return file;
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  }
+
   function entregarArquivos(arquivos) {
     const cb = _state.opcoes && typeof _state.opcoes.onCapturar === 'function' ? _state.opcoes.onCapturar : null;
     fechar();
     if (cb && arquivos.length > 0) cb(arquivos);
   }
 
-  function confirmarCaptura() {
+  async function confirmarCaptura() {
+    if (_state.modo === 'a4_metades' && _state.etapaMetade === 1 && _state.pendenteFile) {
+      _state.filaArquivos.push({ file: _state.pendenteFile, url: _state.pendenteUrl });
+      _state.pendenteFile = null;
+      _state.pendenteUrl = '';
+      _state.etapaMetade = 2;
+      aplicarEstadoControlesUI();
+      renderFilaThumbs();
+      mostrarLive();
+      if (!_state.stream) iniciarStream();
+      return;
+    }
+
+    const maxArq = Number(_state.opcoes?.maxArquivos) || 1;
+    if (_state.modo === 'a4_metades' && maxArq === 1 && _state.filaArquivos.length === 1 && _state.pendenteFile && _state.pendenteUrl) {
+      try {
+        const combinado = await juntarDuasMetadesEmUmaFoto(_state.filaArquivos[0].url, _state.pendenteUrl);
+        if (combinado) {
+          entregarArquivos([combinado]);
+          return;
+        }
+      } catch (_) {}
+    }
+
     const todos = _state.filaArquivos.map((x) => x.file);
     if (_state.pendenteFile) todos.push(_state.pendenteFile);
     entregarArquivos(todos);
@@ -1231,7 +1610,8 @@
   }
 
   function definirModo(modo) {
-    _state.modo = modo === 'horizontal' ? 'horizontal' : 'a4_vertical';
+    _state.modo = (modo === 'horizontal' || modo === 'a4_metades') ? modo : 'a4_vertical';
+    _state.etapaMetade = 1;
     salvarPrefs();
     aplicarEstadoControlesUI();
   }
@@ -1259,9 +1639,21 @@
     aplicarEstadoControlesUI();
   }
 
+  function trocarParaCelularQR() {
+    const op = _state.opcoes || {};
+    fechar();
+    MobileScanBridge.abrir({
+      contexto: op.titulo || 'Prévia de Documentos',
+      maxArquivos: op.maxArquivos || 6,
+      onReceberArquivos: op.onCapturar,
+      onVoltarWebcam: () => abrir(op)
+    });
+  }
+
   function fechar() {
     if (!_state.aberto && !_state.stream && !_state.rafId) return;
     _state.aberto = false;
+    _state.etapaMetade = 1;
     pararStream();
     limparPendente();
     limparFila();
@@ -1279,11 +1671,12 @@
     fechar();
     _state.opcoes = opcoes;
     _state.aberto = true;
+    _state.etapaMetade = 1;
 
     const tit = document.getElementById('wc-modal-title');
     const sub = document.getElementById('wc-modal-sub');
-    if (tit) tit.textContent = opcoes.titulo || '🎥 Scanner A4 por Webcam USB';
-    if (sub) sub.textContent = opcoes.subtitulo || 'Enquadre a folha A4 na vertical, teste a nitidez e envie direto para leitura OCR';
+    if (tit) tit.textContent = opcoes.titulo || '🎥 Scanner A4 Turbo (Webcam USB)';
+    if (sub) sub.textContent = opcoes.subtitulo || 'Rajada nítida (5 fotos) + realce de texto ou modo 2 Metades HD';
 
     aplicarEstadoControlesUI();
     mostrarLive();
@@ -1307,12 +1700,241 @@
     iniciarStream();
   }
 
+  // ===== PONTE CELULAR -> PC VIA QR CODE (MOBILE SCAN BRIDGE) =====
+  const _msState = {
+    aberto: false,
+    token: '',
+    url: '',
+    pollId: null,
+    opcoes: null,
+    recebidos: 0,
+    processandoPoll: false,
+    idsVistos: new Set()
+  };
+
+  function garantirModalMobileQr() {
+    if (typeof document === 'undefined') return null;
+    injetarEstilos();
+    let modal = document.getElementById('modal-mobile-scan-qr');
+    if (modal) return modal;
+
+    modal = document.createElement('div');
+    modal.id = 'modal-mobile-scan-qr';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) MobileScanBridge.fechar();
+    });
+
+    modal.innerHTML = `
+      <div class="ms-qr-card">
+        <div class="ms-qr-head">
+          <div style="text-align:left;">
+            <div style="font-size:15.5px;font-weight:900;">📱 Escanear pelo Celular → PC</div>
+            <div id="ms-qr-contexto" style="font-size:11.5px;opacity:0.9;">Qualidade máxima com a câmera do celular</div>
+          </div>
+          <button type="button" class="previa-btn-close-red" onclick="MobileScanBridge.fechar()" title="Fechar pareamento">✕ Fechar</button>
+        </div>
+
+        <div class="ms-qr-body">
+          <div id="ms-qr-status" class="ms-qr-status">⏳ Gerando código de conexão...</div>
+          <div id="ms-qr-box" class="ms-qr-box">⏳</div>
+          <div style="font-size:12.5px;color:#334155;font-weight:700;line-height:1.45;max-width:420px;">
+            1. Aponte a câmera do celular para o <strong>QR Code</strong> acima e toque no link.<br>
+            2. Tire a foto da folha A4: ela cai <strong>automaticamente</strong> aqui no PC e já lê pelo OCR!
+          </div>
+          <div id="ms-received-info" style="display:none;width:100%;background:#ecfdf5;border:1.5px solid #6ee7b7;color:#065f46;border-radius:10px;padding:9px 12px;font-size:13px;font-weight:900;"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;width:100%;">
+            <button type="button" id="ms-btn-copiar-link" class="wc-btn" style="flex:1;" onclick="MobileScanBridge.copiarLink()">📋 Copiar Link</button>
+            <button type="button" id="ms-btn-voltar-webcam" class="wc-btn wc-btn-teal" style="flex:1;display:none;" onclick="MobileScanBridge.voltarWebcam()">🎥 Voltar Webcam</button>
+            <button type="button" class="wc-btn wc-btn-primary-green" style="flex:1;min-height:38px;" onclick="MobileScanBridge.fechar()">✅ Concluir</button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+    return modal;
+  }
+
+  function encerrarSessaoRemota(token) {
+    if (!token || typeof fetch !== 'function') return;
+    try {
+      fetch(`/api/mobile-scan/${encodeURIComponent(token)}`, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        keepalive: true
+      }).catch(() => {});
+    } catch (_) {}
+  }
+
+  const MobileScanBridge = {
+    fechar() {
+      if (_msState.pollId) {
+        clearInterval(_msState.pollId);
+        _msState.pollId = null;
+      }
+      const oldToken = _msState.token;
+      _msState.token = '';
+      _msState.aberto = false;
+      _msState.processandoPoll = false;
+      _msState.idsVistos.clear();
+      if (oldToken) encerrarSessaoRemota(oldToken);
+      const modal = typeof document !== 'undefined' ? document.getElementById('modal-mobile-scan-qr') : null;
+      if (modal) modal.classList.remove('show');
+    },
+
+    voltarWebcam() {
+      const fn = _msState.opcoes && typeof _msState.opcoes.onVoltarWebcam === 'function' ? _msState.opcoes.onVoltarWebcam : null;
+      MobileScanBridge.fechar();
+      if (fn) fn();
+    },
+
+    copiarLink() {
+      if (!_msState.url) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(_msState.url).then(() => {
+          if (typeof window.showToast === 'function') window.showToast('🔗 Link copiado! Abra no celular.');
+        }).catch(() => {});
+      }
+    },
+
+    async pollAgora() {
+      if (!_msState.aberto || !_msState.token || _msState.processandoPoll) return;
+      _msState.processandoPoll = true;
+      try {
+        const res = await fetch(`/api/mobile-scan/${encodeURIComponent(_msState.token)}/poll`, {
+          credentials: 'same-origin',
+          cache: 'no-store'
+        });
+        if (!res.ok) return;
+        const data = await res.json().catch(() => ({}));
+        const lista = Array.isArray(data.arquivos) ? data.arquivos : [];
+        const novos = lista.filter((it) => it && it.id && !_msState.idsVistos.has(it.id) && it.data_url);
+        if (novos.length === 0) return;
+
+        const ids = [];
+        const files = [];
+        novos.forEach((it) => {
+          _msState.idsVistos.add(it.id);
+          ids.push(it.id);
+          try {
+            files.push(dataUrlParaArquivo(it.data_url, it.nome_arquivo || `celular_${it.id}.jpg`));
+          } catch (_) {}
+        });
+
+        if (ids.length > 0) {
+          await fetch(`/api/mobile-scan/${encodeURIComponent(_msState.token)}/ack`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ids })
+          }).catch(() => {});
+        }
+
+        if (files.length > 0) {
+          _msState.recebidos += files.length;
+          const info = document.getElementById('ms-received-info');
+          if (info) {
+            info.style.display = 'block';
+            info.textContent = `✅ ${_msState.recebidos} foto(s) recebida(s) do celular e enviadas ao OCR! Continue fotografando outra página ou clique em Concluir.`;
+          }
+          const st = document.getElementById('ms-qr-status');
+          if (st) {
+            st.className = 'ms-qr-status ok';
+            st.textContent = `🟢 Conectado! ${_msState.recebidos} arquivo(s) recebido(s).`;
+          }
+          const cb = _msState.opcoes && typeof _msState.opcoes.onReceberArquivos === 'function'
+            ? _msState.opcoes.onReceberArquivos
+            : null;
+          if (cb) cb(files);
+        }
+      } catch (_) {
+      } finally {
+        _msState.processandoPoll = false;
+      }
+    },
+
+    async abrir(opcoes = {}) {
+      const modal = garantirModalMobileQr();
+      if (!modal) return;
+      MobileScanBridge.fechar();
+      _msState.opcoes = opcoes;
+      _msState.aberto = true;
+      _msState.recebidos = 0;
+
+      const ctxEl = document.getElementById('ms-qr-contexto');
+      const stEl = document.getElementById('ms-qr-status');
+      const boxEl = document.getElementById('ms-qr-box');
+      const infoEl = document.getElementById('ms-received-info');
+      const btnVoltar = document.getElementById('ms-btn-voltar-webcam');
+      if (ctxEl) ctxEl.textContent = opcoes.contexto || 'Prévia de Documentos';
+      if (stEl) { stEl.className = 'ms-qr-status'; stEl.textContent = '⏳ Gerando sessão segura (15 min)...'; }
+      if (boxEl) boxEl.innerHTML = '⏳';
+      if (infoEl) { infoEl.style.display = 'none'; infoEl.textContent = ''; }
+      if (btnVoltar) btnVoltar.style.display = typeof opcoes.onVoltarWebcam === 'function' ? 'inline-flex' : 'none';
+
+      modal.classList.add('show');
+
+      try {
+        const res = await fetch('/api/mobile-scan/session', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contexto: opcoes.contexto || 'Prévia SISREG',
+            max_arquivos: Number(opcoes.maxArquivos) || 6
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.token) {
+          throw new Error(data.error || 'Não foi possível criar sessão no servidor.');
+        }
+        if (!_msState.aberto) {
+          encerrarSessaoRemota(data.token);
+          return;
+        }
+        _msState.token = data.token;
+        _msState.url = `${window.location.origin}/scanner-celular.html?token=${encodeURIComponent(data.token)}`;
+
+        if (boxEl) {
+          boxEl.innerHTML = '';
+          if (typeof window.QRCode === 'function') {
+            new window.QRCode(boxEl, {
+              text: _msState.url,
+              width: 220,
+              height: 220,
+              colorDark: '#0f172a',
+              colorLight: '#ffffff',
+              correctLevel: window.QRCode.CorrectLevel ? window.QRCode.CorrectLevel.M : undefined
+            });
+          } else {
+            boxEl.innerHTML = `<a href="${_msState.url}" target="_blank" rel="noopener noreferrer" style="word-break:break-all;font-size:12px;font-weight:800;">${_msState.url}</a>`;
+          }
+        }
+        if (stEl) {
+          stEl.className = 'ms-qr-status ok';
+          stEl.textContent = '📲 Aguardando foto do celular... (válido por 15 min)';
+        }
+        _msState.pollId = setInterval(() => MobileScanBridge.pollAgora(), 1500);
+      } catch (err) {
+        if (stEl) {
+          stEl.className = 'ms-qr-status err';
+          stEl.textContent = `❌ ${err.message || 'Erro ao iniciar conexão com o celular.'}`;
+        }
+        if (boxEl) boxEl.textContent = '⚠️';
+      }
+    }
+  };
+
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && _state.aberto) fechar();
     });
     if (typeof window !== 'undefined') {
-      window.addEventListener('pagehide', fechar);
+      window.addEventListener('pagehide', () => {
+        fechar();
+        MobileScanBridge.fechar();
+      });
     }
   }
 
@@ -1333,16 +1955,21 @@
     ajustarZoom,
     girar90,
     toggleEspelhar,
+    trocarParaCelularQR,
     avaliarQualidadePixels,
+    aplicarNitidezPixels,
     calcularDimensoesCaptura,
     calcularRecorteA4,
-    formatarErroWebcam
+    formatarErroWebcam,
+    dataUrlParaArquivo
   };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;
+    module.exports.MobileScanBridge = MobileScanBridge;
   }
   if (root) {
     root.WebcamScanner = api;
+    root.MobileScanBridge = MobileScanBridge;
   }
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -41,6 +41,7 @@ const {
   salvarPreviaReceita
 } = require('./lib/receitas');
 const { setupSisreg } = require('./lib/sisreg');
+const { setupMobileScan } = require('./lib/mobile-scan');
 const {
   normalizarPayloadExamesColeta,
   extrairCodigosExamesDeTexto,
@@ -1160,6 +1161,7 @@ setupDispositivos(app, pool, isValidAdminPass);
 setupHistorico(app, pool, isValidAdminPass);
 setupReceitas(app, pool);
 setupSisreg(app, pool, isValidAdminPass);
+setupMobileScan(app, pool);
 
 // ====== API Routes ======
 
