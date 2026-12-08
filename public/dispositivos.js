@@ -323,7 +323,10 @@ async function verificarLiberacaoDispositivoAgora() {
 }
 
 async function desbloqueioEmergencialAdmin() {
-  const senha = prompt('🔑 Digite a senha EXCLUSIVA de Administrador para acesso emergencial (máx. 3 erros):');
+  const senha = await solicitarSenhaMascarada({
+    titulo: 'Desbloqueio Emergencial',
+    mensagem: '🔑 Digite a senha EXCLUSIVA de Administrador para acesso emergencial (máx. 3 erros):'
+  });
   if (!senha) return;
   const s = senha.trim();
   if (!s) return;

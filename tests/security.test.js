@@ -714,10 +714,10 @@ test('Sala de Agendamento (Admin-only manual), Atendidos e SISREG invariants are
   assert.equal(sisregFront.includes("buscarAtalhoSisreg('EXAMES DE LABORATORIO')"), true);
   assert.equal(indexHtml.includes('id="sm-busca-vaga"'), true);
   assert.equal(indexHtml.includes('formularios-pec.js?v=2.7'), true);
-  assert.equal(indexHtml.includes('dispositivos.js?v=5.4'), true);
+  assert.equal(indexHtml.includes('dispositivos.js?v=5.5'), true);
   assert.equal(indexHtml.includes('receitas-calculo.js?v=1.2'), true);
   assert.equal(indexHtml.includes('receitas-previa.js?v=3.2'), true);
-  assert.equal(indexHtml.includes('app.js?v=9.0'), true);
+  assert.equal(indexHtml.includes('app.js?v=9.1'), true);
   const dispFront = fs.readFileSync(path.join(__dirname, '..', 'public', 'dispositivos.js'), 'utf8');
   assert.equal(dispFront.includes('bloqueio_total_emergencia'), true);
   assert.equal(dispFront.includes('BLOQUEIO TOTAL DO APARELHO'), true);
@@ -747,7 +747,7 @@ test('Devoluções direcionadas, canal ACS no chat, campo solução, atalhos e P
   assert.equal(sisregFront.includes('id="dev-setor-destino"'), true);
   assert.equal(sisregFront.includes('id="dev-profissional"'), true);
   assert.equal(sisregFront.includes('Mudou de endereço'), true);
-  assert.equal(indexHtml.includes('regulacao-sisreg.js?v=2.7'), true);
+  assert.equal(indexHtml.includes('regulacao-sisreg.js?v=2.8'), true);
   assert.equal(indexHtml.includes('.sisreg-med-modal-backdrop { z-index: 10080; }'), true);
 
   // Conferência de anexo (lazy-load), apagamento imediato ao corrigir, prazo 3d (+3d adiar) e atalho de busca
@@ -807,4 +807,43 @@ test('Dashboard Privado separa Gerente x Admin (Dispositivos só Admin) e manté
   assert.equal(dashHtml.includes('textContent = "API"'), false);
   assert.equal(indexHtml.includes('admin-strict-only'), true);
   assert.equal(indexHtml.includes('manager-or-admin-tab'), true);
+});
+
+test('Senhas de Administrador/Gerente usam modal mascarado (nunca prompt em texto plano)', () => {
+  const root = path.join(__dirname, '..');
+  const publicDir = path.join(root, 'public');
+  const indexHtml = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(publicDir, 'app.js'), 'utf8');
+
+  assert.equal(indexHtml.includes('id="modal-senha-mascarada"'), true);
+  assert.equal(indexHtml.includes('z-index: 1000050;'), true);
+  assert.match(indexHtml, /<input[^>]*type="password"[^>]*id="modal-senha-input"/);
+
+  assert.equal(appJs.includes('function solicitarSenhaMascarada('), true);
+  assert.equal(appJs.includes("input.type = 'password';"), true);
+  assert.equal(appJs.includes("input.value = '';"), true);
+  assert.equal(appJs.includes('window.solicitarSenhaMascarada = solicitarSenhaMascarada;'), true);
+
+  const arquivos = [
+    ...fs.readdirSync(publicDir)
+      .filter(f => f.endsWith('.js') || f.endsWith('.html'))
+      .map(f => path.join(publicDir, f))
+  ];
+  const formDir = path.join(publicDir, 'formularios');
+  if (fs.existsSync(formDir)) {
+    for (const f of fs.readdirSync(formDir)) {
+      if (f.endsWith('.html') || f.endsWith('.js')) {
+        arquivos.push(path.join(formDir, f));
+      }
+    }
+  }
+
+  for (const filePath of arquivos) {
+    const content = fs.readFileSync(filePath, 'utf8');
+    assert.equal(
+      /prompt\s*\([^\n]*senha/i.test(content),
+      false,
+      `Encontrado prompt() pedindo senha em texto claro em ${path.relative(root, filePath)}`
+    );
+  }
 });

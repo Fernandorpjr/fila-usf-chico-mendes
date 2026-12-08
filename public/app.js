@@ -643,7 +643,10 @@ async function toggleMutiraoHoje(forceLiberar, senhaRetry = '') {
     if (isAdmin) {
       if (!confirm(`🗓️ Confirmar: ${acaoTexto}?`)) return;
     } else {
-      const digitada = prompt(`🗓️ ${acaoTexto}\n\nDigite a senha de administrador:`);
+      const digitada = await solicitarSenhaMascarada({
+        titulo: 'Expediente Extra / Mutirão',
+        mensagem: `🗓️ ${acaoTexto}\n\nDigite a senha de administrador:`
+      });
       if (!digitada) return;
       senha = digitada.trim();
     }
@@ -659,7 +662,10 @@ async function toggleMutiraoHoje(forceLiberar, senhaRetry = '') {
     });
     const data = await res.json().catch(() => ({}));
     if ((res.status === 401 || res.status === 403) && !senhaRetry && typeof pedirSenhaAdmin === 'function') {
-      const digitada = prompt(`🔒 Confirme a senha de Administrador para ${acaoTexto}:`);
+      const digitada = await solicitarSenhaMascarada({
+        titulo: 'Confirmar Senha de Administrador',
+        mensagem: `🔒 Confirme a senha de Administrador para ${acaoTexto}:`
+      });
       if (!digitada) return;
       adminPassword = digitada.trim();
       try { sessionStorage.setItem('usf_admin_pwd', adminPassword); } catch (_) {}
@@ -896,7 +902,10 @@ async function togglePausaPalestra(senhaRetry = '', motivoOverride = null) {
       const msgPrompt = novoEstado
         ? '🎙️ Pausar atendimento em TODOS os computadores e TVs\n\nDigite a senha de administrador:'
         : '🔓 Retomar atendimento em TODOS os computadores e TVs\n\nDigite a senha de administrador:';
-      const digitada = prompt(msgPrompt);
+      const digitada = await solicitarSenhaMascarada({
+        titulo: novoEstado ? 'Pausar Atendimento' : 'Retomar Atendimento',
+        mensagem: msgPrompt
+      });
       if (!digitada) return;
       senhaUsada = digitada.trim();
     } else if (!novoEstado) {
@@ -919,7 +928,10 @@ async function togglePausaPalestra(senhaRetry = '', motivoOverride = null) {
     });
     const data = await res.json().catch(() => ({}));
     if ((res.status === 401 || res.status === 403) && !senhaRetry) {
-      const digitada = prompt('🔒 Confirme a senha de Administrador para alterar a pausa global:');
+      const digitada = await solicitarSenhaMascarada({
+        titulo: 'Confirmar Senha de Administrador',
+        mensagem: '🔒 Confirme a senha de Administrador para alterar a pausa global:'
+      });
       if (!digitada) return;
       adminPassword = digitada.trim();
       try { sessionStorage.setItem('usf_admin_pwd', adminPassword); } catch (_) {}
@@ -1315,8 +1327,131 @@ function updateClock() {
 }
 setInterval(updateClock, 1000); updateClock();
 
+// ====== MODAL REUTILIZÁVEL DE SENHA MASCARADA ======
+let _senhaModalResolver = null;
+let _senhaModalBound = false;
+
+function isModalSenhaMascaradaAberto() {
+  const modal = document.getElementById('modal-senha-mascarada');
+  return Boolean(modal && modal.classList.contains('show'));
+}
+
+function fecharModalSenhaMascarada(valor = null) {
+  const modal = document.getElementById('modal-senha-mascarada');
+  const input = document.getElementById('modal-senha-input');
+  const erro = document.getElementById('modal-senha-erro');
+  const toggleBtn = document.getElementById('modal-senha-toggle-vis');
+  if (modal) modal.classList.remove('show');
+  if (input) {
+    input.value = '';
+    input.type = 'password';
+  }
+  if (erro) erro.textContent = '';
+  if (toggleBtn) {
+    toggleBtn.textContent = '👁️';
+    toggleBtn.setAttribute('aria-pressed', 'false');
+    toggleBtn.setAttribute('aria-label', 'Mostrar senha');
+  }
+  const resolver = _senhaModalResolver;
+  _senhaModalResolver = null;
+  if (typeof resolver === 'function') resolver(valor);
+}
+
+function garantirEventosModalSenha() {
+  if (_senhaModalBound) return;
+  const modal = document.getElementById('modal-senha-mascarada');
+  const form = document.getElementById('modal-senha-form');
+  const input = document.getElementById('modal-senha-input');
+  const erro = document.getElementById('modal-senha-erro');
+  const btnCancel = document.getElementById('modal-senha-btn-cancelar');
+  const btnX = document.getElementById('modal-senha-btn-x');
+  const btnToggle = document.getElementById('modal-senha-toggle-vis');
+  if (!modal || !form || !input) return;
+  _senhaModalBound = true;
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const val = input.value || '';
+    if (!val.trim()) {
+      if (erro) erro.textContent = 'Digite a senha para continuar.';
+      input.focus();
+      return;
+    }
+    fecharModalSenhaMascarada(val);
+  });
+
+  if (btnCancel) btnCancel.addEventListener('click', () => fecharModalSenhaMascarada(null));
+  if (btnX) btnX.addEventListener('click', () => fecharModalSenhaMascarada(null));
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) fecharModalSenhaMascarada(null);
+  });
+
+  if (btnToggle) {
+    btnToggle.addEventListener('click', () => {
+      const mostrar = input.type === 'password';
+      input.type = mostrar ? 'text' : 'password';
+      btnToggle.textContent = mostrar ? '🙈' : '👁️';
+      btnToggle.setAttribute('aria-pressed', mostrar ? 'true' : 'false');
+      btnToggle.setAttribute('aria-label', mostrar ? 'Ocultar senha' : 'Mostrar senha');
+      input.focus();
+    });
+  }
+
+  input.addEventListener('input', () => {
+    if (erro && erro.textContent) erro.textContent = '';
+  });
+}
+
+function solicitarSenhaMascarada(opcoes = {}) {
+  const cfg = typeof opcoes === 'string' ? { mensagem: opcoes } : (opcoes || {});
+  const modal = document.getElementById('modal-senha-mascarada');
+  const tituloEl = document.getElementById('modal-senha-titulo');
+  const msgEl = document.getElementById('modal-senha-mensagem');
+  const input = document.getElementById('modal-senha-input');
+  const erro = document.getElementById('modal-senha-erro');
+  const toggleBtn = document.getElementById('modal-senha-toggle-vis');
+  const btnConfirm = document.getElementById('modal-senha-btn-confirmar');
+
+  if (!modal || !input) {
+    return Promise.resolve(null);
+  }
+
+  if (_senhaModalResolver) {
+    const prev = _senhaModalResolver;
+    _senhaModalResolver = null;
+    prev(null);
+  }
+
+  garantirEventosModalSenha();
+
+  if (tituloEl) tituloEl.textContent = cfg.titulo || 'Senha de Administrador';
+  if (msgEl) msgEl.textContent = cfg.mensagem || 'Digite a senha para confirmar esta ação:';
+  input.value = '';
+  input.type = 'password';
+  input.placeholder = cfg.placeholder || '••••••••';
+  if (erro) erro.textContent = '';
+  if (toggleBtn) {
+    toggleBtn.textContent = '👁️';
+    toggleBtn.setAttribute('aria-pressed', 'false');
+    toggleBtn.setAttribute('aria-label', 'Mostrar senha');
+  }
+  if (btnConfirm) btnConfirm.textContent = cfg.confirmText || '🔓 Confirmar';
+
+  modal.classList.add('show');
+  requestAnimationFrame(() => input.focus());
+  setTimeout(() => input.focus(), 30);
+
+  return new Promise((resolve) => {
+    _senhaModalResolver = resolve;
+  });
+}
+
+window.solicitarSenhaMascarada = solicitarSenhaMascarada;
+window.isModalSenhaMascaradaAberto = isModalSenhaMascaradaAberto;
+window.fecharModalSenhaMascarada = fecharModalSenhaMascarada;
+
 // ====== ADMIN / GERENTE ======
-function toggleAdmin() {
+async function toggleAdmin() {
   if (isAdmin || isGerente) {
     isAdmin = false;
     isGerente = false;
@@ -1331,26 +1466,28 @@ function toggleAdmin() {
     showToast('🔒 Modo público ativado');
     return;
   }
-  const senha = prompt('🔒 Digite a senha de Gerente ou Administrador:');
+  const senha = await solicitarSenhaMascarada({
+    titulo: 'Acesso Gerente / Administrador',
+    mensagem: '🔒 Digite a senha de Gerente ou Administrador:'
+  });
   if (!senha) return;
   const s = senha.trim();
 
-  verifyAdminPasswordServer(s).then(res => {
-    if (res.ok && (res.role === 'admin' || res.role === 'gerente')) {
-      userRole = res.role;
-      isAdmin = res.role === 'admin';
-      isGerente = res.role === 'gerente';
-      adminPassword = s;
-      try {
-        sessionStorage.setItem('usf_admin_pwd', s);
-        sessionStorage.setItem('usf_user_role', res.role);
-      } catch (e) {}
-      showToast(isAdmin ? '🔓 Modo administrador ativado!' : '👔 Modo gerente ativado!');
-      updateAdminUI();
-    } else {
-      handlePrivilegedAuthFailure(res, '❌ Senha incorreta!');
-    }
-  });
+  const res = await verifyAdminPasswordServer(s);
+  if (res.ok && (res.role === 'admin' || res.role === 'gerente')) {
+    userRole = res.role;
+    isAdmin = res.role === 'admin';
+    isGerente = res.role === 'gerente';
+    adminPassword = s;
+    try {
+      sessionStorage.setItem('usf_admin_pwd', s);
+      sessionStorage.setItem('usf_user_role', res.role);
+    } catch (e) {}
+    showToast(isAdmin ? '🔓 Modo administrador ativado!' : '👔 Modo gerente ativado!');
+    updateAdminUI();
+  } else {
+    handlePrivilegedAuthFailure(res, '❌ Senha incorreta!');
+  }
 }
 
 function updateAdminUI() {
@@ -1419,7 +1556,10 @@ async function pedirSenhaAdmin(acaoNome, callback) {
   if (isAdmin && adminPassword) {
     return callback(adminPassword);
   }
-  const senha = prompt(`🔒 Ação exclusiva do ADMINISTRADOR para ${acaoNome}:\n\nDigite a senha de Administrador:`);
+  const senha = await solicitarSenhaMascarada({
+    titulo: 'Senha de Administrador',
+    mensagem: `🔒 Ação exclusiva do ADMINISTRADOR para ${acaoNome}:\n\nDigite a senha de Administrador:`
+  });
   if (!senha) return;
   const s = senha.trim();
   const res = await verifyAdminPasswordServer(s, { apenas_admin: true });
@@ -1435,7 +1575,10 @@ async function pedirSenhaGerenteOuAdmin(acaoNome, callback) {
   if (isManagerOrAdmin() && adminPassword) {
     return callback(adminPassword);
   }
-  const senha = prompt(`🔒 Confirmação requerida para ${acaoNome}:\n\nDigite a senha de Gerente ou Administrador:`);
+  const senha = await solicitarSenhaMascarada({
+    titulo: 'Confirmação de Acesso',
+    mensagem: `🔒 Confirmação requerida para ${acaoNome}:\n\nDigite a senha de Gerente ou Administrador:`
+  });
   if (!senha) return;
   const s = senha.trim();
   const res = await verifyAdminPasswordServer(s);
@@ -1449,6 +1592,10 @@ async function pedirSenhaGerenteOuAdmin(acaoNome, callback) {
 // --- ESC fecha context menu e modais ---
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (isModalSenhaMascaradaAberto()) {
+      fecharModalSenhaMascarada(null);
+      return;
+    }
     closeContextMenu();
     closeTransferModal();
     closePositionModal();
@@ -2499,7 +2646,10 @@ async function callNextMulti(setor, btnElement, count = 3) {
 
 // ====== REMOVE PATIENT ======
 async function removePatient(id, nome) {
-  const senha = prompt(`🗑️ Marcar "${nome}" como DESISTÊNCIA?\n\nDigite a senha administrativa:`);
+  const senha = await solicitarSenhaMascarada({
+    titulo: 'Confirmar Desistência',
+    mensagem: `🗑️ Marcar "${nome}" como DESISTÊNCIA?\n\nDigite a senha administrativa:`
+  });
   if (!senha) return;
   try {
     const r = await fetch(`${API_URL}/remove-patient`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, senha }) });
@@ -2512,7 +2662,10 @@ async function removePatient(id, nome) {
 
 async function deletePatientPermanently(id, nome) {
   if (!confirm(`🚨 CUIDADO! Excluir "${nome}" PERMANENTEMENTE do banco de dados?\nEsta ação não pode ser desfeita.`)) return;
-  const senha = prompt('Digite a senha administrativa para confirmar a EXCLUSÃO PERMANENTE:');
+  const senha = await solicitarSenhaMascarada({
+    titulo: 'Exclusão Permanente',
+    mensagem: 'Digite a senha administrativa para confirmar a EXCLUSÃO PERMANENTE:'
+  });
   if (!senha) return;
   try {
     const r = await fetch(`${API_URL}/patients/${id}/delete`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ senha }) });
@@ -5395,7 +5548,10 @@ async function showQrModalById(patientId) {
 }
 
 async function deleteHistoryItem(id, nome) {
-  const senha = prompt(`🗑️ Excluir "${nome}" do histórico permanentemente?\n\nDigite a senha administrativa:`);
+  const senha = await solicitarSenhaMascarada({
+    titulo: 'Excluir do Histórico',
+    mensagem: `🗑️ Excluir "${nome}" do histórico permanentemente?\n\nDigite a senha administrativa:`
+  });
   if (!senha) return;
   try {
     const r = await fetch(`${API_URL}/history/${id}/delete`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ senha }) });
@@ -7468,7 +7624,10 @@ async function updateAgendStatus(id, status) {
 }
 
 async function deleteAgendamento(id) {
-  const senha = prompt('🗑️ Excluir Agendamento Permanentemente?\n\nDigite a senha administrativa:');
+  const senha = await solicitarSenhaMascarada({
+    titulo: 'Excluir Agendamento',
+    mensagem: '🗑️ Excluir Agendamento Permanentemente?\n\nDigite a senha administrativa:'
+  });
   if (!senha) return;
   try {
     const r = await fetch(`${API_URL}/agendamentos/${id}/delete`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({senha}) });
@@ -8516,7 +8675,10 @@ function exportarAtendidosCSV() {
 
 // ====== RESET ======
 async function resetData() {
-  const senha = prompt('⚠️ RESETAR FILA DIÁRIA\n\nIsso limpará a fila ativa.\n\nDigite a senha administrativa:');
+  const senha = await solicitarSenhaMascarada({
+    titulo: 'Resetar Fila Diária',
+    mensagem: '⚠️ RESETAR FILA DIÁRIA\n\nIsso limpará a fila ativa.\n\nDigite a senha administrativa:'
+  });
   if (!senha) return;
   try {
     const r = await fetch(`${API_URL}/reset`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({senha}) });

@@ -2459,7 +2459,10 @@
 
   async function importarNovaTabelaSisreg(file) {
     if (!file) return;
-    const senha = prompt(`📥 Atualizar Tabela SISREG (${file.name})\n\nDigite a senha de administrador:`);
+    const senha = await solicitarSenhaMascarada({
+      titulo: 'Atualizar Tabela SISREG',
+      mensagem: `📥 Atualizar Tabela SISREG (${file.name})\n\nDigite a senha de administrador:`
+    });
     if (!senha) return;
     try {
       const html = await lerArquivoHtmlCatalogoText(file);
