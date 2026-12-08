@@ -930,6 +930,7 @@
               <input type="file" id="sisreg-file-cam" accept="image/*" capture="environment" style="display:none;" onchange="const fl=this.files?Array.from(this.files):[];this.value='';if(fl.length)processarArquivosCopilotoSisreg(fl);">
               <input type="file" id="sisreg-file-upload" accept="image/*,application/pdf" multiple style="display:none;" onchange="const fl=this.files?Array.from(this.files):[];this.value='';if(fl.length)processarArquivosCopilotoSisreg(fl);">
               <button type="button" id="sisreg-btn-cam" class="btn btn-primary btn-sm" onclick="document.getElementById('sisreg-file-cam').click()">📸 Tirar Foto da Ficha</button>
+              <button type="button" id="sisreg-btn-webcam" class="btn btn-green btn-sm" onclick="abrirWebcamCopilotoSisreg()" title="Abrir Webcam USB com prévia ao vivo e teste de nitidez para escanear a ficha">🎥 Usar Webcam</button>
               <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('sisreg-file-upload').click()">📄 Escolher Foto / PDF (Ctrl+V)</button>
               <button type="button" class="btn btn-sm" style="background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1;font-weight:800;" onclick="limparFichaCopilotoSisreg()">🔄 Nova Prévia</button>
               <div id="sisreg-pac-vinculado-pill" class="sisreg-pac-pill" style="display:none;">
@@ -963,7 +964,7 @@
                   <img id="sisreg-stage-img" src="" alt="Ficha Ambulatorial" draggable="false" style="display:none;">
                   <iframe id="sisreg-stage-pdf-iframe" class="previa-pdf-frame" style="display:none;" title="Prévia PDF SISREG"></iframe>
                   <div id="sisreg-stage-empty" class="sisreg-stage-empty">
-                    📷 Tire foto da <strong>Ficha de Solicitação Ambulatorial</strong>, anexe <strong>PDF</strong> ou cole com <strong>Ctrl+V</strong>.
+                    📷 Use a <strong>Webcam USB</strong>, tire foto da <strong>Ficha de Solicitação Ambulatorial</strong>, anexe <strong>PDF</strong> ou cole com <strong>Ctrl+V</strong>.
                   </div>
                 </div>
                 <div id="sisreg-thumbs-strip" class="vp-thumbs-strip"></div>
@@ -1239,6 +1240,7 @@
                 <input type="file" id="dev-file-cam" accept="image/*" capture="environment" style="display:none;" onchange="const fl=this.files?Array.from(this.files):[];this.value='';if(fl.length)processarArquivosNovaDevolucao(fl);">
                 <input type="file" id="dev-file-upload" accept="image/*,application/pdf" style="display:none;" onchange="const fl=this.files?Array.from(this.files):[];this.value='';if(fl.length)processarArquivosNovaDevolucao(fl);">
                 <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('dev-file-cam').click()" title="Tirar foto da ficha/espelho SISREG">📸 Foto</button>
+                <button type="button" id="dev-btn-webcam" class="btn btn-green btn-sm" onclick="abrirWebcamDevolucaoSisreg()" title="Capturar anexo pela Webcam USB">🎥 Webcam</button>
                 <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('dev-file-upload').click()" title="Anexar foto ou PDF (ou use Ctrl+V)">📎 Foto/PDF (Ctrl+V)</button>
                 <span id="dev-anexo-preview-pill" style="display:none;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;background:#dbeafe;color:#1e40af;font-size:11.5px;font-weight:800;"></span>
               </div>
@@ -1328,6 +1330,7 @@
   }
 
   function fecharModalPreviaRegulacao() {
+    if (window.WebcamScanner) window.WebcamScanner.fechar();
     document.getElementById('modal-previa-regulacao')?.classList.remove('show');
     revogarCopilotoPdfBlobUrl();
   }
@@ -1337,6 +1340,7 @@
   }
 
   function trocarAbaCopilotoRegulacao(aba, subFiltroDev = null) {
+    if (window.WebcamScanner && aba === 'busca') window.WebcamScanner.fechar();
     _sisregAbaAtiva = aba;
     if (aba === 'devolucoes' && subFiltroDev) {
       _sisregDevFiltro = subFiltroDev;
@@ -4101,13 +4105,67 @@
     abrirModalSisregConsulta(setor, 'leitor');
   }
 
+  function abrirWebcamCopilotoSisreg() {
+    if (!window.WebcamScanner) {
+      if (typeof showToast === 'function') showToast('Scanner de webcam indisponível no momento.', true);
+      return;
+    }
+    const vagas = Math.max(0, 6 - _copilotoState.anexos.length);
+    if (vagas <= 0) {
+      if (typeof showToast === 'function') showToast('Limite máximo de 6 arquivos atingido. Clique em "Nova Prévia" para limpar.', true);
+      return;
+    }
+    window.WebcamScanner.abrir({
+      titulo: '🎥 Webcam · Prévia Regulação (SISREG)',
+      subtitulo: 'Enquadre a ficha, teste o foco/iluminação na prévia e envie direto para leitura OCR',
+      permitirMultiplas: true,
+      maxArquivos: vagas,
+      onCapturar: (files) => processarArquivosCopilotoSisreg(files)
+    });
+  }
+
+  function abrirWebcamDevolucaoSisreg() {
+    if (!window.WebcamScanner) {
+      if (typeof showToast === 'function') showToast('Scanner de webcam indisponível no momento.', true);
+      return;
+    }
+    window.WebcamScanner.abrir({
+      titulo: '🎥 Webcam · Anexo de Devolução SISREG',
+      subtitulo: 'Capture a ficha ou tela devolvida pela Central SISREG',
+      permitirMultiplas: false,
+      maxArquivos: 1,
+      onCapturar: (files) => processarArquivosNovaDevolucao(files)
+    });
+  }
+
+  function abrirWebcamModalSisregMedico() {
+    if (!window.WebcamScanner) {
+      if (typeof showToast === 'function') showToast('Scanner de webcam indisponível no momento.', true);
+      return;
+    }
+    const vagas = Math.max(0, 6 - (_modalMedState.anexos || []).length);
+    if (vagas <= 0) {
+      if (typeof showToast === 'function') showToast('Limite máximo de 6 arquivos atingido. Clique em "Nova Leitura" para limpar.', true);
+      return;
+    }
+    window.WebcamScanner.abrir({
+      titulo: '🎥 Webcam · Leitor SISREG (Consultório)',
+      subtitulo: 'Escaneie a ficha ou encaminhamento pela webcam USB e confira a nitidez antes do OCR',
+      permitirMultiplas: true,
+      maxArquivos: vagas,
+      onCapturar: (files) => processarArquivoModalSisregMedico(files)
+    });
+  }
+
   function fecharModalSisregMedico() {
+    if (window.WebcamScanner) window.WebcamScanner.fechar();
     _devolucaoAlvoBuscaId = null;
     document.getElementById('modal-sisreg-medico')?.classList.remove('show');
     revogarMedPdfBlobUrl();
   }
 
   function trocarAbaModalSisregMedico(aba) {
+    if (window.WebcamScanner && aba !== 'leitor') window.WebcamScanner.fechar();
     _modalMedState.aba = aba;
     document.getElementById('sm-tab-busca')?.classList.toggle('active', aba === 'busca');
     document.getElementById('sm-tab-leitor')?.classList.toggle('active', aba === 'leitor');
@@ -4559,6 +4617,9 @@
   window.toggleCorpoCopilotoRegulacao = toggleCorpoCopilotoRegulacao;
   window.trocarAbaCopilotoRegulacao = trocarAbaCopilotoRegulacao;
   window.processarArquivosCopilotoSisreg = processarArquivosCopilotoSisreg;
+  window.abrirWebcamCopilotoSisreg = abrirWebcamCopilotoSisreg;
+  window.abrirWebcamDevolucaoSisreg = abrirWebcamDevolucaoSisreg;
+  window.abrirWebcamModalSisregMedico = abrirWebcamModalSisregMedico;
   window.reanalisarAnexoAtivoCopiloto = reanalisarAnexoAtivoCopiloto;
   window.limparFichaCopilotoSisreg = limparFichaCopilotoSisreg;
   window.desvincularPacienteCopiloto = desvincularPacienteCopiloto;

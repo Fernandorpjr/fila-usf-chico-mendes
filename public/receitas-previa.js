@@ -786,14 +786,37 @@ function acionarUploadArquivoPrevia() {
   document.getElementById('pr-file-upload')?.click();
 }
 
+function abrirWebcamScannerPrevia() {
+  fecharCameraInlinePrevia();
+  if (!window.WebcamScanner) {
+    if (typeof showToast === 'function') showToast('Scanner de webcam indisponível no momento.', true);
+    return;
+  }
+  const vagas = Math.max(0, MAX_ANEXOS_CAPTURA - _previaAnexosCaptura.length);
+  if (vagas <= 0) {
+    if (typeof showToast === 'function') showToast(`Limite de ${MAX_ANEXOS_CAPTURA} arquivos atingido.`, true);
+    return;
+  }
+  salvarRascunhoRecepcaoPrevia(true);
+  window.WebcamScanner.abrir({
+    titulo: '🎥 Webcam USB · Prévia de Documentos',
+    subtitulo: 'Enquadre a receita, exame ou encaminhamento e teste a nitidez antes de escanear no OCR',
+    permitirMultiplas: true,
+    maxArquivos: vagas,
+    onCapturar: (files) => processarListaImagensReceita(files)
+  });
+}
+
 window.acionarCameraNativaPrevia = acionarCameraNativaPrevia;
 window.acionarUploadArquivoPrevia = acionarUploadArquivoPrevia;
 window.abrirCameraInlinePrevia = abrirCameraInlinePrevia;
+window.abrirWebcamScannerPrevia = abrirWebcamScannerPrevia;
 window.capturarFotoCameraInline = capturarFotoCameraInline;
 window.fecharCameraInlinePrevia = fecharCameraInlinePrevia;
 
 function fecharModalCapturaReceita() {
   fecharCameraInlinePrevia();
+  if (window.WebcamScanner) window.WebcamScanner.fechar();
   marcarCapturaPreviaEmAndamento(false);
   document.getElementById('modal-captura-receita')?.classList.remove('show');
   _previaCapturaTargetPatient = null;
