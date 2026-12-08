@@ -3852,7 +3852,10 @@
     .sisreg-dev-count { background: #dc2626; color: #fff; font-size: 11px; font-weight: 900; padding: 1px 7px; border-radius: 999px; }
     .sisreg-dev-count.resp { background: #059669; }
     .sisreg-dev-lista.expanded { max-height: 58vh; }
+    .btn-webcam { background: linear-gradient(135deg, #059669 0%, #047857 100%); color: #ffffff; border: 1px solid #047857; box-shadow: 0 3px 10px rgba(5,150,105,0.28); width: auto; }
+    .btn-webcam:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 5px 14px rgba(5,150,105,0.4); background: linear-gradient(135deg, #10b981 0%, #059669 100%); }
     .sisreg-toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+    .sisreg-toolbar .btn { width: auto; min-height: 36px; padding: 7px 13px; font-size: 12.5px; line-height: 1.2; white-space: nowrap; }
     .sisreg-pac-pill { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; background: #dbeafe; border: 1.5px solid #60a5fa; color: #1e3a8a; padding: 5px 10px; border-radius: 10px; font-size: 12px; font-weight: 700; margin-left: auto; }
     .sisreg-mini-link { background: #fff; border: 1px solid #93c5fd; color: #1d4ed8; border-radius: 7px; padding: 3px 8px; font-size: 11px; font-weight: 800; cursor: pointer; }
     .sisreg-mini-link.ok { background: #16a34a; border-color: #15803d; color: #fff; }
@@ -7056,8 +7059,10 @@
               <button type="button" id="pr-btn-camera" class="pr-action-btn pr-action-btn--camera" onclick="acionarCameraNativaPrevia()">📸 Tirar Foto (Câmera)</button>
               <button type="button" class="pr-action-btn pr-action-btn--upload" onclick="acionarUploadArquivoPrevia()">📄 Escolher Imagem / PDF (Ctrl+V)</button>
             </div>
-            <button type="button" id="pr-btn-camera-inline" class="pr-btn-inline-cam" onclick="abrirCameraInlinePrevia()" style="width:100%;margin-top:8px;padding:8px 12px;border-radius:10px;border:1px solid #cbd5e1;background:#f8fafc;color:#334155;font-family:'Nunito',sans-serif;font-size:12px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;">📱 Câmera rápida no navegador (alternativa sem sair da tela)</button>
-            <button type="button" id="pr-btn-webcam-scanner" class="pr-btn-inline-cam" onclick="abrirWebcamScannerPrevia()" style="width:100%;margin-top:6px;padding:8px 12px;border-radius:10px;border:1.5px solid #16a34a;background:#f0fdf4;color:#166534;font-family:'Nunito',sans-serif;font-size:12px;font-weight:900;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;">🎥 Usar Webcam USB (Scanner HD · Teste de Nitidez)</button>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">
+              <button type="button" id="pr-btn-camera-inline" class="pr-btn-inline-cam" onclick="abrirCameraInlinePrevia()" style="width:100%;min-height:38px;padding:7px 10px;border-radius:10px;border:1px solid #cbd5e1;background:#f8fafc;color:#334155;font-family:'Nunito',sans-serif;font-size:12px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px;">📱 Câmera Rápida</button>
+              <button type="button" id="pr-btn-webcam-scanner" class="pr-btn-inline-cam" onclick="abrirWebcamScannerPrevia()" style="width:100%;min-height:38px;padding:7px 10px;border-radius:10px;border:1.5px solid #059669;background:#ecfdf5;color:#065f46;font-family:'Nunito',sans-serif;font-size:12px;font-weight:900;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px;">🎥 Webcam A4 (USB)</button>
+            </div>
             <div id="pr-inline-camera-box" style="display:none;margin-top:10px;background:#0f172a;border-radius:12px;padding:10px;border:1.5px solid #334155;">
               <video id="pr-inline-video" playsinline autoplay muted style="width:100%;max-height:260px;border-radius:8px;background:#000;object-fit:contain;"></video>
               <div style="display:flex;gap:8px;margin-top:8px;">
@@ -7440,7 +7445,7 @@
           <input type="file" id="sm-file-cam" accept="image/*" capture="environment" style="display:none;" onchange="const fl=this.files?Array.from(this.files):[];this.value='';if(fl.length)processarArquivoModalSisregMedico(fl);">
           <input type="file" id="sm-file-upload" accept="image/*,application/pdf" multiple style="display:none;" onchange="const fl=this.files?Array.from(this.files):[];this.value='';if(fl.length)processarArquivoModalSisregMedico(fl);">
           <button type="button" id="sm-btn-cam" class="btn btn-primary btn-sm" onclick="document.getElementById('sm-file-cam').click()">📸 Tirar Foto</button>
-          <button type="button" id="sm-btn-webcam" class="btn btn-green btn-sm" onclick="abrirWebcamModalSisregMedico()" title="Abrir Webcam USB com prévia e teste de nitidez">🎥 Usar Webcam</button>
+          <button type="button" id="sm-btn-webcam" class="btn btn-webcam btn-sm" onclick="abrirWebcamModalSisregMedico()" title="Abrir Webcam USB A4 com prévia e teste de nitidez">🎥 Usar Webcam</button>
           <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('sm-file-upload').click()">🖼️ Escolher Foto / PDF (Ctrl+V)</button>
           <button type="button" class="btn btn-sm" style="background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1;font-weight:800;" onclick="limparAnexosModalSisregMedico()">🔄 Nova Leitura</button>
         </div>
@@ -7638,10 +7643,10 @@
 <script src="historico.js?v=5.2"></script>
 <script src="dispositivos.js?v=5.4"></script>
 <script src="receitas-calculo.js?v=1.2"></script>
-<script src="webcam-scanner.js?v=1.0"></script>
+<script src="webcam-scanner.js?v=2.0"></script>
 <script src="receitas-previa.js?v=3.1"></script>
 <script src="formularios-pec.js?v=2.7"></script>
-<script src="regulacao-sisreg.js?v=2.5"></script>
+<script src="regulacao-sisreg.js?v=2.6"></script>
 <script src="app.js?v=9.0"></script>
 </body>
 </html>

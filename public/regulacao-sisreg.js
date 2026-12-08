@@ -930,7 +930,7 @@
               <input type="file" id="sisreg-file-cam" accept="image/*" capture="environment" style="display:none;" onchange="const fl=this.files?Array.from(this.files):[];this.value='';if(fl.length)processarArquivosCopilotoSisreg(fl);">
               <input type="file" id="sisreg-file-upload" accept="image/*,application/pdf" multiple style="display:none;" onchange="const fl=this.files?Array.from(this.files):[];this.value='';if(fl.length)processarArquivosCopilotoSisreg(fl);">
               <button type="button" id="sisreg-btn-cam" class="btn btn-primary btn-sm" onclick="document.getElementById('sisreg-file-cam').click()">📸 Tirar Foto da Ficha</button>
-              <button type="button" id="sisreg-btn-webcam" class="btn btn-green btn-sm" onclick="abrirWebcamCopilotoSisreg()" title="Abrir Webcam USB com prévia ao vivo e teste de nitidez para escanear a ficha">🎥 Usar Webcam</button>
+              <button type="button" id="sisreg-btn-webcam" class="btn btn-webcam btn-sm" onclick="abrirWebcamCopilotoSisreg()" title="Abrir Webcam USB A4 com prévia ao vivo e teste de nitidez para escanear a ficha">🎥 Usar Webcam</button>
               <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('sisreg-file-upload').click()">📄 Escolher Foto / PDF (Ctrl+V)</button>
               <button type="button" class="btn btn-sm" style="background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1;font-weight:800;" onclick="limparFichaCopilotoSisreg()">🔄 Nova Prévia</button>
               <div id="sisreg-pac-vinculado-pill" class="sisreg-pac-pill" style="display:none;">
@@ -1239,9 +1239,9 @@
                 <input type="text" id="dev-obs" style="flex:1;min-width:240px;" placeholder="O que precisa verificar/corrigir (ex: confirmar endereço/mudança c/ ACS ou procedimento correto c/ médico)...">
                 <input type="file" id="dev-file-cam" accept="image/*" capture="environment" style="display:none;" onchange="const fl=this.files?Array.from(this.files):[];this.value='';if(fl.length)processarArquivosNovaDevolucao(fl);">
                 <input type="file" id="dev-file-upload" accept="image/*,application/pdf" style="display:none;" onchange="const fl=this.files?Array.from(this.files):[];this.value='';if(fl.length)processarArquivosNovaDevolucao(fl);">
-                <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('dev-file-cam').click()" title="Tirar foto da ficha/espelho SISREG">📸 Foto</button>
-                <button type="button" id="dev-btn-webcam" class="btn btn-green btn-sm" onclick="abrirWebcamDevolucaoSisreg()" title="Capturar anexo pela Webcam USB">🎥 Webcam</button>
-                <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('dev-file-upload').click()" title="Anexar foto ou PDF (ou use Ctrl+V)">📎 Foto/PDF (Ctrl+V)</button>
+                <button type="button" class="btn btn-outline btn-sm" style="width:auto;min-height:36px;padding:7px 12px;font-size:12.5px;white-space:nowrap;" onclick="document.getElementById('dev-file-cam').click()" title="Tirar foto da ficha/espelho SISREG">📸 Foto</button>
+                <button type="button" id="dev-btn-webcam" class="btn btn-webcam btn-sm" style="width:auto;min-height:36px;padding:7px 12px;font-size:12.5px;white-space:nowrap;" onclick="abrirWebcamDevolucaoSisreg()" title="Capturar anexo pela Webcam USB A4">🎥 Webcam</button>
+                <button type="button" class="btn btn-outline btn-sm" style="width:auto;min-height:36px;padding:7px 12px;font-size:12.5px;white-space:nowrap;" onclick="document.getElementById('dev-file-upload').click()" title="Anexar foto ou PDF (ou use Ctrl+V)">📎 Foto/PDF (Ctrl+V)</button>
                 <span id="dev-anexo-preview-pill" style="display:none;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;background:#dbeafe;color:#1e40af;font-size:11.5px;font-weight:800;"></span>
               </div>
               <details id="dev-detalhes-box" style="margin-top:8px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:7px 10px;">
