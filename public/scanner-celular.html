@@ -123,6 +123,58 @@
     }
     .thumb-row img { width: 52px; height: 68px; object-fit: cover; border-radius: 6px; border: 1px solid #94a3b8; }
     .thumb-meta { font-size: 12.5px; font-weight: 700; color: #0f172a; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .btn-close-head {
+      background: rgba(255, 255, 255, 0.2);
+      border: 1px solid rgba(255, 255, 255, 0.45);
+      color: #ffffff;
+      border-radius: 9px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 900;
+      cursor: pointer;
+    }
+    .btn-finish {
+      width: 100%;
+      min-height: 48px;
+      border: 2px solid #0f172a;
+      border-radius: 13px;
+      background: #0f172a;
+      color: #ffffff;
+      font-size: 15px;
+      font-weight: 900;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .btn-finish.ready {
+      background: linear-gradient(135deg, #0f766e, #0d9488);
+      border-color: #0f766e;
+      box-shadow: 0 6px 18px rgba(15, 118, 110, 0.28);
+    }
+    .done-screen {
+      display: none;
+      padding: 26px 18px;
+      text-align: center;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .done-screen.show { display: flex; }
+    .done-icon {
+      width: 66px;
+      height: 66px;
+      border-radius: 999px;
+      background: #dcfce7;
+      color: #15803d;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 34px;
+      font-weight: 900;
+      border: 2px solid #86efac;
+    }
   </style>
 </head>
 <body>
@@ -130,13 +182,16 @@
     <div class="head">
       <div class="head-top">
         <span style="font-size:12px;font-weight:800;opacity:0.9;">USF CHICO MENDES · DS5</span>
-        <span id="conn-badge" class="badge">⏳ Conectando...</span>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <span id="conn-badge" class="badge">⏳ Conectando...</span>
+          <button type="button" id="btn-mob-fechar-topo" class="btn-close-head" title="Concluir e fechar">✕ Fechar</button>
+        </div>
       </div>
       <h1 class="title">📱 Scanner Celular → PC</h1>
       <p class="sub">As fotos tiradas aqui caem direto no computador e iniciam a leitura OCR.</p>
     </div>
 
-    <div class="body">
+    <div id="mob-main-body" class="body">
       <div id="ctx-box" class="ctx-box">Carregando destino...</div>
 
       <input type="file" id="mob-file-cam" accept="image/*" capture="environment" style="display:none;">
@@ -152,6 +207,20 @@
       </div>
 
       <div id="mob-thumbs" class="thumbs"></div>
+
+      <button type="button" id="btn-mob-concluir" class="btn-finish">✅ Concluir e Fechar</button>
+    </div>
+
+    <div id="mob-done-screen" class="done-screen">
+      <div class="done-icon">✓</div>
+      <h2 style="margin:0;font-size:20px;font-weight:900;color:#065f46;">Envio Concluído!</h2>
+      <p id="mob-done-summary" style="margin:0;font-size:14px;color:#334155;font-weight:700;line-height:1.5;">
+        Suas fotos já foram enviadas ao computador.
+      </p>
+      <p style="margin:0;font-size:13px;color:#64748b;line-height:1.45;">
+        A tela de pareamento no PC também será fechada automaticamente. Você já pode fechar esta aba do navegador.
+      </p>
+      <button type="button" id="btn-mob-fechar-aba" class="btn-finish ready" style="margin-top:6px;">✕ Fechar Aba</button>
     </div>
   </div>
 
@@ -165,6 +234,10 @@
       var btnCam = document.getElementById('btn-mob-cam');
       var btnUp = document.getElementById('btn-mob-up');
       var thumbsEl = document.getElementById('mob-thumbs');
+      var mainBodyEl = document.getElementById('mob-main-body');
+      var doneScreenEl = document.getElementById('mob-done-screen');
+      var doneSummaryEl = document.getElementById('mob-done-summary');
+      var btnConcluir = document.getElementById('btn-mob-concluir');
       var sessaoInfo = { max_arquivos: 6, enviados: 0, restantes: 6, contexto: '' };
 
       function setStatus(cls, msg) {
@@ -180,10 +253,49 @@
       function atualizarResumo() {
         ctxBox.innerHTML = '🎯 Destino no PC: <strong>' + escapeHtml(sessaoInfo.contexto || 'Prévia SISREG') + '</strong><br>' +
           '📎 Enviados: <strong>' + sessaoInfo.enviados + ' / ' + sessaoInfo.max_arquivos + '</strong>';
+        if (btnConcluir) {
+          btnConcluir.classList.toggle('ready', sessaoInfo.enviados > 0);
+          btnConcluir.textContent = sessaoInfo.enviados > 0
+            ? '✅ Concluir (' + sessaoInfo.enviados + ') e Fechar'
+            : '✕ Fechar Tela';
+        }
         if (sessaoInfo.restantes <= 0) {
           travarBotoes(true);
-          setStatus('ok', '✅ Limite de arquivos desta sessão enviado para o PC! Você já pode continuar no computador.');
+          setStatus('ok', '✅ Limite enviado! Toque em "Concluir e Fechar" abaixo para encerrar.');
         }
+      }
+
+      async function concluirEFechar() {
+        travarBotoes(true);
+        if (btnConcluir) btnConcluir.disabled = true;
+        if (/^[a-f0-9]{32,64}$/.test(token)) {
+          try {
+            await fetch('/api/mobile-scan/' + token + '/finish', {
+              method: 'POST',
+              keepalive: true
+            });
+          } catch (_) {}
+        }
+        if (thumbsEl) thumbsEl.innerHTML = '';
+        if (mainBodyEl) mainBodyEl.style.display = 'none';
+        if (doneSummaryEl) {
+          doneSummaryEl.textContent = sessaoInfo.enviados > 0
+            ? sessaoInfo.enviados + ' arquivo(s) enviado(s) com segurança para ' + (sessaoInfo.contexto || 'o PC') + '.'
+            : 'Sessão encerrada com segurança.';
+        }
+        if (doneScreenEl) doneScreenEl.classList.add('show');
+        badge.className = 'badge ok';
+        badge.textContent = '✅ Concluído';
+        try { window.close(); } catch (_) {}
+      }
+
+      function tentarFecharAba() {
+        try { window.close(); } catch (_) {}
+        setTimeout(function () {
+          try {
+            if (window.history.length > 1) window.history.back();
+          } catch (_) {}
+        }, 180);
       }
 
       function escapeHtml(s) {
@@ -336,6 +448,10 @@
         this.value = '';
         if (fl.length) processarArquivos(fl);
       });
+
+      document.getElementById('btn-mob-concluir').addEventListener('click', concluirEFechar);
+      document.getElementById('btn-mob-fechar-topo').addEventListener('click', concluirEFechar);
+      document.getElementById('btn-mob-fechar-aba').addEventListener('click', tentarFecharAba);
 
       verificarSessao();
     })();

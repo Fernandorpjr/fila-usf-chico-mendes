@@ -183,7 +183,9 @@ test('Webcam Turbo + Ponte Celular (QR) integradas em Prévia Regulação, Devol
   const mobHtml = fs.readFileSync(path.join(ROOT, 'public', 'scanner-celular.html'), 'utf8');
   const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
 
-  assert.equal(indexHtml.includes('<script src="webcam-scanner.js?v=3.0"></script>'), true);
+  const mobLib = fs.readFileSync(path.join(ROOT, 'lib', 'mobile-scan.js'), 'utf8');
+
+  assert.equal(indexHtml.includes('<script src="webcam-scanner.js?v=3.1"></script>'), true);
   assert.equal(indexHtml.includes('id="sm-btn-webcam" class="btn btn-webcam btn-sm"'), true);
   assert.equal(indexHtml.includes('id="sm-btn-celular" class="btn btn-mobile-scan btn-sm"'), true);
   assert.equal(indexHtml.includes('id="pr-btn-webcam-scanner"'), true);
@@ -213,7 +215,13 @@ test('Webcam Turbo + Ponte Celular (QR) integradas em Prévia Regulação, Devol
   assert.equal(wcJs.includes('a4_metades'), true);
   assert.equal(wcJs.includes('aplicarNitidezPixels'), true);
   assert.equal(wcJs.includes('file._preOtimizado = true'), true);
+  assert.equal(wcJs.includes('data.finalizada_celular'), true);
   assert.equal(typeof MobileScanBridge.abrir, 'function');
   assert.equal(mobHtml.includes('/api/mobile-scan/'), true);
+  assert.equal(mobHtml.includes('id="btn-mob-concluir"'), true);
+  assert.equal(mobHtml.includes('id="mob-done-screen"'), true);
+  assert.equal(mobHtml.includes('/finish'), true);
+  assert.equal(mobLib.includes('/api/mobile-scan/:token/finish'), true);
+  assert.equal(mobLib.includes('finalizada_celular'), true);
   assert.equal(serverSrc.includes('setupMobileScan(app, pool);'), true);
 });

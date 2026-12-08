@@ -153,6 +153,7 @@ test('isPublicApiRoute restricts public routes to TV, QR status, auth, health, h
   assert.equal(isPublicApiRoute('GET', '/cron/limpeza'), true);
   assert.equal(isPublicApiRoute('GET', '/mobile-scan/0123456789abcdef0123456789abcdef0123456789abcdef/status'), true);
   assert.equal(isPublicApiRoute('POST', '/mobile-scan/0123456789abcdef0123456789abcdef0123456789abcdef/upload'), true);
+  assert.equal(isPublicApiRoute('POST', '/mobile-scan/0123456789abcdef0123456789abcdef0123456789abcdef/finish'), true);
 
   // Protegidas (exigem sessão ou admin) + controle interno da ponte celular
   assert.equal(isPublicApiRoute('POST', '/mobile-scan/session'), false);
@@ -160,6 +161,7 @@ test('isPublicApiRoute restricts public routes to TV, QR status, auth, health, h
   assert.equal(isPublicApiRoute('POST', '/mobile-scan/0123456789abcdef0123456789abcdef0123456789abcdef/ack'), false);
   assert.equal(isPublicApiRoute('DELETE', '/mobile-scan/0123456789abcdef0123456789abcdef0123456789abcdef'), false);
   assert.equal(isPublicApiRoute('GET', '/mobile-scan/curto/status'), false);
+  assert.equal(isPublicApiRoute('POST', '/mobile-scan/curto/finish'), false);
   assert.equal(isPublicApiRoute('GET', '/queues'), false);
   assert.equal(isPublicApiRoute('GET', '/history'), false);
   assert.equal(isPublicApiRoute('GET', '/attended'), false);

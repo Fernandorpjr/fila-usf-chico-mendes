@@ -1806,47 +1806,62 @@
           credentials: 'same-origin',
           cache: 'no-store'
         });
+        if (res.status === 404) {
+          if (_msState.recebidos > 0 && typeof window.showToast === 'function') {
+            window.showToast('✅ Envio pelo celular concluído!');
+          }
+          MobileScanBridge.fechar();
+          return;
+        }
         if (!res.ok) return;
         const data = await res.json().catch(() => ({}));
         const lista = Array.isArray(data.arquivos) ? data.arquivos : [];
         const novos = lista.filter((it) => it && it.id && !_msState.idsVistos.has(it.id) && it.data_url);
-        if (novos.length === 0) return;
 
-        const ids = [];
-        const files = [];
-        novos.forEach((it) => {
-          _msState.idsVistos.add(it.id);
-          ids.push(it.id);
-          try {
-            files.push(dataUrlParaArquivo(it.data_url, it.nome_arquivo || `celular_${it.id}.jpg`));
-          } catch (_) {}
-        });
+        if (novos.length > 0) {
+          const ids = [];
+          const files = [];
+          novos.forEach((it) => {
+            _msState.idsVistos.add(it.id);
+            ids.push(it.id);
+            try {
+              files.push(dataUrlParaArquivo(it.data_url, it.nome_arquivo || `celular_${it.id}.jpg`));
+            } catch (_) {}
+          });
 
-        if (ids.length > 0) {
-          await fetch(`/api/mobile-scan/${encodeURIComponent(_msState.token)}/ack`, {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ids })
-          }).catch(() => {});
+          if (ids.length > 0) {
+            await fetch(`/api/mobile-scan/${encodeURIComponent(_msState.token)}/ack`, {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ids })
+            }).catch(() => {});
+          }
+
+          if (files.length > 0) {
+            _msState.recebidos += files.length;
+            const info = document.getElementById('ms-received-info');
+            if (info) {
+              info.style.display = 'block';
+              info.textContent = `✅ ${_msState.recebidos} foto(s) recebida(s) do celular e enviadas ao OCR! Continue fotografando outra página ou clique em Concluir.`;
+            }
+            const st = document.getElementById('ms-qr-status');
+            if (st) {
+              st.className = 'ms-qr-status ok';
+              st.textContent = `🟢 Conectado! ${_msState.recebidos} arquivo(s) recebido(s).`;
+            }
+            const cb = _msState.opcoes && typeof _msState.opcoes.onReceberArquivos === 'function'
+              ? _msState.opcoes.onReceberArquivos
+              : null;
+            if (cb) cb(files);
+          }
         }
 
-        if (files.length > 0) {
-          _msState.recebidos += files.length;
-          const info = document.getElementById('ms-received-info');
-          if (info) {
-            info.style.display = 'block';
-            info.textContent = `✅ ${_msState.recebidos} foto(s) recebida(s) do celular e enviadas ao OCR! Continue fotografando outra página ou clique em Concluir.`;
+        if (data.finalizada_celular) {
+          if (typeof window.showToast === 'function') {
+            window.showToast('✅ Envio pelo celular concluído!');
           }
-          const st = document.getElementById('ms-qr-status');
-          if (st) {
-            st.className = 'ms-qr-status ok';
-            st.textContent = `🟢 Conectado! ${_msState.recebidos} arquivo(s) recebido(s).`;
-          }
-          const cb = _msState.opcoes && typeof _msState.opcoes.onReceberArquivos === 'function'
-            ? _msState.opcoes.onReceberArquivos
-            : null;
-          if (cb) cb(files);
+          MobileScanBridge.fechar();
         }
       } catch (_) {
       } finally {
