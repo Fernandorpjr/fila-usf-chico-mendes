@@ -2760,20 +2760,15 @@ async function registrarAuditoriaFila(db, req, {
   }
 }
 
-// PUT /api/patients/:id/rename — Editar nome do paciente diretamente na fila (exclusivo Gerente/Admin, com sincronização e auditoria)
+// PUT /api/patients/:id/rename — Editar nome do paciente diretamente na fila (Modo Público / equipe autenticada, com sincronização e auditoria)
 app.put('/api/patients/:id/rename', async (req, res) => {
   const client = await pool.connect();
   try {
     await garantirColunasEscuta(client);
     const { id } = req.params;
     const novoNomeRaw = req.body?.novoNome;
-    const senhaRename = req.body?.senha || req.headers['x-admin-password'];
-    const autorizadoRename = isManagerOrAdminAuthorized(req) || Boolean(resolvePrivilegedRole(senhaRename));
-    if (!autorizadoRename) {
-      return res.status(403).json({
-        error: 'Apenas Gerente ou Administrador pode editar o nome do paciente.',
-        requiresManagerPassword: true
-      });
+    if (!req.session && !isManagerOrAdminAuthorized(req)) {
+      return res.status(401).json({ error: 'Sessão não autenticada. Faça login novamente.' });
     }
     const nomeLimpo = String(novoNomeRaw || '').replace(/\s+/g, ' ').trim();
     if (nomeLimpo.length < 2 || nomeLimpo.length > 120) {
@@ -2844,7 +2839,7 @@ app.put('/api/patients/:id/rename', async (req, res) => {
   }
 });
 
-// PUT /api/patients/:id/prioridade — Alterar/acrescentar prioridade com paciente já na fila e reordenar automaticamente
+// PUT /api/patients/:id/prioridade — Alterar/acrescentar prioridade com paciente já na fila e reordenar automaticamente (Modo Público / equipe autenticada)
 app.put('/api/patients/:id/prioridade', async (req, res) => {
   const client = await pool.connect();
   try {
@@ -2855,17 +2850,11 @@ app.put('/api/patients/:id/prioridade', async (req, res) => {
       tipo_prioridade,
       idade,
       condicoes_especiais,
-      motivo,
-      senha
+      motivo
     } = req.body || {};
 
-    const senhaPrio = senha || req.headers['x-admin-password'];
-    const temGerenteOuAdmin = isManagerOrAdminAuthorized(req) || Boolean(resolvePrivilegedRole(senhaPrio));
-    if (!temGerenteOuAdmin) {
-      return res.status(403).json({
-        error: 'Apenas Gerente ou Administrador pode editar ou alterar a prioridade de atendimento.',
-        requiresManagerPassword: true
-      });
+    if (!req.session && !isManagerOrAdminAuthorized(req)) {
+      return res.status(401).json({ error: 'Sessão não autenticada. Faça login novamente.' });
     }
 
     await client.query('BEGIN');
@@ -3420,13 +3409,13 @@ app.put('/api/patients/:id/transfer', async (req, res) => {
 
 // ====== FIM MELHORIA G ======
 
-// Remove patient (desistência) – requires manager or admin
+// Remove patient (desistência) – Modo Público (equipe autenticada, com auditoria)
 app.post('/api/remove-patient', async (req, res) => {
   try {
     const { id } = req.body;
     
-    if (!isManagerOrAdminAuthorized(req)) {
-      return res.status(403).json({ error: 'Senha de gerente ou administrador incorreta' });
+    if (!req.session && !isManagerOrAdminAuthorized(req)) {
+      return res.status(401).json({ error: 'Sessão não autenticada. Faça login novamente.' });
     }
     
     if (!id) {

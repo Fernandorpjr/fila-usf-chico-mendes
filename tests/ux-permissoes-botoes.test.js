@@ -18,18 +18,20 @@ function extractSlice(src, startMarker, endMarker) {
   return src.slice(i1, i2);
 }
 
-test('RBAC Backend: rename, prioridade e Pedir Silêncio são exclusivos de Gerente/Admin', () => {
+test('RBAC Backend: rename, prioridade e desistência liberados no Modo Público (equipe autenticada); Pedir Silêncio segue Gerente/Admin', () => {
   const renameRoute = extractSlice(serverSrc, "app.put('/api/patients/:id/rename'", "app.put('/api/patients/:id/prioridade'");
-  assert.equal(renameRoute.includes('isManagerOrAdminAuthorized(req)'), true);
-  assert.equal(renameRoute.includes('resolvePrivilegedRole('), true);
-  assert.equal(renameRoute.includes('requiresManagerPassword: true'), true);
-  assert.equal(renameRoute.includes('res.status(403)'), true);
+  assert.equal(renameRoute.includes('!req.session && !isManagerOrAdminAuthorized(req)'), true);
+  assert.equal(renameRoute.includes('requiresManagerPassword: true'), false);
+  assert.equal(renameRoute.includes('registrarAuditoriaFila'), true);
 
   const prioRoute = extractSlice(serverSrc, "app.put('/api/patients/:id/prioridade'", "app.put('/api/patients/:id/exames-coleta'");
-  assert.equal(prioRoute.includes('isManagerOrAdminAuthorized(req)'), true);
-  assert.equal(prioRoute.includes('resolvePrivilegedRole('), true);
-  assert.equal(prioRoute.includes('requiresManagerPassword: true'), true);
-  assert.equal(prioRoute.includes('rankNovo > rankAntes'), false);
+  assert.equal(prioRoute.includes('!req.session && !isManagerOrAdminAuthorized(req)'), true);
+  assert.equal(prioRoute.includes('requiresManagerPassword: true'), false);
+  assert.equal(prioRoute.includes('registrarAuditoriaFila'), true);
+
+  const removeRoute = extractSlice(serverSrc, "app.post('/api/remove-patient'", "app.get('/api/history'");
+  assert.equal(removeRoute.includes('!req.session && !isManagerOrAdminAuthorized(req)'), true);
+  assert.equal(removeRoute.includes("acao: 'DESISTENCIA'"), true);
 
   const voiceRoute = extractSlice(serverSrc, "app.post('/api/voice-call'", "app.get('/api/voice-call/pending'");
   assert.equal(voiceRoute.includes("'__AVISO_SILENCIO__'"), true);
@@ -37,7 +39,7 @@ test('RBAC Backend: rename, prioridade e Pedir Silêncio são exclusivos de Gere
   assert.equal(voiceRoute.includes('resolvePrivilegedRole('), true);
   assert.equal(voiceRoute.includes('res.status(403)'), true);
 
-  // Rotas operacionais não afetadas mantêm autenticação normal de equipe
+  // Rotas operacionais mantêm autenticação normal de equipe
   const ausenteRoute = extractSlice(serverSrc, "app.put('/api/patients/:id/ausente-temporario'", "app.get('/api/admin/auditoria-fila'");
   assert.equal(ausenteRoute.includes('!req.session && !isManagerOrAdminAuthorized(req)'), true);
 
@@ -45,7 +47,7 @@ test('RBAC Backend: rename, prioridade e Pedir Silêncio são exclusivos de Gere
   assert.equal(enviarFilaRoute.includes('!req.session && !isManagerOrAdminAuthorized(req)'), true);
 });
 
-test('RBAC Frontend: Pedir Silêncio, Editar Nome e Editar Prioridade ocultos e bloqueados fora de Gerente/Admin', () => {
+test('RBAC Frontend: Editar Nome, Alterar Prioridade e Desistência liberados no Modo Público; Pedir Silêncio e Excluir Permanente seguem restritos', () => {
   // Recepção não possui mais botão Pedir Silêncio
   const recepcaoSlice = extractSlice(indexHtml, 'id="screen-recepcao"', 'id="recepcao-top-grid"');
   assert.equal(recepcaoSlice.includes('solicitarSilencioSalaEspera'), false);
@@ -57,33 +59,41 @@ test('RBAC Frontend: Pedir Silêncio, Editar Nome e Editar Prioridade ocultos e 
   assert.equal(painelSlice.includes('manager-or-admin-tab'), true);
   assert.equal(painelSlice.includes('display:none;'), true);
 
-  // Guardas JS nas funções de silêncio, editar nome e editar prioridade
+  // Pedir Silêncio continua protegido por isManagerOrAdmin()
   const silenceFn = extractSlice(appSrc, 'async function solicitarSilencioSalaEspera', 'function getRealCallsFromHistory');
   assert.equal(silenceFn.includes('if (!isManagerOrAdmin())'), true);
 
+  // Editar Nome e Alterar Prioridade liberados no Modo Público (sem bloqueio isManagerOrAdmin)
   const editModalFns = extractSlice(appSrc, 'function abrirModalEditarNomeFila(', 'function calcularRankPrevioFront(');
-  assert.equal(editModalFns.includes('if (!isManagerOrAdmin())'), true);
+  assert.equal(editModalFns.includes('if (!isManagerOrAdmin())'), false);
 
   const prioModalFns = extractSlice(appSrc, 'function abrirModalPrioridadePorId(', 'function gerarHtmlPillsTubos(');
-  assert.equal(prioModalFns.includes('if (!isManagerOrAdmin())'), true);
+  assert.equal(prioModalFns.includes('if (!isManagerOrAdmin())'), false);
+
+  // Marcar Desistência liberada sem solicitar senha (usa confirm), enquanto Exclusão Permanente segue Admin-only
+  const removeFn = extractSlice(appSrc, 'async function removePatient(', 'async function deletePatientPermanently(');
+  assert.equal(removeFn.includes('confirm('), true);
+  assert.equal(removeFn.includes('solicitarSenhaMascarada'), false);
 
   const ctxSlice = extractSlice(appSrc, 'function openContextMenu(', 'function openPositionModal(');
-  assert.equal(ctxSlice.includes("'ctx-item-rename', 'ctx-item-priority', 'ctx-divider-mgr'"), true);
-  assert.equal(ctxSlice.includes('if (!isManagerOrAdmin())'), true);
+  assert.equal(ctxSlice.includes('if (!isManagerOrAdmin())'), false);
+  const ctxActionsSlice = extractSlice(appSrc, 'function ctxRenamePatient(', '// --- Modal de Posição Numérica ---');
+  assert.equal(ctxActionsSlice.includes('if (!isManagerOrAdmin())'), false);
 
-  // Renderizadores da fila protegem renameBtn e prioEditBtn com isManagerOrAdmin()
+  // Renderizadores da fila liberam renameBtn, prioEditBtn e removePatient no Modo Público (excluindo apenas 🔥 deletePatientPermanently para isAdmin)
   const queueRowSlice = extractSlice(appSrc, 'const ehPrioAtivo =', 'const rowCls = [');
-  assert.equal(queueRowSlice.includes('const renameBtn = isManagerOrAdmin()'), true);
-  assert.equal(queueRowSlice.includes('const prioEditBtn = (isManagerOrAdmin()'), true);
+  assert.equal(queueRowSlice.includes('const renameBtn = `<button'), true);
+  assert.equal(queueRowSlice.includes('const prioEditBtn = (p.status !=='), true);
+  assert.equal(queueRowSlice.includes('const dangerGroup = `'), true);
   assert.equal(queueRowSlice.includes('fila-reorder-pill'), true);
 
   const miniRowSlice = extractSlice(appSrc, 'const ehPrioMini =', 'const rowCls = [');
-  assert.equal(miniRowSlice.includes('const renameBtnMini = isManagerOrAdmin()'), true);
-  assert.equal(miniRowSlice.includes('const prioEditBtnMini = isManagerOrAdmin()'), true);
+  assert.equal(miniRowSlice.includes('const renameBtnMini = `<button'), true);
+  assert.equal(miniRowSlice.includes('const prioEditBtnMini = (p.status !=='), true);
 
   const acolSlice = extractSlice(appSrc, 'function renderAcolhimentoFluxo', 'function filtrarAcolhimento(');
   assert.equal(acolSlice.includes('editarNomeAcolhimento('), false);
-  assert.equal(acolSlice.includes('const acolMgrBtns = isManagerOrAdmin()'), true);
+  assert.equal(acolSlice.includes('const acolMgrBtns = `<button'), true);
 });
 
 test('Organização da Barra Gerente/Admin: categorias visuais, selo de perfil e botões semânticos', () => {

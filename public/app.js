@@ -1707,17 +1707,19 @@ function openContextMenu(event, id, nome, setor) {
   const label = document.getElementById('ctx-menu-patient-label');
   if (label) label.textContent = nome;
   if (!menu) return;
-  const temPermissaoMgr = isManagerOrAdmin();
-  ['ctx-item-rename', 'ctx-item-priority', 'ctx-divider-mgr'].forEach(elId => {
-    const el = document.getElementById(elId);
-    if (el) el.style.display = temPermissaoMgr ? '' : 'none';
-  });
   const pacienteAtual = typeof encontrarPacienteEmCachePorId === 'function' ? encontrarPacienteEmCachePorId(id) : null;
+  const jaFinalizado = Boolean(pacienteAtual && (pacienteAtual.status === 'atendido' || pacienteAtual.status === 'desistencia'));
+  const renameEl = document.getElementById('ctx-item-rename');
+  if (renameEl) renameEl.style.display = '';
+  const prioEl = document.getElementById('ctx-item-priority');
+  if (prioEl) prioEl.style.display = jaFinalizado ? 'none' : '';
+  const divMgrEl = document.getElementById('ctx-divider-mgr');
+  if (divMgrEl) divMgrEl.style.display = '';
   const ausenteItem = document.getElementById('ctx-item-ausente');
   if (ausenteItem) {
     const estaAusente = Boolean(pacienteAtual && pacienteAtual.ausente_temporario);
     ausenteItem.textContent = estaAusente ? '↩️ Voltou para a Fila' : '⏸️ Marcar Ausente';
-    ausenteItem.style.display = (pacienteAtual && (pacienteAtual.status === 'atendido' || pacienteAtual.status === 'desistencia')) ? 'none' : '';
+    ausenteItem.style.display = jaFinalizado ? 'none' : '';
   }
   const radarItem = document.getElementById('ctx-item-radar');
   if (radarItem) {
@@ -1725,8 +1727,8 @@ function openContextMenu(event, id, nome, setor) {
   }
   const removeItem = document.getElementById('ctx-item-remove');
   const removeDiv = document.getElementById('ctx-divider-remove');
-  if (removeItem) removeItem.style.display = temPermissaoMgr ? '' : 'none';
-  if (removeDiv) removeDiv.style.display = temPermissaoMgr ? '' : 'none';
+  if (removeItem) removeItem.style.display = jaFinalizado ? 'none' : '';
+  if (removeDiv) removeDiv.style.display = jaFinalizado ? 'none' : '';
   // Posicionamento inteligente
   const vw = window.innerWidth, vh = window.innerHeight;
   let x = event.clientX, y = event.clientY;
@@ -1772,12 +1774,10 @@ function ctxTransfer() { closeContextMenu(); isPublicTransfer = false; if (isMan
 function ctxRemove() { closeContextMenu(); removePatient(_ctxPatientId, _ctxPatientNome); }
 function ctxRenamePatient() {
   closeContextMenu();
-  if (!isManagerOrAdmin()) { showToast('🔒 Apenas Gerente ou Administrador pode editar o nome.', true); return; }
   abrirModalEditarNomeFila(_ctxPatientId, _ctxPatientNome);
 }
 function ctxEditPriority() {
   closeContextMenu();
-  if (!isManagerOrAdmin()) { showToast('🔒 Apenas Gerente ou Administrador pode alterar a prioridade.', true); return; }
   const p = encontrarPacienteEmCachePorId(_ctxPatientId);
   if (p) abrirModalPrioridadeFila(p);
   else abrirModalPrioridadeFila({ id: _ctxPatientId, nome: _ctxPatientNome, setor: _ctxPatientSetor });
@@ -2646,17 +2646,22 @@ async function callNextMulti(setor, btnElement, count = 3) {
 
 // ====== REMOVE PATIENT ======
 async function removePatient(id, nome) {
-  const senha = await solicitarSenhaMascarada({
-    titulo: 'Confirmar Desistência',
-    mensagem: `🗑️ Marcar "${nome}" como DESISTÊNCIA?\n\nDigite a senha administrativa:`
-  });
-  if (!senha) return;
+  if (!confirm(`🚶 Marcar "${nome}" como DESISTÊNCIA?\n\nO paciente sairá da fila ativa.`)) return;
   try {
-    const r = await fetch(`${API_URL}/remove-patient`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, senha }) });
-    if (r.status === 403) { showToast('❌ Senha incorreta!', true); return; }
-    if (!r.ok) throw new Error();
+    const r = await fetch(`${API_URL}/remove-patient`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id })
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      showToast(d.error || 'Erro ao marcar desistência!', true);
+      return;
+    }
     showToast(`🗑️ ${nome} marcado como desistência`);
     loadQueues();
+    if (typeof loadAcolhimentoFluxo === 'function') loadAcolhimentoFluxo();
   } catch { showToast('Erro ao remover paciente!', true); }
 }
 
@@ -4106,9 +4111,7 @@ function renderBlocoAusentesFixados(ausentesFixados, setor, { compacto = false }
     const profTag = p.profissional ? `<span>👨‍⚕️ ${escapeText(p.profissional)}</span>` : '';
     const prioTag = renderPrioridadeIdadeBadge(p);
     const tempoTxt = formatarTempoAusente(p);
-    const desistirBtn = isManagerOrAdmin()
-      ? `<button type="button" class="btn-danger btn-icon-compact" onclick="event.stopPropagation();removePatient(${p.id},'${safeNome}')" title="Marcar como Desistência" aria-label="Marcar desistência para ${escapeText(p.nome)}">🚶</button>`
-      : '';
+    const desistirBtn = `<button type="button" class="btn-danger btn-icon-compact" onclick="event.stopPropagation();removePatient(${p.id},'${safeNome}')" title="Marcar como Desistência" aria-label="Marcar desistência para ${escapeText(p.nome)}">🚶</button>`;
     const chamarBtn = !compacto
       ? `<button type="button" class="btn-ausente-chamar" onclick="event.stopPropagation();rechamarPacienteNaFila(${p.id},'${safeNome}','${setor}','${safeMed}')" title="Paciente retornou — chamar imediatamente no Painel">✅ Voltou (Chamar)</button>`
       : '';
@@ -4219,11 +4222,9 @@ function renderQueueItems(containerId, setor, filterProfissional) {
       ? `<button type="button" class="btn-transfer-sector" style="background:rgba(15,118,110,0.12);border-color:rgba(15,118,110,0.35);color:#0f766e;" onclick="event.stopPropagation();abrirModalTubosPaciente(${p.id})" title="Definir / visualizar tubos de coleta">🧪 Tubos</button>`
       : '';
     const ehPrioAtivo = p.prioridade === 'prioritario' || Number(p.nivel_prioridade) <= 2;
-    const renameBtn = isManagerOrAdmin()
-      ? `<button type="button" class="btn-inline-mgr btn-inline-mgr--edit" onclick="event.stopPropagation();abrirModalEditarNomeFila(${p.id},'${safeNome}')" title="Editar nome do paciente na fila (Gerente/Admin)" aria-label="Editar nome de ${escapeText(p.nome)}">✏️</button>`
-      : '';
-    const prioEditBtn = (isManagerOrAdmin() && p.status !== 'atendido' && p.status !== 'desistencia')
-      ? `<button type="button" class="btn-inline-mgr btn-inline-mgr--prio${ehPrioAtivo ? ' ativo' : ''}" onclick="event.stopPropagation();abrirModalPrioridadePorId(${p.id})" title="Alterar ou acrescentar prioridade na fila (Gerente/Admin)" aria-label="Alterar prioridade de ${escapeText(p.nome)}">${ehPrioAtivo ? '⭐ Prio' : '+ ⭐'}</button>`
+    const renameBtn = `<button type="button" class="btn-inline-mgr btn-inline-mgr--edit" onclick="event.stopPropagation();abrirModalEditarNomeFila(${p.id},'${safeNome}')" title="Editar nome do paciente na fila" aria-label="Editar nome de ${escapeText(p.nome)}">✏️</button>`;
+    const prioEditBtn = (p.status !== 'atendido' && p.status !== 'desistencia')
+      ? `<button type="button" class="btn-inline-mgr btn-inline-mgr--prio${ehPrioAtivo ? ' ativo' : ''}" onclick="event.stopPropagation();abrirModalPrioridadePorId(${p.id})" title="Alterar ou acrescentar prioridade na fila" aria-label="Alterar prioridade de ${escapeText(p.nome)}">${ehPrioAtivo ? '⭐ Prio' : '+ ⭐'}</button>`
       : '';
 
     const ausenteBtn = `<button type="button" class="btn-marcar-ausente" title="${p.status === 'chamado' ? 'Não respondeu à chamada — fixar em Ausentes até voltar' : 'Paciente precisou sair — fixar em Ausentes até voltar'}" onclick="event.stopPropagation();marcarAusenteTemporarioFila(${p.id},'${safeNome}')">⏸️ Ausente</button>`;
@@ -4242,12 +4243,12 @@ function renderQueueItems(containerId, setor, filterProfissional) {
         <button type="button" class="btn-reorder-pos btn-icon-compact" title="Ir para posição específica" aria-label="Mover ${escapeText(p.nome)} para posição específica" onclick="event.stopPropagation();openPositionModal(${p.id},'${safeNome}','${setor}')">🔢</button>
       </span>
     `;
-    const dangerGroup = isManagerOrAdmin() ? `
+    const dangerGroup = `
       <span class="fila-danger-group">
         <button type="button" class="btn-danger btn-icon-compact" onclick="event.stopPropagation();removePatient(${p.id},'${safeNome}')" title="Marcar como Desistência" aria-label="Marcar desistência para ${escapeText(p.nome)}">🚶</button>
         ${isAdmin ? `<button type="button" class="btn-danger btn-icon-compact" style="background:rgba(0,0,0,0.06);color:var(--gray-600);" onclick="event.stopPropagation();deletePatientPermanently(${p.id},'${safeNome}')" title="Excluir Permanentemente" aria-label="Excluir permanentemente ${escapeText(p.nome)}">🔥</button>` : ''}
       </span>
-    ` : '';
+    `;
 
     const nivelCls = Number(p.nivel_prioridade) === 1
       ? 'row-prio-nivel1'
@@ -4408,12 +4409,12 @@ function updateMiniQueues() {
         ? `<div class="fila-motivo-box">${tagInterc}${txtMotivo1}${txtObs2}${alumiaBloco}</div>`
         : '';
 
-      const removeBtn = isManagerOrAdmin() ? `
+      const removeBtn = `
         <span class="fila-danger-group">
           <button type="button" class="btn-danger btn-icon-compact" onclick="event.stopPropagation();removePatient(${p.id},'${p.nome.replace(/'/g,"\\'")}')" title="Marcar como Desistência" aria-label="Marcar desistência para ${escapeText(p.nome)}">🚶</button>
           ${isAdmin ? `<button type="button" class="btn-danger btn-icon-compact" style="background:rgba(0,0,0,0.06);color:var(--gray-600);" onclick="event.stopPropagation();deletePatientPermanently(${p.id},'${p.nome.replace(/'/g,"\\'")}')" title="Excluir Permanentemente" aria-label="Excluir permanentemente ${escapeText(p.nome)}">🔥</button>` : ''}
         </span>
-      ` : '';
+      `;
 
       let presencaHtml = '';
       let presencaBtn = '';
@@ -4449,11 +4450,9 @@ function updateMiniQueues() {
         ? `<button type="button" class="btn-transfer-sector" style="background:rgba(15,118,110,0.12);border-color:rgba(15,118,110,0.35);color:#0f766e;" onclick="event.stopPropagation();abrirModalTubosPaciente(${p.id})" title="Definir tubos de coleta">🧪 Tubos</button>`
         : '';
       const ehPrioMini = p.prioridade === 'prioritario' || Number(p.nivel_prioridade) <= 2;
-      const renameBtnMini = isManagerOrAdmin()
-        ? `<button type="button" class="btn-inline-mgr btn-inline-mgr--edit" onclick="event.stopPropagation();abrirModalEditarNomeFila(${p.id},'${safeNome}')" title="Editar nome do paciente na fila (Gerente/Admin)" aria-label="Editar nome de ${escapeText(p.nome)}">✏️</button>`
-        : '';
-      const prioEditBtnMini = isManagerOrAdmin()
-        ? `<button type="button" class="btn-inline-mgr btn-inline-mgr--prio${ehPrioMini ? ' ativo' : ''}" onclick="event.stopPropagation();abrirModalPrioridadePorId(${p.id})" title="Alterar ou acrescentar prioridade na fila (Gerente/Admin)" aria-label="Alterar prioridade de ${escapeText(p.nome)}">${ehPrioMini ? '⭐ Prio' : '+ ⭐'}</button>`
+      const renameBtnMini = `<button type="button" class="btn-inline-mgr btn-inline-mgr--edit" onclick="event.stopPropagation();abrirModalEditarNomeFila(${p.id},'${safeNome}')" title="Editar nome do paciente na fila" aria-label="Editar nome de ${escapeText(p.nome)}">✏️</button>`;
+      const prioEditBtnMini = (p.status !== 'atendido' && p.status !== 'desistencia')
+        ? `<button type="button" class="btn-inline-mgr btn-inline-mgr--prio${ehPrioMini ? ' ativo' : ''}" onclick="event.stopPropagation();abrirModalPrioridadePorId(${p.id})" title="Alterar ou acrescentar prioridade na fila" aria-label="Alterar prioridade de ${escapeText(p.nome)}">${ehPrioMini ? '⭐ Prio' : '+ ⭐'}</button>`
         : '';
 
       const rowCls = [
@@ -8869,15 +8868,13 @@ function renderAcolhimentoEtapa(etapa, pacientes) {
         <button class="btn-transfer-sector" onclick="event.stopPropagation();abrirModalEncaminharPublico(${p.id}, '${nomeSafe}', 'Acolhimento')">↗️ Outro Setor</button>
       `;
     }
-    const adminBtns = isManagerOrAdmin() ? `
+    const adminBtns = `
       <button class="btn-danger" style="font-size:11px;padding:4px 8px;" onclick="event.stopPropagation();removePatient(${p.id},'${nomeSafe}')" title="Desistência">🚶</button>
       ${isAdmin ? `<button class="btn-danger" style="font-size:11px;padding:4px 8px;background:rgba(0,0,0,0.1);color:var(--gray-600);" onclick="event.stopPropagation();deletePatientPermanently(${p.id},'${nomeSafe}')" title="Excluir">🔥</button>` : ''}
-    ` : '';
+    `;
     const originBadge = p.origem_transferencia ? `<span style="font-size:10px;color:#475569;background:#f1f5f9;padding:2px 6px;border-radius:4px;border:1px solid #cbd5e1;font-weight:700;">🔙 de: ${escapeText(p.origem_transferencia)}</span>` : '';
     const cardCls = ['acol-patient-card', posReal === 1 ? 'is-next' : '', p.status === 'chamado' ? 'is-calling' : ''].filter(Boolean).join(' ');
-    const acolMgrBtns = isManagerOrAdmin()
-      ? `<button type="button" class="btn-inline-mgr btn-inline-mgr--edit" onclick="event.stopPropagation();abrirModalEditarNomeFila(${p.id},'${nomeSafe}')" title="Editar nome (Gerente/Admin)">✏️</button> <button type="button" class="btn-inline-mgr btn-inline-mgr--prio${(p.prioridade==='prioritario'||Number(p.nivel_prioridade)<=2)?' ativo':''}" onclick="event.stopPropagation();abrirModalPrioridadePorId(${p.id})" title="Alterar prioridade (Gerente/Admin)">⭐</button>`
-      : '';
+    const acolMgrBtns = `<button type="button" class="btn-inline-mgr btn-inline-mgr--edit" onclick="event.stopPropagation();abrirModalEditarNomeFila(${p.id},'${nomeSafe}')" title="Editar nome">✏️</button> <button type="button" class="btn-inline-mgr btn-inline-mgr--prio${(p.prioridade==='prioritario'||Number(p.nivel_prioridade)<=2)?' ativo':''}" onclick="event.stopPropagation();abrirModalPrioridadePorId(${p.id})" title="Alterar prioridade">⭐</button>`;
 
     return `<div class="${cardCls}">
       <div class="acol-card-top">
@@ -9792,9 +9789,9 @@ function renderAcsEscutaScreen() {
                 const radarBtn = !p.busca_ativa ? renderBotaoBuscaAtivaCard(p, 'ACS - 1ª Escuta') : '';
                 const alumiaBloco = renderBlocoBuscaAtivaEquipe(p, 'ACS - 1ª Escuta');
                 const motivo1 = (p.motivo_primeira_escuta || p.queixa || '').trim();
-                const adminBtns = isManagerOrAdmin() ? `
+                const adminBtns = `
                   <button class="btn-danger" style="font-size:11px;padding:4px 8px;" onclick="event.stopPropagation();removePatient(${p.id},'${nomeSafe}')" title="Desistência">🚶</button>
-                ` : '';
+                `;
 
                 return `<tr class="${p.status === 'chamado' ? 'row-calling' : ''}">
                   <td class="fila-pos-cell">
@@ -9803,7 +9800,7 @@ function renderAcsEscutaScreen() {
                     <div style="margin-top:3px;"><span class="acol-tempo-badge">⏱ ${tempoMin}m</span> ${waitBadge}</div>
                   </td>
                   <td>
-                    <div class="fila-paciente-nome">${escapeText(p.nome)} ${isManagerOrAdmin() ? `<button type="button" class="btn-inline-mgr btn-inline-mgr--edit" onclick="event.stopPropagation();abrirModalEditarNomeFila(${p.id},'${nomeSafe}')" title="Editar nome (Gerente/Admin)">✏️</button>` : ''} ${prioBadge} ${isManagerOrAdmin() ? `<button type="button" class="btn-inline-mgr btn-inline-mgr--prio${(p.prioridade==='prioritario'||Number(p.nivel_prioridade)<=2)?' ativo':''}" onclick="event.stopPropagation();abrirModalPrioridadePorId(${p.id})" title="Alterar prioridade (Gerente/Admin)">⭐</button>` : ''}</div>
+                    <div class="fila-paciente-nome">${escapeText(p.nome)} <button type="button" class="btn-inline-mgr btn-inline-mgr--edit" onclick="event.stopPropagation();abrirModalEditarNomeFila(${p.id},'${nomeSafe}')" title="Editar nome">✏️</button> ${prioBadge} <button type="button" class="btn-inline-mgr btn-inline-mgr--prio${(p.prioridade==='prioritario'||Number(p.nivel_prioridade)<=2)?' ativo':''}" onclick="event.stopPropagation();abrirModalPrioridadePorId(${p.id})" title="Alterar prioridade">⭐</button></div>
                     <div class="fila-paciente-sub">${equipeBadge} ${riscoBadge} ${condBadges}</div>
                     ${typeof renderPreviaReceitaBadgeLinha === 'function' ? renderPreviaReceitaBadgeLinha(p) : ''}
                   </td>
@@ -10016,9 +10013,9 @@ function renderSegundaEscutaScreen() {
       const alumiaBloco = renderBlocoBuscaAtivaEquipe(p, `2ª Escuta - ${prof}`);
       const motivo1 = (p.motivo_primeira_escuta || p.queixa || '').trim();
       const obs2 = (p.observacao_segunda_escuta || '').trim();
-      const adminBtns = isManagerOrAdmin() ? `
+      const adminBtns = `
         <button class="btn-danger" style="font-size:11px;padding:4px 8px;" onclick="event.stopPropagation();removePatient(${p.id},'${nomeSafe}')" title="Desistência">🚶</button>
-      ` : '';
+      `;
 
       return `<tr class="${p.status === 'chamado' ? 'row-calling' : ''}">
         <td class="fila-pos-cell">
@@ -10027,7 +10024,7 @@ function renderSegundaEscutaScreen() {
           <div style="margin-top:3px;"><span class="acol-tempo-badge">⏱ ${tempoMin}m</span> ${waitBadge}</div>
         </td>
         <td>
-          <div class="fila-paciente-nome">${escapeText(p.nome)} ${isManagerOrAdmin() ? `<button type="button" class="btn-inline-mgr btn-inline-mgr--edit" onclick="event.stopPropagation();abrirModalEditarNomeFila(${p.id},'${nomeSafe}')" title="Editar nome (Gerente/Admin)">✏️</button>` : ''} ${prioBadge} ${isManagerOrAdmin() ? `<button type="button" class="btn-inline-mgr btn-inline-mgr--prio${(p.prioridade==='prioritario'||Number(p.nivel_prioridade)<=2)?' ativo':''}" onclick="event.stopPropagation();abrirModalPrioridadePorId(${p.id})" title="Alterar prioridade (Gerente/Admin)">⭐</button>` : ''}</div>
+          <div class="fila-paciente-nome">${escapeText(p.nome)} <button type="button" class="btn-inline-mgr btn-inline-mgr--edit" onclick="event.stopPropagation();abrirModalEditarNomeFila(${p.id},'${nomeSafe}')" title="Editar nome">✏️</button> ${prioBadge} <button type="button" class="btn-inline-mgr btn-inline-mgr--prio${(p.prioridade==='prioritario'||Number(p.nivel_prioridade)<=2)?' ativo':''}" onclick="event.stopPropagation();abrirModalPrioridadePorId(${p.id})" title="Alterar prioridade">⭐</button></div>
           <div class="fila-paciente-sub">${equipeBadge} ${riscoBadge} ${condBadges}</div>
           ${typeof renderPreviaReceitaBadgeLinha === 'function' ? renderPreviaReceitaBadgeLinha(p) : ''}
         </td>
@@ -12260,12 +12257,8 @@ function encontrarPacienteEmCachePorId(id) {
   return null;
 }
 
-// --- 1) EDITAR NOME DO PACIENTE NA FILA (Exclusivo Gerente / Admin) ---
+// --- 1) EDITAR NOME DO PACIENTE NA FILA (Modo Público / equipe autenticada) ---
 function abrirModalEditarNomeFila(id, nomeAtual) {
-  if (!isManagerOrAdmin()) {
-    showToast('🔒 Apenas Gerente ou Administrador pode editar o nome do paciente.', true);
-    return;
-  }
   const modal = document.getElementById('rename-patient-modal');
   if (!modal) return;
   const p = encontrarPacienteEmCachePorId(id);
@@ -12285,11 +12278,6 @@ function fecharModalEditarNomeFila() {
 }
 
 async function confirmarEditarNomeFila() {
-  if (!isManagerOrAdmin()) {
-    showToast('🔒 Apenas Gerente ou Administrador pode editar o nome do paciente.', true);
-    fecharModalEditarNomeFila();
-    return;
-  }
   const id = document.getElementById('rename-patient-id')?.value;
   const novoNome = (document.getElementById('rename-patient-input')?.value || '').trim();
   const motivo = (document.getElementById('rename-patient-motivo')?.value || '').trim();
@@ -12351,10 +12339,6 @@ function calcularRankPrevioFront(prioridadeVal, categoriaVal, idadeVal, condsArr
 }
 
 function abrirModalPrioridadePorId(id) {
-  if (!isManagerOrAdmin()) {
-    showToast('🔒 Apenas Gerente ou Administrador pode alterar a prioridade de atendimento.', true);
-    return;
-  }
   const p = encontrarPacienteEmCachePorId(id);
   if (!p) {
     showToast('Paciente não encontrado na lista atual.', true);
@@ -12364,10 +12348,6 @@ function abrirModalPrioridadePorId(id) {
 }
 
 function abrirModalPrioridadeFila(p) {
-  if (!isManagerOrAdmin()) {
-    showToast('🔒 Apenas Gerente ou Administrador pode alterar a prioridade de atendimento.', true);
-    return;
-  }
   const modal = document.getElementById('priority-patient-modal');
   if (!modal || !p) return;
   document.getElementById('prio-modal-patient-id').value = p.id;
@@ -12410,26 +12390,13 @@ function onPrioModalTipoChange() {
 }
 
 function onPrioModalInputChange() {
-  const rankAntes = Number(document.getElementById('prio-modal-rank-antes')?.value || 99);
-  const tipo = document.getElementById('prio-modal-tipo')?.value || 'geral';
-  const cat = tipo === 'prioritario' ? document.getElementById('prio-modal-categoria')?.value : '';
-  const idadeVal = document.getElementById('prio-modal-idade')?.value;
-  const conds = [...document.querySelectorAll('#prio-modal-condicoes input[type="checkbox"]:checked')].map(c => c.value);
-  const rankNovo = calcularRankPrevioFront(tipo, cat, idadeVal, conds);
-
   const senhaWrap = document.getElementById('prio-modal-senha-wrap');
   if (senhaWrap) {
-    const vaiRebaixar = rankNovo > rankAntes;
-    senhaWrap.style.display = (vaiRebaixar && !isManagerOrAdmin()) ? 'block' : 'none';
+    senhaWrap.style.display = 'none';
   }
 }
 
 async function confirmarAlterarPrioridadeFila() {
-  if (!isManagerOrAdmin()) {
-    showToast('🔒 Apenas Gerente ou Administrador pode alterar a prioridade de atendimento.', true);
-    fecharModalPrioridadeFila();
-    return;
-  }
   const id = document.getElementById('prio-modal-patient-id')?.value;
   const prioridade = document.getElementById('prio-modal-tipo')?.value || 'geral';
   const tipo_prioridade = prioridade === 'prioritario' ? document.getElementById('prio-modal-categoria')?.value : null;
