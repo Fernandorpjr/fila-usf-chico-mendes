@@ -969,24 +969,29 @@ function getMeuSetorAtivo() {
   return setorMap[tabId] || null;
 }
 
+function aplicarDadosNotificacoes(data) {
+  if (!Array.isArray(data)) return;
+  const knownIds = new Set([
+    ...notifQueue.map(n => n.id),
+    ...(notifCurrent ? [notifCurrent.id] : []),
+    ...notifDismissedIds
+  ]);
+  const newNotifs = data.filter(n => !knownIds.has(n.id));
+  if (newNotifs.length > 0) {
+    notifQueue.push(...newNotifs);
+    if (!notifCurrent) showNextNotif();
+  }
+}
+
 // Carregar notificações pendentes do servidor
 async function loadNotificacoes() {
   const setor = getMeuSetorAtivo();
   if (!setor) return;
   try {
     const r = await fetch(`${API_URL}/notificacoes/${encodeURIComponent(setor)}`);
+    if (!r.ok) return;
     const data = await r.json();
-    // Filtrar notificações já na fila, já exibida ou já fechadas
-    const knownIds = new Set([
-      ...notifQueue.map(n => n.id),
-      ...(notifCurrent ? [notifCurrent.id] : []),
-      ...notifDismissedIds
-    ]);
-    const newNotifs = data.filter(n => !knownIds.has(n.id));
-    if (newNotifs.length > 0) {
-      notifQueue.push(...newNotifs);
-      if (!notifCurrent) showNextNotif();
-    }
+    aplicarDadosNotificacoes(data);
   } catch(e) {}
 }
 
@@ -1520,6 +1525,9 @@ function updateAdminUI() {
   } else if (!isManagerOrAdmin() && (activeScreenId === 'screen-atendidos' || activeScreenId === 'screen-admin_relatorios') && typeof showScreen === 'function') {
     showScreen('recepcao');
   }
+  _lastQueuesSig = '';
+  _lastAcolFluxoSig = '';
+  _lastAttendedSig = '';
   if (typeof updateAll === 'function') updateAll();
   if (typeof renderAcolhimentoFluxo === 'function') renderAcolhimentoFluxo();
   if (typeof renderAcsEscutaScreen === 'function') renderAcsEscutaScreen();
@@ -2118,6 +2126,12 @@ function showScreen(name) {
     if (typeof carregarDispositivosAdmin === 'function') {
       carregarDispositivosAdmin();
     }
+  }
+  if (name === 'atendidos') {
+    if (typeof loadAttended === 'function') loadAttended();
+  }
+  if (name === 'acolhimento' || name === 'acs_escuta' || name === 'segunda_escuta') {
+    if (typeof loadAcolhimentoFluxo === 'function') loadAcolhimentoFluxo();
   }
   if (name === 'admin_relatorios') {
     if (typeof initAdminRelatoriosScreen === 'function') {
@@ -3264,28 +3278,36 @@ function speakViaBrowserFallback(texto, voz) {
   });
 }
 
-async function speakTextWithBrazilianVoice(texto) {
+async function obterDadosTtsBrasileiro(texto, voz) {
+  const vozEfetiva = voz || vozPreferida || 'feminina_br';
+  const cacheKey = `${vozEfetiva}::${texto}`;
+  const cached = clientTtsCache.get(cacheKey);
+  if (cached) return cached;
+  const r = await fetch(`${API_URL}/tts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ texto, voz: vozEfetiva })
+  });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const ttsData = await r.json();
+  if (!ttsData || !ttsData.audioBase64) throw new Error('Sem audioBase64');
+  // Só faz cache no navegador se vier da voz Neural (evita guardar fallback)
+  if (ttsData.provider === 'edge-neural') {
+    if (clientTtsCache.size >= 60) {
+      const firstK = clientTtsCache.keys().next().value;
+      if (firstK) clientTtsCache.delete(firstK);
+    }
+    clientTtsCache.set(cacheKey, ttsData);
+  }
+  return ttsData;
+}
+
+async function speakTextWithBrazilianVoice(texto, preloadedTtsPromise = null) {
   const voz = vozPreferida || 'feminina_br';
-  const cacheKey = `${voz}::${texto}`;
   try {
-    let ttsData = clientTtsCache.get(cacheKey);
+    let ttsData = preloadedTtsPromise ? await preloadedTtsPromise : null;
     if (!ttsData) {
-      const r = await fetch(`${API_URL}/tts`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ texto, voz })
-      });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      ttsData = await r.json();
-      if (!ttsData || !ttsData.audioBase64) throw new Error('Sem audioBase64');
-      // Só faz cache no navegador se vier da voz Neural (evita guardar fallback)
-      if (ttsData.provider === 'edge-neural') {
-        if (clientTtsCache.size >= 60) {
-          const firstK = clientTtsCache.keys().next().value;
-          if (firstK) clientTtsCache.delete(firstK);
-        }
-        clientTtsCache.set(cacheKey, ttsData);
-      }
+      ttsData = await obterDadosTtsBrasileiro(texto, voz);
     }
     if (Array.isArray(ttsData.audioSegments) && ttsData.audioSegments.length > 1) {
       for (const seg of ttsData.audioSegments) {
@@ -3313,12 +3335,15 @@ async function processSpeechQueue() {
     while (speechQueue.length > 0 && !isMuted) {
       const item = speechQueue.shift();
       if (!item || !item.texto) continue;
+      const voz = vozPreferida || 'feminina_br';
+      // Pré-carrega o áudio TTS em paralelo enquanto o sino toca (~0ms de silêncio depois do sino)
+      const ttsPromise = obterDadosTtsBrasileiro(item.texto, voz).catch(() => null);
       if (item.customChime === 'silence' && typeof playSilenceAttentionChime === 'function') {
         await playSilenceAttentionChime();
       } else {
         await playChime();
       }
-      await speakTextWithBrazilianVoice(item.texto);
+      await speakTextWithBrazilianVoice(item.texto, ttsPromise);
       if (speechQueue.length > 0) {
         await new Promise(r => setTimeout(r, 450));
       }
@@ -3683,48 +3708,75 @@ function playChatSound() {
 }
 
 // ====== LOAD DATA ======
+let _lastQueuesSig = '';
+let _lastAcolFluxoSig = '';
+let _lastAttendedSig = '';
+let _syncFallbackAtivo = false;
+
+function aplicarDadosQueues(dataQueues, { forceRender = false } = {}) {
+  const nextQueues = (dataQueues && typeof dataQueues === 'object') ? dataQueues : {};
+  SETORES.forEach(s => {
+    if (!nextQueues[s]) nextQueues[s] = [];
+  });
+  let sig = '';
+  try { sig = JSON.stringify(nextQueues); } catch (_) {}
+  const temOutboxPendente = typeof getOfflineOutbox === 'function' && getOfflineOutbox().length > 0;
+  queues = nextQueues;
+  if (!forceRender && sig && sig === _lastQueuesSig && !temOutboxPendente) {
+    return false;
+  }
+  _lastQueuesSig = sig;
+  updateAll();
+  if (typeof mesclarOutboxLocalNasFilas === 'function') mesclarOutboxLocalNasFilas();
+  if (typeof salvarEspelhoFilaContingencia === 'function') salvarEspelhoFilaContingencia();
+  const overviewSearch = document.getElementById('overview-search-input');
+  if (overviewSearch && overviewSearch.value.trim()) filtrarVisaoGeralPacientes();
+  return true;
+}
+
 async function loadQueues() {
   try {
-    const [r, rBa] = await Promise.all([
-      fetch(`${API_URL}/queues`),
-      fetch(`${API_URL}/busca-ativa/resumo`).catch(() => null)
-    ]);
+    const r = await fetch(`${API_URL}/queues`);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    queues = await r.json();
+    const data = await r.json();
     registrarSucessoRede();
-    let resumoBa = null;
-    if (rBa && rBa.ok) {
-      resumoBa = await rBa.json().catch(() => null);
-    }
-    SETORES.forEach(s => {
-      if (!queues[s]) queues[s] = [];
-      if (resumoBa) {
-        queues[s].forEach(p => {
-          const itens = resumoBa[p.id];
-          if (Array.isArray(itens)) {
-            p.busca_ativa = itens.length > 0;
-            p.busca_ativa_detalhes = itens;
-            p.busca_ativa_ofertada = itens.length > 0 && itens.every(i => i.ofertado);
-          } else {
-            p.busca_ativa = false;
-            p.busca_ativa_detalhes = [];
-            p.busca_ativa_ofertada = false;
-          }
-        });
-      }
-    });
-    updateAll();
-    if (typeof mesclarOutboxLocalNasFilas === 'function') mesclarOutboxLocalNasFilas();
-    if (typeof salvarEspelhoFilaContingencia === 'function') salvarEspelhoFilaContingencia();
-    const overviewSearch = document.getElementById('overview-search-input');
-    if (overviewSearch && overviewSearch.value.trim()) filtrarVisaoGeralPacientes();
+    aplicarDadosQueues(data, { forceRender: true });
   } catch (e) {
     registrarFalhaRede(e);
     if (typeof restaurarEspelhoFilaContingenciaSeVazio === 'function') restaurarEspelhoFilaContingenciaSeVazio();
     console.error(e);
   }
 }
-async function loadCurrentCalling() { try { const r = await fetch(`${API_URL}/current-calling`); if (!r.ok) throw new Error(`HTTP ${r.status}`); const d = await r.json(); registrarSucessoRede(); if (typeof d.sistemaPausado === 'boolean' && d.sistemaPausado !== isPausado) { aplicarEstadoPausa(d.sistemaPausado, d.pausaMotivo); } if (typeof processarAvisoSilencioRemoto === 'function') { processarAvisoSilencioRemoto(d.avisoSilencio); } currentCalling = d.current; totalAtendidos = d.totalAtendidos || 0; totalDesistencias = d.totalDesistencias || 0; updateBanners(); updatePainel(); updateStats(); } catch (e) { registrarFalhaRede(e); console.error(e); } }
+
+async function loadCurrentCalling() {
+  try {
+    const r = await fetch(`${API_URL}/current-calling`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    registrarSucessoRede();
+    aplicarDadosCurrentCalling(d);
+  } catch (e) {
+    registrarFalhaRede(e);
+    console.error(e);
+  }
+}
+
+function aplicarDadosCurrentCalling(d) {
+  if (!d || typeof d !== 'object') return;
+  if (typeof d.sistemaPausado === 'boolean' && d.sistemaPausado !== isPausado) {
+    aplicarEstadoPausa(d.sistemaPausado, d.pausaMotivo);
+  }
+  if (typeof processarAvisoSilencioRemoto === 'function') {
+    processarAvisoSilencioRemoto(d.avisoSilencio);
+  }
+  currentCalling = d.current;
+  totalAtendidos = d.totalAtendidos || 0;
+  totalDesistencias = d.totalDesistencias || 0;
+  updateBanners();
+  updatePainel();
+  updateStats();
+}
+
 async function loadHistory() {
   const { skipDerived = false } = arguments[0] || {};
   const reqSeq = ++_historySeq;
@@ -3733,77 +3785,92 @@ async function loadHistory() {
     const r = await fetch(endpoint);
     if (!r.ok) return;
     const data = await r.json();
-    // Descarta resposta atrasada fora de ordem para impedir regressão de lastSpokenCallId
-    if (reqSeq < _historySeq) return;
-
-    callHistory = Array.isArray(data) ? data : [];
-    // Ignorar registros de encaminhamento/transferência para controle de voz
-    const callsOnly = (callHistory || []).filter(h => !(h.profissional || '').startsWith('➡️ Encaminhado'));
-    if (callsOnly.length > 0) {
-      const maxId = callsOnly.reduce((acc, item) => Math.max(acc, Number(item.id) || 0), 0);
-      if (lastSpokenCallId === null) {
-        // 1ª carga da aba: nunca dispara leitura de chamadas antigas; opcionalmente fala apenas 1 recente se acabou de chamar
-        const pendingSpeak = _pendingUserCallSpeakUntil > Date.now();
-        _pendingUserCallSpeakUntil = 0;
-        const newest = callsOnly[0];
-        const newestCreatedMs = newest?.created_at ? Date.parse(newest.created_at) : NaN;
-        const ehRecente = !Number.isFinite(newestCreatedMs) || (Date.now() - newestCreatedMs <= 15000);
-        callsOnly.forEach(item => {
-          const cid = Number(item.id) || 0;
-          if (cid > 0) _spokenCallIds.add(cid);
-        });
-        lastSpokenCallId = maxId;
-        if (pendingSpeak && newest && ehRecente) {
-          speakViaSynthesis(newest.nome, newest.setor, newest.medico);
-        }
-      } else {
-        const prevMaxId = Number(lastSpokenCallId) || 0;
-        const agoraMs = Date.now();
-        const newCalls = [];
-        for (const p of callsOnly) {
-          const pid = Number(p.id) || 0;
-          if (pid <= prevMaxId || _spokenCallIds.has(pid)) continue;
-          const createdMs = p.created_at ? Date.parse(p.created_at) : NaN;
-          if (Number.isFinite(createdMs) && (agoraMs - createdMs > 600000)) continue;
-          newCalls.push(p);
-        }
-        // Registra IDs e avança ponteiro de forma monotônica ANTES de sintetizar voz
-        callsOnly.forEach(item => {
-          const cid = Number(item.id) || 0;
-          if (cid > 0) _spokenCallIds.add(cid);
-        });
-        if (_spokenCallIds.size > 300) {
-          const excess = _spokenCallIds.size - 200;
-          let count = 0;
-          for (const oldId of _spokenCallIds) {
-            _spokenCallIds.delete(oldId);
-            if (++count >= excess) break;
-          }
-        }
-        lastSpokenCallId = Math.max(prevMaxId, maxId);
-        // Ordem cronológica crescente para novas chamadas simultâneas
-        newCalls.sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0));
-        for (const p of newCalls) {
-          speakViaSynthesis(p.nome, p.setor, p.medico);
-        }
-      }
-    } else if (lastSpokenCallId === null) {
-      lastSpokenCallId = 0;
-    }
-    updatePainel();
-    if (!skipDerived) {
-      renderAllSectorAttended();
-      if (typeof renderResumoProfissionais === 'function') renderResumoProfissionais();
-    }
+    aplicarDadosHistory(data, { skipDerived, reqSeq });
   } catch (e) { console.error(e); }
 }
+
+function aplicarDadosHistory(data, { skipDerived = false, reqSeq = null } = {}) {
+  if (reqSeq !== null) {
+    if (reqSeq < _historySeq) return;
+  }
+
+  callHistory = Array.isArray(data) ? data : [];
+  // Ignorar registros de encaminhamento/transferência para controle de voz
+  const callsOnly = (callHistory || []).filter(h => !(h.profissional || '').startsWith('➡️ Encaminhado'));
+  if (callsOnly.length > 0) {
+    const maxId = callsOnly.reduce((acc, item) => Math.max(acc, Number(item.id) || 0), 0);
+    if (lastSpokenCallId === null) {
+      // 1ª carga da aba: nunca dispara leitura de chamadas antigas; opcionalmente fala apenas 1 recente se acabou de chamar
+      const pendingSpeak = _pendingUserCallSpeakUntil > Date.now();
+      _pendingUserCallSpeakUntil = 0;
+      const newest = callsOnly[0];
+      const newestCreatedMs = newest?.created_at ? Date.parse(newest.created_at) : NaN;
+      const ehRecente = !Number.isFinite(newestCreatedMs) || (Date.now() - newestCreatedMs <= 15000);
+      callsOnly.forEach(item => {
+        const cid = Number(item.id) || 0;
+        if (cid > 0) _spokenCallIds.add(cid);
+      });
+      lastSpokenCallId = maxId;
+      if (pendingSpeak && newest && ehRecente) {
+        speakViaSynthesis(newest.nome, newest.setor, newest.medico);
+      }
+    } else {
+      const prevMaxId = Number(lastSpokenCallId) || 0;
+      const agoraMs = Date.now();
+      const newCalls = [];
+      for (const p of callsOnly) {
+        const pid = Number(p.id) || 0;
+        if (pid <= prevMaxId || _spokenCallIds.has(pid)) continue;
+        const createdMs = p.created_at ? Date.parse(p.created_at) : NaN;
+        if (Number.isFinite(createdMs) && (agoraMs - createdMs > 600000)) continue;
+        newCalls.push(p);
+      }
+      // Registra IDs e avança ponteiro de forma monotônica ANTES de sintetizar voz
+      callsOnly.forEach(item => {
+        const cid = Number(item.id) || 0;
+        if (cid > 0) _spokenCallIds.add(cid);
+      });
+      if (_spokenCallIds.size > 300) {
+        const excess = _spokenCallIds.size - 200;
+        let count = 0;
+        for (const oldId of _spokenCallIds) {
+          _spokenCallIds.delete(oldId);
+          if (++count >= excess) break;
+        }
+      }
+      lastSpokenCallId = Math.max(prevMaxId, maxId);
+      // Ordem cronológica crescente para novas chamadas simultâneas
+      newCalls.sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0));
+      for (const p of newCalls) {
+        speakViaSynthesis(p.nome, p.setor, p.medico);
+      }
+    }
+  } else if (lastSpokenCallId === null) {
+    lastSpokenCallId = 0;
+  }
+  updatePainel();
+  if (!skipDerived) {
+    renderAllSectorAttended();
+    if (typeof renderResumoProfissionais === 'function') renderResumoProfissionais();
+  }
+}
+
+function aplicarDadosAttended(data, { forceRender = false } = {}) {
+  const lista = Array.isArray(data) ? data : [];
+  let sig = '';
+  try { sig = JSON.stringify(lista); } catch (_) {}
+  attendedPatients = lista;
+  if (!forceRender && sig && sig === _lastAttendedSig) return;
+  _lastAttendedSig = sig;
+  renderAttended();
+}
+
 async function loadAttended() {
   try {
     const r = await fetch(`${API_URL}/attended`);
     if (!r.ok) return;
     const data = await r.json();
-    attendedPatients = Array.isArray(data) ? data : [];
-    renderAttended();
+    aplicarDadosAttended(data, { forceRender: true });
   } catch (e) { console.error(e); }
 }
 
@@ -6047,57 +6114,65 @@ async function loadChannelMessages(canalId, opts = {}) {
   } catch (e) { console.error(e); }
 }
 
+async function aplicarDadosChatResumo(data) {
+  if (!data || typeof data !== 'object') return;
+  const unreadMap = (data && data.unread) || {};
+  const latestMap = (data && data.latest) || {};
+
+  Object.keys(unreadMap).forEach(k => { channelUnread[k] = unreadMap[k]; });
+  channelLatestPreview = latestMap;
+
+  const visibleIds = getVisibleCanais().map(c => c.id);
+  const canalsToFetch = [];
+
+  if (!_chatSummaryBootstrapped) {
+    visibleIds.forEach(canalId => {
+      const info = latestMap[canalId];
+      _chatLastSeenIdByCanal[canalId] = info && info.id ? Number(info.id) : 0;
+    });
+    _chatSummaryBootstrapped = true;
+    if (chatPanelOpen && activeCanal && !_chatLoadedCanais[activeCanal]) {
+      canalsToFetch.push(activeCanal);
+    }
+  } else {
+    for (const canalId of visibleIds) {
+      const info = latestMap[canalId];
+      const infoId = info && info.id ? Number(info.id) : 0;
+      const prevId = _chatLastSeenIdByCanal[canalId] || 0;
+      if (info && infoId > prevId) {
+        _chatLastSeenIdByCanal[canalId] = infoId;
+        notificarNovaMensagemChat(canalId, info);
+        if ((chatPanelOpen && activeCanal === canalId) || _chatLoadedCanais[canalId]) {
+          canalsToFetch.push(canalId);
+        }
+      }
+    }
+    if (chatPanelOpen && activeCanal && !_chatLoadedCanais[activeCanal] && !canalsToFetch.includes(activeCanal)) {
+      canalsToFetch.push(activeCanal);
+    }
+  }
+
+  if (canalsToFetch.length > 0) {
+    await Promise.all(canalsToFetch.map(cid => loadChannelMessages(cid, { silentNotify: true })));
+  }
+  renderChannelChat();
+  renderCanalList();
+  updateChatBadge();
+}
+
 async function loadAllChannels() {
   const setor = obterIdentificacaoRemetenteChat().setor || 'Recepção';
   try {
     const r = await fetch(`${API_URL}/chat/resumo/${encodeURIComponent(setor)}`);
     if (!r.ok) return;
     const data = await r.json();
-    const unreadMap = (data && data.unread) || {};
-    const latestMap = (data && data.latest) || {};
-
-    Object.keys(unreadMap).forEach(k => { channelUnread[k] = unreadMap[k]; });
-    channelLatestPreview = latestMap;
-
-    const visibleIds = getVisibleCanais().map(c => c.id);
-    const canalsToFetch = [];
-
-    if (!_chatSummaryBootstrapped) {
-      visibleIds.forEach(canalId => {
-        const info = latestMap[canalId];
-        _chatLastSeenIdByCanal[canalId] = info && info.id ? Number(info.id) : 0;
-      });
-      _chatSummaryBootstrapped = true;
-      if (chatPanelOpen && activeCanal && !_chatLoadedCanais[activeCanal]) {
-        canalsToFetch.push(activeCanal);
-      }
-    } else {
-      for (const canalId of visibleIds) {
-        const info = latestMap[canalId];
-        const infoId = info && info.id ? Number(info.id) : 0;
-        const prevId = _chatLastSeenIdByCanal[canalId] || 0;
-        if (info && infoId > prevId) {
-          _chatLastSeenIdByCanal[canalId] = infoId;
-          notificarNovaMensagemChat(canalId, info);
-          if ((chatPanelOpen && activeCanal === canalId) || _chatLoadedCanais[canalId]) {
-            canalsToFetch.push(canalId);
-          }
-        }
-      }
-      if (chatPanelOpen && activeCanal && !_chatLoadedCanais[activeCanal] && !canalsToFetch.includes(activeCanal)) {
-        canalsToFetch.push(activeCanal);
-      }
-    }
-
-    if (canalsToFetch.length > 0) {
-      await Promise.all(canalsToFetch.map(cid => loadChannelMessages(cid, { silentNotify: true })));
-    }
+    await aplicarDadosChatResumo(data);
   } catch (e) {
     console.error(e);
+    renderChannelChat();
+    renderCanalList();
+    updateChatBadge();
   }
-  renderChannelChat();
-  renderCanalList();
-  updateChatBadge();
 }
 
 function formatarRotuloDataChatRecife(dateObj) {
@@ -8699,44 +8774,39 @@ let acolhimentoFluxo = { recepcao: [], primeira_escuta: [], segunda_escuta: [] }
 let acolhimentoFilter = 'todos';
 let selectedRisco = 'verde';
 
-async function loadAcolhimentoFluxo() {
-  try {
-    const [rFluxo, rStat, rBa] = await Promise.all([
-      fetch(`${API_URL}/acolhimento/fluxo`),
-      fetch(`${API_URL}/acolhimento/relatorio`),
-      fetch(`${API_URL}/busca-ativa/resumo`).catch(() => null)
-    ]);
-    acolhimentoFluxo = await rFluxo.json();
-    let resumoBa = null;
-    if (rBa && rBa.ok) {
-      resumoBa = await rBa.json().catch(() => null);
-    }
-    if (resumoBa && acolhimentoFluxo) {
-      ['recepcao', 'primeira_escuta', 'segunda_escuta'].forEach(et => {
-        (acolhimentoFluxo[et] || []).forEach(p => {
-          const itens = resumoBa[p.id];
-          if (Array.isArray(itens)) {
-            p.busca_ativa = itens.length > 0;
-            p.busca_ativa_detalhes = itens;
-            p.busca_ativa_ofertada = itens.length > 0 && itens.every(i => i.ofertado);
-          } else {
-            p.busca_ativa = false;
-            p.busca_ativa_detalhes = [];
-            p.busca_ativa_ofertada = false;
-          }
-        });
-      });
-    }
+function aplicarDadosAcolhimentoFluxo(fluxo, acolStatAtendidos = null, { forceRender = false } = {}) {
+  const nextFluxo = (fluxo && typeof fluxo === 'object') ? fluxo : { recepcao: [], primeira_escuta: [], segunda_escuta: [] };
+  let sig = '';
+  try { sig = JSON.stringify(nextFluxo); } catch (_) {}
+  acolhimentoFluxo = nextFluxo;
+  if (forceRender || !sig || sig !== _lastAcolFluxoSig) {
+    _lastAcolFluxoSig = sig;
     renderAcolhimentoFluxo();
     if (typeof salvarEspelhoFilaContingencia === 'function') salvarEspelhoFilaContingencia();
-    
-    if (rStat.ok) {
-      const stats = await rStat.json();
-      const elAtendidos = document.getElementById('acol-stat-atendidos');
-      if (elAtendidos) {
-        elAtendidos.textContent = (stats.totalResult && stats.totalResult.length) ? stats.totalResult[0].total_finalizados : 0;
+  }
+  if (acolStatAtendidos !== null && acolStatAtendidos !== undefined) {
+    const elAtendidos = document.getElementById('acol-stat-atendidos');
+    if (elAtendidos) elAtendidos.textContent = acolStatAtendidos;
+  }
+}
+
+async function loadAcolhimentoFluxo() {
+  try {
+    const acolScreenAtiva = Boolean(document.getElementById('screen-acolhimento')?.classList.contains('active'));
+    const [rFluxo, rStat] = await Promise.all([
+      fetch(`${API_URL}/acolhimento/fluxo`),
+      acolScreenAtiva ? fetch(`${API_URL}/acolhimento/relatorio`).catch(() => null) : Promise.resolve(null)
+    ]);
+    if (!rFluxo.ok) return;
+    const fluxoData = await rFluxo.json();
+    let totalAtendidosAcol = null;
+    if (rStat && rStat.ok) {
+      const stats = await rStat.json().catch(() => null);
+      if (stats) {
+        totalAtendidosAcol = (stats.totalResult && stats.totalResult.length) ? stats.totalResult[0].total_finalizados : 0;
       }
     }
+    aplicarDadosAcolhimentoFluxo(fluxoData, totalAtendidosAcol, { forceRender: true });
   } catch (e) { console.error('Acolhimento fluxo error:', e); }
 }
 
@@ -10996,16 +11066,59 @@ async function loopData1() {
     return;
   }
   if (!isGateAuthenticated && isModoTV()) {
-    await Promise.all([
-      loadCurrentCalling(), loadHistory(), loadPendingVoiceCalls()
-    ].map(p => p.catch(() => {})));
+    const reqSeq = ++_historySeq;
+    try {
+      const r = await fetch(`${API_URL}/tv/sync`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d = await r.json();
+      registrarSucessoRede();
+      if (d.currentCalling) aplicarDadosCurrentCalling(d.currentCalling);
+      if (Array.isArray(d.history)) aplicarDadosHistory(d.history, { skipDerived: false, reqSeq });
+      if (Array.isArray(d.pendingVoiceCalls)) await aplicarDadosPendingVoiceCalls(d.pendingVoiceCalls);
+    } catch (_) {
+      await Promise.all([
+        loadCurrentCalling(), loadHistory(), loadPendingVoiceCalls()
+      ].map(p => p.catch(() => {})));
+    }
     startPolling1();
     return;
   }
   if (!isGateAuthenticated) return;
-  await Promise.all([
-    loadQueues(), loadCurrentCalling(), loadHistory({ skipDerived: true }), loadAttended(), loadAcolhimentoFluxo(), loadNotificacoes(), loadPendingVoiceCalls()
-  ].map(p => p.catch(() => {})));
+
+  const setor = getMeuSetorAtivo() || '';
+  const chatSetor = obterIdentificacaoRemetenteChat().setor || 'Recepção';
+  const includeAttended = document.getElementById('screen-atendidos')?.classList.contains('active') ? '1' : '0';
+  const includeVoice = (isModoTV() || document.getElementById('screen-painel')?.classList.contains('active')) ? '1' : '0';
+  const includeAcolStats = document.getElementById('screen-acolhimento')?.classList.contains('active') ? '1' : '0';
+  const reqSeq = ++_historySeq;
+
+  try {
+    const qs = new URLSearchParams({
+      setor,
+      chatSetor,
+      includeAttended,
+      includeVoice,
+      includeAcolStats
+    });
+    const r = await fetch(`${API_URL}/sync?${qs.toString()}`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    _syncFallbackAtivo = false;
+    registrarSucessoRede();
+    if (d.currentCalling) aplicarDadosCurrentCalling(d.currentCalling);
+    if (d.queues) aplicarDadosQueues(d.queues);
+    if (d.acolhimentoFluxo) aplicarDadosAcolhimentoFluxo(d.acolhimentoFluxo, d.acolStatAtendidos);
+    if (Array.isArray(d.history)) aplicarDadosHistory(d.history, { skipDerived: true, reqSeq });
+    if (Array.isArray(d.notificacoes)) aplicarDadosNotificacoes(d.notificacoes);
+    if (d.chatResumo) await aplicarDadosChatResumo(d.chatResumo);
+    if (Array.isArray(d.attended)) aplicarDadosAttended(d.attended);
+    if (Array.isArray(d.pendingVoiceCalls)) await aplicarDadosPendingVoiceCalls(d.pendingVoiceCalls);
+  } catch (_) {
+    _syncFallbackAtivo = true;
+    await Promise.all([
+      loadQueues(), loadCurrentCalling(), loadHistory({ skipDerived: true }), loadAttended(), loadAcolhimentoFluxo(), loadNotificacoes(), loadPendingVoiceCalls()
+    ].map(p => p.catch(() => {})));
+  }
   startPolling1();
 }
 
@@ -11015,7 +11128,9 @@ async function loopData2() {
     startPolling2();
     return;
   }
-  await loadAllChannels().catch(() => {});
+  if (_syncFallbackAtivo) {
+    await loadAllChannels().catch(() => {});
+  }
   startPolling2();
 }
 
@@ -11127,11 +11242,25 @@ async function loadPendingVoiceCalls() {
   if (!isTv && !painelAtivo) return; // Apenas executa a chamada na tela de TV
   if (_loadingPendingVoiceCalls) return;
 
-  _loadingPendingVoiceCalls = true;
   try {
     const r = await fetch(`${API_URL}/voice-call/pending`);
     if (!r.ok) return;
     const calls = await r.json();
+    await aplicarDadosPendingVoiceCalls(calls);
+  } catch (e) {
+    console.error('Erro ao processar chamadas de voz pendentes:', e);
+  }
+}
+
+async function aplicarDadosPendingVoiceCalls(calls) {
+  const params = new URLSearchParams(window.location.search);
+  const isTv = params.get('modo') === 'tv';
+  const painelAtivo = document.getElementById('screen-painel')?.classList.contains('active');
+  if (!isTv && !painelAtivo) return;
+  if (_loadingPendingVoiceCalls || !Array.isArray(calls)) return;
+
+  _loadingPendingVoiceCalls = true;
+  try {
     for (const call of calls) {
       const cid = Number(call.id) || 0;
       if (call.nome === AVISO_SILENCIO_TOKEN || Boolean(AVISOS_INSTITUCIONAIS_CONFIG[call.nome])) {

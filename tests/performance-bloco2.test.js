@@ -205,3 +205,58 @@ test('Enfermeira Renata Célia está cadastrada no setor Enfermagem, agendamento
   const ocorrenciasHtml = indexHtml.match(/Renata Célia/g) || [];
   assert.equal(ocorrenciasHtml.length >= 4, true, 'Renata Célia deve aparecer nos 4 selects de filtros/agendamento');
 });
+
+test('Sincronização unificada (/api/sync e /api/tv/sync), TTS paralelo ao sino e limpeza de pendências de voz', () => {
+  const histLib = fs.readFileSync(path.join(ROOT, 'lib', 'historico.js'), 'utf8');
+
+  // 1. Pool ampliado + rotas /api/tv/sync e /api/sync com ETag, mantendo rotas legadas
+  assert.match(serverSrc, /max:\s*10\b/);
+  assert.equal(serverSrc.includes("app.get('/api/tv/sync'"), true);
+  assert.equal(serverSrc.includes("app.get('/api/sync'"), true);
+  assert.equal(serverSrc.includes("app.get('/api/queues'"), true);
+  assert.equal(serverSrc.includes("app.get('/api/current-calling'"), true);
+  assert.equal(serverSrc.includes("app.get('/api/history'"), true);
+  assert.equal(serverSrc.includes("app.get('/api/tv/history'"), true);
+
+  const idxTvSync = serverSrc.indexOf("app.get('/api/tv/sync'");
+  const idxSync = serverSrc.indexOf("app.get('/api/sync'");
+  assert.ok(idxTvSync > 0 && idxSync > idxTvSync);
+  const tvSyncSlice = serverSrc.slice(idxTvSync, idxSync);
+  assert.equal(tvSyncSlice.includes('responderJsonComEtag(req, res,'), true);
+  const syncSlice = serverSrc.slice(idxSync, idxSync + 3800);
+  assert.equal(syncSlice.includes('responderJsonComEtag(req, res,'), true);
+  assert.equal(syncSlice.includes('acolhimentoFluxo'), true);
+
+  // 2. Frontend: loopData1 usa /tv/sync e /sync com fallback automático e DOM diffing
+  const idxLoop1 = appSrc.indexOf('async function loopData1()');
+  const idxLoop2 = appSrc.indexOf('async function loopData2()');
+  const loop1Slice = appSrc.slice(idxLoop1, idxLoop2);
+  assert.equal(loop1Slice.includes('/tv/sync'), true);
+  assert.equal(loop1Slice.includes('/sync?'), true);
+  assert.equal(loop1Slice.includes('loadQueues()'), true);
+  assert.equal(loop1Slice.includes('loadCurrentCalling()'), true);
+
+  // 3. Sem chamadas duplicadas de /busca-ativa/resumo em loadQueues e loadAcolhimentoFluxo
+  const idxLoadQueues = appSrc.indexOf('async function loadQueues()');
+  const idxLoadCurr = appSrc.indexOf('async function loadCurrentCalling()');
+  assert.equal(appSrc.slice(idxLoadQueues, idxLoadCurr).includes('/busca-ativa/resumo'), false);
+  const idxLoadAcol = appSrc.indexOf('async function loadAcolhimentoFluxo()');
+  const idxRenderAcol = appSrc.indexOf('function renderAcolhimentoFluxo()');
+  assert.equal(appSrc.slice(idxLoadAcol, idxRenderAcol).includes('/busca-ativa/resumo'), false);
+
+  // 4. Assinaturas de diffing e TTS em paralelo com o sino
+  assert.equal(appSrc.includes('let _lastQueuesSig ='), true);
+  assert.equal(appSrc.includes('let _lastAcolFluxoSig ='), true);
+  assert.equal(appSrc.includes('let _lastAttendedSig ='), true);
+  const idxSpeechQueue = appSrc.indexOf('async function processSpeechQueue()');
+  const idxFmtVoz = appSrc.indexOf('function formatarTextoVozClinica(');
+  const speechSlice = appSrc.slice(idxSpeechQueue, idxFmtVoz);
+  assert.ok(
+    speechSlice.indexOf('obterDadosTtsBrasileiro(') > 0 &&
+    speechSlice.indexOf('obterDadosTtsBrasileiro(') < speechSlice.indexOf('await playChime()'),
+    'TTS deve iniciar em paralelo antes de aguardar o término do sino'
+  );
+
+  // 5. Limpeza de pending_voice_calls expiradas (> 2h) mesmo sem ack
+  assert.equal(histLib.includes("INTERVAL '2 hours'"), true);
+});

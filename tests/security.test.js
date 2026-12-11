@@ -144,6 +144,7 @@ test('isPublicApiRoute restricts public routes to TV, QR status, auth, health, h
   assert.equal(isPublicApiRoute('GET', '/config/jingle'), true);
   assert.equal(isPublicApiRoute('GET', '/current-calling'), true);
   assert.equal(isPublicApiRoute('GET', '/tv/history'), true);
+  assert.equal(isPublicApiRoute('GET', '/tv/sync'), true);
   assert.equal(isPublicApiRoute('GET', '/voice-call/pending'), true);
   assert.equal(isPublicApiRoute('POST', '/voice-call/12/ack'), true);
   assert.equal(isPublicApiRoute('GET', '/tts'), true);
@@ -163,6 +164,7 @@ test('isPublicApiRoute restricts public routes to TV, QR status, auth, health, h
   assert.equal(isPublicApiRoute('GET', '/mobile-scan/curto/status'), false);
   assert.equal(isPublicApiRoute('POST', '/mobile-scan/curto/finish'), false);
   assert.equal(isPublicApiRoute('GET', '/queues'), false);
+  assert.equal(isPublicApiRoute('GET', '/sync'), false);
   assert.equal(isPublicApiRoute('GET', '/history'), false);
   assert.equal(isPublicApiRoute('GET', '/attended'), false);
   assert.equal(isPublicApiRoute('GET', '/patients/42/previa-receita'), false);
@@ -717,7 +719,7 @@ test('Sala de Agendamento (Admin-only manual), Atendidos e SISREG invariants are
   assert.equal(indexHtml.includes('dispositivos.js?v=5.5'), true);
   assert.equal(indexHtml.includes('receitas-calculo.js?v=1.2'), true);
   assert.equal(indexHtml.includes('receitas-previa.js?v=3.2'), true);
-  assert.equal(indexHtml.includes('app.js?v=9.2'), true);
+  assert.equal(indexHtml.includes('app.js?v=9.3'), true);
   const dispFront = fs.readFileSync(path.join(__dirname, '..', 'public', 'dispositivos.js'), 'utf8');
   assert.equal(dispFront.includes('bloqueio_total_emergencia'), true);
   assert.equal(dispFront.includes('BLOQUEIO TOTAL DO APARELHO'), true);

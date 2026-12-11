@@ -460,7 +460,7 @@ function requireManagerOrAdmin(req, res, next) {
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: { rejectUnauthorized: false },
-  max: 3, // Allow a few connections for concurrent requests
+  max: 10, // Pool ampliado para concorrência na Vercel Pro + Neon Launch
   idleTimeoutMillis: 10000,
   connectionTimeoutMillis: 15000, // 15s para acomodar cold start do Neon.tech (free tier)
   allowExitOnIdle: true
@@ -4990,6 +4990,313 @@ app.post('/api/voice-call/:id/ack', async (req, res) => {
     res.json({ ok: true });
   } catch (error) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+// ====== SINCRONIZAÇÃO UNIFICADA (/api/tv/sync e /api/sync) ======
+async function consultarCurrentCallingPayload() {
+  const current = {};
+  SETORES.forEach(s => { current[s] = null; });
+
+  const r = await pool.query(
+    `WITH chamando AS (
+       SELECT DISTINCT ON (setor)
+         id, nome, setor, horario, status, medico, consultorio, profissional,
+         prioridade, tipo_prioridade, tipo_atendimento, etapa_fluxo, created_at, updated_at
+       FROM patients
+       WHERE setor = ANY($1::text[]) AND status = 'chamado'
+       ORDER BY setor, updated_at DESC NULLS LAST, id DESC
+     ),
+     atend AS (
+       SELECT COUNT(DISTINCT ${SQL_PATIENT_KEY} || '|' || setor)::int AS cnt
+       FROM call_history
+       WHERE ${SQL_HOJE_RECIFE_RANGE}
+         AND ${SQL_ONLY_REAL_ATTEND}
+     ),
+     desist AS (
+       SELECT COUNT(*)::int AS cnt
+       FROM patients
+       WHERE status = 'desistencia'
+         AND ${SQL_HOJE_RECIFE_RANGE}
+     ),
+     pausa AS (
+       SELECT valor FROM configuracoes WHERE chave = 'sistema_pausado' LIMIT 1
+     ),
+     silencio AS (
+       SELECT valor FROM configuracoes WHERE chave = 'aviso_silencio_ultimo' LIMIT 1
+     )
+     SELECT
+       COALESCE((SELECT json_agg(chamando) FROM chamando), '[]'::json) AS chamando_rows,
+       (SELECT cnt FROM atend) AS total_atendidos,
+       (SELECT cnt FROM desist) AS total_desistencias,
+       (SELECT valor FROM pausa) AS pausa_raw,
+       (SELECT valor FROM silencio) AS silencio_raw`,
+    [SETORES]
+  );
+
+  const row = r.rows[0] || {};
+  const chamandoRows = Array.isArray(row.chamando_rows) ? row.chamando_rows : [];
+  for (const p of chamandoRows) {
+    if (p && p.setor && Object.prototype.hasOwnProperty.call(current, p.setor)) {
+      current[p.setor] = p;
+    }
+  }
+  const pausaStatus = parseStatusPausaRaw(row.pausa_raw || '');
+  let avisoSilencio = null;
+  try {
+    if (row.silencio_raw) {
+      const parsedSil = JSON.parse(row.silencio_raw);
+      const sid = Number(parsedSil?.id) || 0;
+      const ts = Number(parsedSil?.ts) || 0;
+      const ageMs = ts > 0 ? Math.max(0, Date.now() - ts) : 0;
+      if (sid > 0 && ts > 0 && ageMs <= 60000) {
+        avisoSilencio = {
+          id: sid,
+          token: parsedSil.token || '__AVISO_SILENCIO__',
+          ts,
+          ageMs
+        };
+      }
+    }
+  } catch (_) {}
+
+  return {
+    current,
+    totalAtendidos: parseInt(row.total_atendidos, 10) || 0,
+    totalDesistencias: parseInt(row.total_desistencias, 10) || 0,
+    sistemaPausado: pausaStatus.pausado,
+    pausaMotivo: pausaStatus.motivo,
+    avisoSilencio
+  };
+}
+
+async function consultarTvHistoryRows() {
+  const result = await pool.query(
+    `SELECT id, nome, setor, horario_chamada, medico, prioridade, tipo_prioridade, consultorio, profissional, created_at
+     FROM call_history
+     WHERE ${SQL_HOJE_RECIFE_RANGE}
+       AND COALESCE(profissional, '') NOT LIKE '➡️ Encaminhado%'
+     ORDER BY created_at DESC, id DESC
+     LIMIT 30`
+  );
+  return result.rows;
+}
+
+async function consultarPendingVoiceRows() {
+  const result = await pool.query(
+    `SELECT id, nome, setor, destino, created_at,
+            GREATEST(0, ROUND(EXTRACT(EPOCH FROM (NOW() - created_at)) * 1000))::bigint AS age_ms
+     FROM pending_voice_calls
+     WHERE (
+       (processed = false AND NOT (nome = ANY($1::text[])) AND created_at >= NOW() - INTERVAL '90 seconds')
+       OR
+       (nome = ANY($1::text[]) AND created_at >= NOW() - INTERVAL '60 seconds')
+     )
+     ORDER BY created_at ASC, id ASC
+     LIMIT 20`,
+    [AVISOS_INSTITUCIONAIS_TOKENS]
+  );
+  return result.rows;
+}
+
+async function consultarChatResumoPayload(setor) {
+  const unread = {};
+  const latest = {};
+  CANAIS_CHAT.forEach(c => { unread[c] = 0; latest[c] = null; });
+
+  const r = await pool.query(
+    `WITH canais AS (
+       SELECT unnest($1::text[]) AS canal
+     ),
+     contagem AS (
+       SELECT c.canal, COUNT(m.id)::int AS cnt
+       FROM canais c
+       LEFT JOIN chat_leituras l ON l.canal = c.canal AND l.setor = $2
+       LEFT JOIN chat_channels m ON m.canal = c.canal AND m.id > COALESCE(l.last_read_id, 0)
+       GROUP BY c.canal
+     ),
+     ultimas AS (
+       SELECT DISTINCT ON (canal)
+         canal, id, autor, LEFT(COALESCE(texto, ''), 240) AS texto, urgente, anexo_nome, created_at
+       FROM chat_channels
+       WHERE canal = ANY($1::text[])
+       ORDER BY canal, id DESC
+     )
+     SELECT
+       c.canal,
+       COALESCE(ct.cnt, 0)::int AS unread,
+       u.id AS last_id,
+       u.autor AS last_autor,
+       u.texto AS last_texto,
+       u.urgente AS last_urgente,
+       u.anexo_nome AS last_anexo_nome,
+       u.created_at AS last_created_at
+     FROM canais c
+     LEFT JOIN contagem ct ON ct.canal = c.canal
+     LEFT JOIN ultimas u ON u.canal = c.canal`,
+    [CANAIS_CHAT, setor]
+  );
+
+  for (const row of r.rows) {
+    if (!Object.prototype.hasOwnProperty.call(unread, row.canal)) continue;
+    unread[row.canal] = parseInt(row.unread, 10) || 0;
+    latest[row.canal] = row.last_id ? {
+      id: row.last_id,
+      autor: row.last_autor,
+      texto: row.last_texto || '',
+      urgente: Boolean(row.last_urgente),
+      anexo_nome: row.last_anexo_nome || null,
+      created_at: row.last_created_at
+    } : null;
+  }
+
+  return { setor, unread, latest };
+}
+
+function ordenarEAgruparAcolhimento(rows) {
+  const riscoPeso = { vermelho: 0, amarelo: 1, verde: 2, azul: 3 };
+  const acolRows = rows
+    .filter(p => p && p.setor === 'Acolhimento')
+    .slice()
+    .sort((a, b) => {
+      const ra = Object.prototype.hasOwnProperty.call(riscoPeso, a.risco_clinico) ? riscoPeso[a.risco_clinico] : 2;
+      const rb = Object.prototype.hasOwnProperty.call(riscoPeso, b.risco_clinico) ? riscoPeso[b.risco_clinico] : 2;
+      if (ra !== rb) return ra - rb;
+      const na = a.nivel_prioridade != null ? Number(a.nivel_prioridade) : 3;
+      const nb = b.nivel_prioridade != null ? Number(b.nivel_prioridade) : 3;
+      if (na !== nb) return na - nb;
+      const pa = a.prioridade === 'prioritario' ? 0 : 1;
+      const pb = b.prioridade === 'prioritario' ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+      const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+      return ta - tb;
+    });
+
+  const grouped = { recepcao: [], primeira_escuta: [], segunda_escuta: [] };
+  acolRows.forEach(p => {
+    const etapa = agruparEtapaAcolhimento(p.etapa_fluxo);
+    grouped[etapa].push(p);
+  });
+  return grouped;
+}
+
+// GET /api/tv/sync — Sincronização sanitizada única para o Painel de TV (sem dados clínicos/LGPD)
+app.get('/api/tv/sync', async (req, res) => {
+  try {
+    const [currentCalling, history, pendingVoiceCalls] = await Promise.all([
+      consultarCurrentCallingPayload(),
+      consultarTvHistoryRows(),
+      consultarPendingVoiceRows()
+    ]);
+    responderJsonComEtag(req, res, { currentCalling, history, pendingVoiceCalls });
+  } catch (error) {
+    responderErroInterno(res, 'GET /api/tv/sync', error);
+  }
+});
+
+// GET /api/sync — Sincronização consolidada para computadores autenticados (1 viagem por ciclo)
+app.get('/api/sync', async (req, res) => {
+  try {
+    const setor = String(req.query?.setor || '').trim();
+    const chatSetor = String(req.query?.chatSetor || '').trim();
+    const includeAttended = req.query?.includeAttended === '1';
+    const includeVoice = req.query?.includeVoice === '1';
+    const includeAcolStats = req.query?.includeAcolStats === '1';
+
+    await garantirColunasEscuta(pool);
+
+    const [
+      patientsRes,
+      currentCalling,
+      historyRes,
+      notifRes,
+      chatResumo,
+      attendedRes,
+      pendingVoiceCalls,
+      acolStatsRes
+    ] = await Promise.all([
+      pool.query(
+        `SELECT *,
+                FLOOR(EXTRACT(EPOCH FROM (NOW() - created_at)) / 60.0)::int AS espera_minutos,
+                CASE
+                  WHEN COALESCE(ausente_temporario, false) = true AND ausente_desde IS NOT NULL
+                  THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW() - ausente_desde)) / 60.0)::int)
+                  ELSE NULL
+                END AS ausente_minutos
+         FROM patients
+         WHERE status NOT IN ('atendido', 'desistencia')
+         ORDER BY
+           CASE
+             WHEN status = 'chamado' THEN 0
+             WHEN COALESCE(ausente_temporario, false) = true THEN 2
+             ELSE 1
+           END ASC,
+           ${SQL_ORDEM_FILA}`
+      ),
+      consultarCurrentCallingPayload(),
+      pool.query(
+        `SELECT * FROM call_history
+         WHERE ${SQL_HOJE_RECIFE_RANGE}
+         ORDER BY created_at DESC, id DESC`
+      ),
+      setor
+        ? pool.query(
+            `SELECT * FROM notificacoes WHERE setor = $1 AND dismissed = false ORDER BY created_at ASC`,
+            [setor]
+          )
+        : Promise.resolve({ rows: [] }),
+      chatSetor ? consultarChatResumoPayload(chatSetor) : Promise.resolve(null),
+      includeAttended
+        ? pool.query(
+            `SELECT * FROM (
+               SELECT DISTINCT ON (setor, ${SQL_PATIENT_KEY}) *
+               FROM call_history
+               WHERE ${SQL_HOJE_RECIFE_RANGE}
+                 AND ${SQL_ONLY_REAL_ATTEND}
+               ORDER BY setor, ${SQL_PATIENT_KEY}, created_at DESC
+             ) dedup
+             ORDER BY created_at DESC`
+          )
+        : Promise.resolve(null),
+      includeVoice ? consultarPendingVoiceRows() : Promise.resolve(null),
+      includeAcolStats
+        ? pool.query(
+            `SELECT COUNT(DISTINCT ${SQL_PATIENT_KEY})::int AS total
+             FROM call_history
+             WHERE setor = 'Acolhimento'
+               AND ${SQL_HOJE_RECIFE_RANGE}`
+          )
+        : Promise.resolve(null)
+    ]);
+
+    const activeRows = patientsRes.rows || [];
+    await anexarBuscaAtivaDetalhes(activeRows, pool);
+    await anexarResumoPrevias(activeRows, pool);
+
+    const queues = {};
+    SETORES.forEach(s => { queues[s] = []; });
+    activeRows.forEach(patient => {
+      if (queues[patient.setor]) {
+        queues[patient.setor].push(patient);
+      }
+    });
+
+    const acolhimentoFluxo = ordenarEAgruparAcolhimento(activeRows);
+
+    responderJsonComEtag(req, res, {
+      queues,
+      acolhimentoFluxo,
+      currentCalling,
+      history: historyRes.rows || [],
+      notificacoes: notifRes.rows || [],
+      chatResumo,
+      attended: attendedRes ? (attendedRes.rows || []) : null,
+      pendingVoiceCalls,
+      acolStatAtendidos: acolStatsRes ? (parseInt(acolStatsRes.rows?.[0]?.total, 10) || 0) : null
+    });
+  } catch (error) {
+    responderErroInterno(res, 'GET /api/sync', error);
   }
 });
 
