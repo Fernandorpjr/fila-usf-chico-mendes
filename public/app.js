@@ -2153,17 +2153,37 @@ async function confirmTransfer() {
 }
 
 // --- SortableJS: Drag & Drop com animação e ESC ---
+function destroySortableInstance(containerId) {
+  const inst = _sortableInstances[containerId];
+  if (!inst) return;
+  try {
+    if (typeof inst._cleanupEsc === 'function') inst._cleanupEsc();
+  } catch (_) {}
+  try {
+    if (typeof inst.destroy === 'function') inst.destroy();
+  } catch (_) {}
+  delete _sortableInstances[containerId];
+}
+
 function initSortable(containerId, setor) {
   if (!window.Sortable || !isManagerOrAdmin()) return;
   const el = document.getElementById(containerId);
   if (!el) return;
   const sortContainer = el.querySelector('tbody.sortable-tbody') || el;
-  // Destruir instância anterior se existir
-  if (_sortableInstances[containerId]) {
-    _sortableInstances[containerId].destroy();
-    delete _sortableInstances[containerId];
-  }
+  // Destruir instância anterior e limpar eventual listener ESC residual
+  destroySortableInstance(containerId);
+
   let draggedOriginalIndex = -1;
+  let activeEscHandler = null;
+  let dragCancelled = false;
+
+  const cleanupEsc = () => {
+    if (activeEscHandler) {
+      document.removeEventListener('keydown', activeEscHandler);
+      activeEscHandler = null;
+    }
+  };
+
   _sortableInstances[containerId] = Sortable.create(sortContainer, {
     animation: 100,
     ghostClass: 'sortable-ghost',
@@ -2171,24 +2191,31 @@ function initSortable(containerId, setor) {
     chosenClass: 'sortable-chosen',
     handle: '.drag-handle',
     onStart(evt) {
+      cleanupEsc();
+      dragCancelled = false;
       draggedOriginalIndex = evt.oldIndex;
-      // Listener ESC para cancelar
-      const escHandler = (e) => {
-        if (e.key === 'Escape') {
-          _sortableInstances[containerId].cancel ? _sortableInstances[containerId].cancel() : null;
-          // SortableJS não tem cancel() nativo: reordenar de volta
-          const items = el.querySelectorAll('.queue-item[data-id]');
-          if (items.length > 0 && draggedOriginalIndex !== -1) {
-            // Forcar re-render do estado armazenado
-            updateQueues();
-          }
-          document.removeEventListener('keydown', escHandler);
-          showToast('🛑 Arraste cancelado');
+      // Listener ESC ativo apenas enquanto o arraste estiver em andamento
+      activeEscHandler = (e) => {
+        if (e.key !== 'Escape') return;
+        dragCancelled = true;
+        cleanupEsc();
+        const inst = _sortableInstances[containerId];
+        if (inst && typeof inst.cancel === 'function') inst.cancel();
+        // SortableJS não tem cancel() nativo: reordenar de volta
+        const items = el.querySelectorAll('.queue-item[data-id]');
+        if (items.length > 0 && draggedOriginalIndex !== -1) {
+          updateQueues();
         }
+        showToast('🛑 Arraste cancelado');
       };
-      document.addEventListener('keydown', escHandler, { once: true });
+      document.addEventListener('keydown', activeEscHandler);
     },
     onEnd(evt) {
+      cleanupEsc();
+      if (dragCancelled) {
+        dragCancelled = false;
+        return;
+      }
       if (evt.oldIndex === evt.newIndex) return;
       const newPos = evt.newIndex + 1;
       // Pegar o ID do elemento movido
@@ -2207,6 +2234,9 @@ function initSortable(containerId, setor) {
       });
     }
   });
+  if (_sortableInstances[containerId]) {
+    _sortableInstances[containerId]._cleanupEsc = cleanupEsc;
+  }
 }
 
 // ====== FIM MELHORIA G ======
@@ -4646,8 +4676,7 @@ function renderQueueItems(containerId, setor, filterProfissional) {
   if (isSectorQueue && isManagerOrAdmin()) {
     if (changed || !_sortableInstances[containerId]) initSortable(containerId, setor);
   } else if (_sortableInstances[containerId]) {
-    _sortableInstances[containerId].destroy();
-    delete _sortableInstances[containerId];
+    destroySortableInstance(containerId);
   }
 }
 

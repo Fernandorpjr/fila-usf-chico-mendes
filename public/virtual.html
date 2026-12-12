@@ -167,13 +167,20 @@
     const API_URL = window.location.hostname === 'localhost' ? 'http://localhost:3000/api' : '/api';
     
     let isCalled = false;
+    let isFinished = false;
+    let isFetching = false;
     let pollTimer = null;
 
-    function mostrarAvisoQrAmigavel(icone, titulo, mensagem) {
+    function stopPolling() {
+        isFinished = true;
         if (pollTimer) {
             clearInterval(pollTimer);
             pollTimer = null;
         }
+    }
+
+    function mostrarAvisoQrAmigavel(icone, titulo, mensagem) {
+        stopPolling();
         const loader = document.getElementById('loader');
         const content = document.getElementById('content');
         if (loader) loader.style.display = 'none';
@@ -218,12 +225,25 @@
             'Este QR Code antigo foi desativado para proteger a privacidade dos pacientes (LGPD).'
         );
     } else {
-        pollTimer = setInterval(fetchStatus, 5000);
+        pollTimer = setInterval(() => {
+            if (!document.hidden) fetchStatus();
+        }, 5000);
+        if (typeof document.addEventListener === 'function') {
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden && !isFinished && !isCalled) {
+                    fetchStatus();
+                }
+            });
+        }
+        if (typeof window.addEventListener === 'function') {
+            window.addEventListener('pagehide', stopPolling);
+        }
         fetchStatus();
     }
 
     async function fetchStatus() {
-        if (isCalled) return;
+        if (isCalled || isFinished || isFetching) return;
+        isFetching = true;
         try {
             const res = await fetch(
                 `${API_URL}/patients/${encodeURIComponent(patientId)}/status?t=${encodeURIComponent(qrToken)}`
@@ -256,16 +276,10 @@
             
             if (p.status === 'chamado' || p.status === 'atendido') {
                 isCalled = true;
-                if (pollTimer) {
-                    clearInterval(pollTimer);
-                    pollTimer = null;
-                }
+                stopPolling();
                 showCalled(p);
             } else if (p.status === 'desistencia') {
-                if (pollTimer) {
-                    clearInterval(pollTimer);
-                    pollTimer = null;
-                }
+                stopPolling();
                 document.getElementById('content').innerHTML = `
                   <div class="card" style="border-color:var(--orange);">
                     <div style="font-size:40px;margin-bottom:12px;">🚶</div>
@@ -277,6 +291,8 @@
             }
         } catch (error) {
             console.error(error);
+        } finally {
+            isFetching = false;
         }
     }
 
@@ -314,7 +330,6 @@
             document.getElementById('badgeWait').style.background = 'rgba(74,171,60,0.1)';
             document.getElementById('badgeWait').style.color = 'var(--green)';
             posEl.style.color = 'var(--green)';
-            document.querySelector('.status-badge::before').style.borderColor = 'var(--green)';
         } else {
             document.getElementById('tempo').textContent = `~ ${minTime} minutos`;
         }

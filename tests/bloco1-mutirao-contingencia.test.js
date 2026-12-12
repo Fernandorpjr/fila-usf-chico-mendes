@@ -1558,3 +1558,165 @@ test('Fase 1 (#2 Reset Transacional): POST /api/reset executa em BEGIN/COMMIT co
   assert.equal(state.ctrl_agendamentos.length, 1);
   assert.equal(state.agendamentos.length, 1);
 });
+
+test('Fase 2 (#10 parcial): SortableJS remove listener ESC no onEnd/destroy sem vazamento e virtual.html encerra polling em desistencia/chamado', async () => {
+  // Parte 1: SortableJS ESC listener em public/app.js
+  const sortableCode = extractSlice(
+    appSrc,
+    '// --- SortableJS: Drag & Drop com animação e ESC ---',
+    '// ====== FIM MELHORIA G ======'
+  );
+
+  const keydownListeners = new Set();
+  let lastSortableOpts = null;
+  let destroyCount = 0;
+  let cancelCount = 0;
+  let reorderCalls = [];
+  let updateQueuesCalls = 0;
+  let loadQueuesCalls = 0;
+  let toastMessages = [];
+
+  const mockQueueItems = [{ dataset: { id: '42' } }, { dataset: { id: '43' } }];
+  const mockContainer = {
+    querySelector: () => ({ id: 'tbody-medico' }),
+    querySelectorAll: () => mockQueueItems
+  };
+
+  const sortCtx = {
+    window: {
+      Sortable: {
+        create(_el, opts) {
+          lastSortableOpts = opts;
+          return {
+            destroy() { destroyCount++; },
+            cancel() { cancelCount++; }
+          };
+        }
+      }
+    },
+    Sortable: null,
+    isManagerOrAdmin: () => true,
+    _sortableInstances: {},
+    document: {
+      getElementById: (id) => (id === 'queue-medico' ? mockContainer : null),
+      addEventListener(type, fn) {
+        if (type === 'keydown') keydownListeners.add(fn);
+      },
+      removeEventListener(type, fn) {
+        if (type === 'keydown') keydownListeners.delete(fn);
+      }
+    },
+    ManagerGuard: {
+      async require(fn) { return await fn(); }
+    },
+    apiReorder: async (id, setor, pos) => { reorderCalls.push({ id, setor, pos }); },
+    updateQueues: () => { updateQueuesCalls++; },
+    loadQueues: async () => { loadQueuesCalls++; },
+    showToast: (msg, isErr) => { toastMessages.push({ msg, isErr: Boolean(isErr) }); },
+    parseInt,
+    Promise,
+    console
+  };
+  sortCtx.Sortable = sortCtx.window.Sortable;
+
+  const fireKey = (key) => {
+    for (const fn of Array.from(keydownListeners)) {
+      fn({ key });
+    }
+  };
+
+  vm.createContext(sortCtx);
+  vm.runInContext(sortableCode, sortCtx);
+  sortCtx.initSortable('queue-medico', 'Médico');
+  assert.ok(lastSortableOpts, 'Sortable.create deve ser configurado');
+
+  // Caso A: Arraste normal sem pressionar ESC -> limpa listener no onEnd e dispara apiReorder
+  lastSortableOpts.onStart({ oldIndex: 0 });
+  assert.equal(keydownListeners.size, 1);
+  await lastSortableOpts.onEnd({ oldIndex: 0, newIndex: 1, item: { dataset: { id: '42' } } });
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(keydownListeners.size, 0, 'Listener ESC deve ser removido após onEnd');
+  fireKey('Escape');
+  assert.equal(toastMessages.some(t => t.msg.includes('Arraste cancelado')), false);
+  assert.equal(updateQueuesCalls, 0);
+  assert.deepEqual(reorderCalls, [{ id: 42, setor: 'Médico', pos: 2 }]);
+  assert.equal(loadQueuesCalls, 1);
+
+  // Caso B: Pressionar tecla não-ESC não remove o listener; pressionar ESC cancela e bloqueia apiReorder no onEnd
+  reorderCalls = [];
+  toastMessages = [];
+  lastSortableOpts.onStart({ oldIndex: 0 });
+  assert.equal(keydownListeners.size, 1);
+  fireKey('Shift');
+  assert.equal(keydownListeners.size, 1, 'Tecla diferente de Escape não deve derrubar o listener antes do ESC');
+  fireKey('Escape');
+  assert.equal(keydownListeners.size, 0);
+  assert.equal(cancelCount, 1);
+  assert.equal(updateQueuesCalls, 1);
+  assert.equal(toastMessages.some(t => t.msg.includes('Arraste cancelado')), true);
+  await lastSortableOpts.onEnd({ oldIndex: 0, newIndex: 2, item: { dataset: { id: '42' } } });
+  assert.equal(reorderCalls.length, 0, 'onEnd após cancelamento via ESC não deve reordenar');
+
+  // Caso C: destroySortableInstance durante arraste em curso remove listener ESC residual
+  lastSortableOpts.onStart({ oldIndex: 0 });
+  assert.equal(keydownListeners.size, 1);
+  sortCtx.destroySortableInstance('queue-medico');
+  assert.equal(keydownListeners.size, 0);
+  assert.equal(destroyCount, 1);
+
+  // Parte 2: Polling da tela virtual.html em desistencia/chamado e remoção do seletor ::before inválido
+  const virtualHtml = fs.readFileSync(path.join(ROOT, 'public', 'virtual.html'), 'utf8');
+  assert.equal(virtualHtml.includes('function stopPolling()'), true);
+  assert.equal(virtualHtml.includes('if (isCalled || isFinished || isFetching) return;'), true);
+  assert.equal(virtualHtml.includes("window.addEventListener('pagehide', stopPolling)"), true);
+  assert.equal(virtualHtml.includes("querySelector('.status-badge::before')"), false);
+
+  const scriptMatch = virtualHtml.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'Script de virtual.html deve existir');
+
+  const elements = {};
+  const makeEl = () => ({ style: {}, textContent: '', innerHTML: '', appendChild: () => {} });
+  let fetchCount = 0;
+  const clearedIntervals = [];
+
+  const vCtx = {
+    URLSearchParams,
+    window: {
+      location: { hostname: 'localhost', search: '?id=77&t=0123456789abcdef' },
+      addEventListener: () => {}
+    },
+    document: {
+      hidden: false,
+      addEventListener: () => {},
+      getElementById: (id) => (elements[id] || (elements[id] = makeEl())),
+      querySelector: () => null
+    },
+    navigator: {},
+    setInterval: () => 987,
+    clearInterval: (id) => { clearedIntervals.push(id); },
+    fetch: async () => {
+      fetchCount++;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          patient: { id: 77, nome: 'Paciente Teste', setor: 'Médico', status: 'desistencia' },
+          position: 1
+        })
+      };
+    },
+    encodeURIComponent,
+    Promise,
+    Error,
+    console
+  };
+
+  vm.createContext(vCtx);
+  vm.runInContext(scriptMatch[1], vCtx);
+  await new Promise(r => setTimeout(r, 15));
+
+  assert.equal(fetchCount, 1);
+  assert.equal(clearedIntervals.includes(987), true, 'desistencia deve encerrar o pollTimer com clearInterval');
+  await vCtx.fetchStatus();
+  assert.equal(fetchCount, 1, 'Chamadas posteriores a fetchStatus após desistencia devem ser bloqueadas por isFinished');
+});
