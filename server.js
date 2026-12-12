@@ -2757,28 +2757,42 @@ app.post('/api/call-next/:setor', async (req, res) => {
 
 // POST /api/patients/:id/rechamar — Rechamar paciente em TODOS os computadores e Painel de TV
 app.post('/api/patients/:id/rechamar', async (req, res) => {
+  const client = await pool.connect();
+  let inTx = false;
   try {
     const { id } = req.params;
-    const pRes = await pool.query('SELECT * FROM patients WHERE id = $1', [id]);
+    await client.query('BEGIN');
+    inTx = true;
+
+    const pRes = await client.query('SELECT * FROM patients WHERE id = $1 FOR UPDATE', [id]);
     if (pRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      inTx = false;
       return res.status(404).json({ error: 'Paciente não encontrado' });
     }
     const p = pRes.rows[0];
-    const recentDup = await pool.query(
+    if (p.status === 'atendido' || p.status === 'desistencia') {
+      await client.query('ROLLBACK');
+      inTx = false;
+      return res.status(409).json({ error: 'Paciente já teve o atendimento encerrado.' });
+    }
+    const recentDup = await client.query(
       `SELECT id FROM call_history WHERE patient_id = $1 AND created_at >= NOW() - INTERVAL '2 seconds' LIMIT 1`,
       [id]
     );
     if (recentDup.rows.length > 0) {
+      await client.query('ROLLBACK');
+      inTx = false;
       return res.json({ success: true, patient: p, idempotent: true });
     }
-    await pool.query(
+    await client.query(
       `UPDATE patients
        SET status = CASE WHEN status = 'aguardando' AND COALESCE(ausente_temporario, false) = true THEN 'chamado' ELSE status END,
            chamado_em = CASE WHEN status = 'aguardando' AND COALESCE(ausente_temporario, false) = true THEN CURRENT_TIMESTAMP ELSE chamado_em END,
            ausente_temporario = false,
            ausente_desde = NULL,
            updated_at = CURRENT_TIMESTAMP
-       WHERE id = $1`,
+       WHERE id = $1 AND status NOT IN ('atendido', 'desistencia')`,
       [id]
     );
 
@@ -2788,16 +2802,21 @@ app.post('/api/patients/:id/rechamar', async (req, res) => {
       minute: '2-digit'
     });
     const profLabel = p.profissional ? `🔊 Rechamar · ${p.profissional}` : '🔊 Rechamar';
-    await pool.query(
+    await client.query(
       `INSERT INTO call_history (patient_id, nome, setor, horario_chamada, medico, prioridade, tipo_prioridade, tipo_atendimento, consultorio, profissional)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
       [p.id, p.nome, p.setor, horarioChamada, p.medico || null, p.prioridade || 'geral', p.tipo_prioridade || null, p.tipo_atendimento || null, p.consultorio || null, profLabel]
     );
 
+    await client.query('COMMIT');
+    inTx = false;
     io.emit('queueUpdate');
     res.json({ success: true, patient: p });
   } catch (err) {
+    if (inTx) await client.query('ROLLBACK').catch(() => {});
     res.status(500).json({ error: err.message });
+  } finally {
+    client.release();
   }
 });
 
@@ -2821,14 +2840,26 @@ app.put('/api/patients/:id/reorder', async (req, res) => {
 
     await client.query('BEGIN');
 
-    // Se o filtro de profissional não veio na requisição, usa o profissional do próprio paciente
-    // para não misturar filas de médicos/consultórios diferentes.
-    const targetRes = await client.query('SELECT id, profissional FROM patients WHERE id = $1', [id]);
+    // Trava o paciente alvo antes de calcular a reordenação para evitar corrida com chamada/transferência
+    const targetRes = await client.query(
+      'SELECT id, status, setor, profissional FROM patients WHERE id = $1 FOR UPDATE',
+      [id]
+    );
+    if (targetRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Paciente não encontrado na fila do setor informado' });
+    }
+    const targetPatient = targetRes.rows[0];
+    if (targetPatient.status !== 'aguardando' || targetPatient.setor !== setor) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Paciente já foi chamado, transferido ou finalizado em outro computador.' });
+    }
+
     const profEfetivo = (profissional && String(profissional).trim())
       ? String(profissional).trim()
-      : (targetRes.rows[0]?.profissional ? String(targetRes.rows[0].profissional).trim() : '');
+      : (targetPatient.profissional ? String(targetPatient.profissional).trim() : '');
 
-    // Busca todos os pacientes aguardando neste setor (e profissional correspondente) na mesma ordem da tela
+    // Busca e trava todos os pacientes aguardando neste setor (e profissional correspondente)
     const reorderParams = [setor];
     let profFilterSql = '';
     if (profEfetivo) {
@@ -2839,7 +2870,8 @@ app.put('/api/patients/:id/reorder', async (req, res) => {
     const queueResult = await client.query(
       `SELECT id FROM patients
        WHERE setor = $1 AND status = 'aguardando'${profFilterSql}
-       ORDER BY ${SQL_ORDEM_FILA}`,
+       ORDER BY ${SQL_ORDEM_FILA}
+       FOR UPDATE`,
       reorderParams
     );
 
@@ -2862,7 +2894,7 @@ app.put('/api/patients/:id/reorder', async (req, res) => {
         `UPDATE patients AS p
          SET sort_order = u.ord, updated_at = CURRENT_TIMESTAMP
          FROM unnest($1::int[], $2::int[]) AS u(id, ord)
-         WHERE p.id = u.id`,
+         WHERE p.id = u.id AND p.status = 'aguardando'`,
         [ids.map(Number), ords]
       );
     }
@@ -3112,36 +3144,59 @@ app.put('/api/patients/:id/prioridade', async (req, res) => {
 
 // PUT /api/patients/:id/exames-coleta — Atualizar exames e tubos de coleta na fila (Téc. Enfermagem / Recepção)
 app.put('/api/patients/:id/exames-coleta', async (req, res) => {
+  const client = await pool.connect();
+  let inTx = false;
   try {
-    await garantirColunasEscuta(pool);
+    await garantirColunasEscuta(client);
     const { id } = req.params;
     if (!req.session && !isManagerOrAdminAuthorized(req)) {
       return res.status(401).json({ error: 'Sessão não autenticada.' });
     }
     const normExames = normalizarPayloadExamesColeta(req.body?.exames_coleta ?? req.body);
-    const curRes = await pool.query('SELECT id, nome, setor, exames_coleta FROM patients WHERE id = $1', [id]);
+
+    await client.query('BEGIN');
+    inTx = true;
+    const curRes = await client.query(
+      'SELECT id, nome, setor, status, exames_coleta FROM patients WHERE id = $1 FOR UPDATE',
+      [id]
+    );
     if (curRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      inTx = false;
       return res.status(404).json({ error: 'Paciente não encontrado' });
     }
     const antes = curRes.rows[0];
-    const upd = await pool.query(
-      `UPDATE patients SET exames_coleta = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING *`,
+    if (antes.status === 'atendido' || antes.status === 'desistencia') {
+      await client.query('ROLLBACK');
+      inTx = false;
+      return res.status(409).json({ error: 'Não é possível alterar exames de atendimento já encerrado.' });
+    }
+
+    const upd = await client.query(
+      `UPDATE patients SET exames_coleta = $2, updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1 AND status NOT IN ('atendido', 'desistencia')
+       RETURNING *`,
       [id, normExames ? JSON.stringify(normExames) : null]
     );
     const updated = upd.rows[0];
     const resumoAntes = calcularResumoTubosColeta(antes.exames_coleta).resumoCurto || 'Sem tubos';
     const resumoNovo = calcularResumoTubosColeta(normExames).resumoCurto || 'Sem tubos';
-    await registrarAuditoriaFila(pool, req, {
+    await registrarAuditoriaFila(client, req, {
       pacienteId: updated.id,
       acao: 'atualizar_tubos_coleta',
       setor: updated.setor,
       valorAnterior: resumoAntes,
       valorNovo: resumoNovo
     });
+    await client.query('COMMIT');
+    inTx = false;
     io.emit('queueUpdate');
     res.json({ message: 'Tubos de coleta atualizados', patient: updated, resumo: calcularResumoTubosColeta(normExames) });
   } catch (error) {
+    if (inTx) await client.query('ROLLBACK').catch(() => {});
     res.status(500).json({ error: error.message });
+  } finally {
+    client.release();
   }
 });
 
@@ -3560,40 +3615,82 @@ app.put('/api/patients/:id/transfer', async (req, res) => {
 
 // ====== FIM MELHORIA G ======
 
-// Remove patient (desistência) – Modo Público (equipe autenticada, com auditoria)
+// Remove patient (desistência) – Modo Público (equipe autenticada, transacional com FOR UPDATE e guarda de status)
 app.post('/api/remove-patient', async (req, res) => {
+  const client = await pool.connect();
+  let inTx = false;
   try {
     const { id } = req.body;
-    
+
     if (!req.session && !isManagerOrAdminAuthorized(req)) {
       return res.status(401).json({ error: 'Sessão não autenticada. Faça login novamente.' });
     }
-    
+
     if (!id) {
       return res.status(400).json({ error: 'ID do paciente é obrigatório' });
     }
-    
-    const result = await pool.query(
-      "UPDATE patients SET status = 'desistencia', updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING *",
-      [id]
-    );
-    
-    if (result.rows.length === 0) {
+
+    await client.query('BEGIN');
+    inTx = true;
+
+    const curRes = await client.query('SELECT * FROM patients WHERE id = $1 FOR UPDATE', [id]);
+    if (curRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      inTx = false;
       return res.status(404).json({ error: 'Paciente não encontrado' });
     }
+    const antes = curRes.rows[0];
+
+    if (antes.status === 'atendido') {
+      await client.query('ROLLBACK');
+      inTx = false;
+      return res.status(409).json({ error: 'Não é possível marcar desistência: este paciente já foi atendido.' });
+    }
+    if (antes.status === 'desistencia') {
+      await client.query('ROLLBACK');
+      inTx = false;
+      return res.json({ message: 'Paciente já registrado como desistência', patient: antes, idempotent: true });
+    }
+
+    if (antes.status === 'chamado') {
+      await fecharAtendimentoAnteriorNoHistorico(client, [Number(id)]);
+    }
+
+    const result = await client.query(
+      `UPDATE patients
+       SET status = 'desistencia',
+           ausente_temporario = false,
+           ausente_desde = NULL,
+           finalizado_em = CURRENT_TIMESTAMP,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1 AND status NOT IN ('atendido', 'desistencia')
+       RETURNING *`,
+      [id]
+    );
+    if (result.rows.length === 0) {
+      await client.query('ROLLBACK');
+      inTx = false;
+      return res.status(409).json({ error: 'Paciente teve o status alterado em outro computador.' });
+    }
+
     const pacRem = result.rows[0];
-    await registrarAuditoriaFila(pool, req, {
+    await registrarAuditoriaFila(client, req, {
       pacienteId: pacRem.id,
       acao: 'DESISTENCIA',
       setor: pacRem.setor,
-      valorAnterior: `${pacRem.nome} (${pacRem.status})`,
+      valorAnterior: `${antes.nome} (${antes.status})`,
       valorNovo: 'desistencia'
     });
 
+    await client.query('COMMIT');
+    inTx = false;
     io.emit('queueUpdate');
-    res.json({ message: 'Paciente removido com sucesso', patient: result.rows[0] });
+    res.json({ message: 'Paciente removido com sucesso', patient: pacRem });
   } catch (error) {
+    if (inTx) await client.query('ROLLBACK').catch(() => {});
     res.status(500).json({ error: error.message });
+  } finally {
+    client.release();
   }
 });
 
@@ -4785,8 +4882,8 @@ app.post('/api/patients/:id/encaminhar-agendamento', async (req, res) => {
 
     await client.query('BEGIN');
 
-    // Buscar paciente atual
-    const pResult = await client.query('SELECT * FROM patients WHERE id = $1', [id]);
+    // Buscar e travar paciente atual para evitar conflito com outro computador
+    const pResult = await client.query('SELECT * FROM patients WHERE id = $1 FOR UPDATE', [id]);
     if (pResult.rows.length === 0) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Paciente não encontrado' });
@@ -4794,7 +4891,7 @@ app.post('/api/patients/:id/encaminhar-agendamento', async (req, res) => {
     const patient = pResult.rows[0];
     if (patient.status === 'atendido' || patient.status === 'desistencia') {
       await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'Paciente já finalizado' });
+      return res.status(409).json({ error: 'Paciente já finalizado em outro computador.' });
     }
 
     const setorOrigem = patient.setor;
@@ -4837,7 +4934,8 @@ app.post('/api/patients/:id/encaminhar-agendamento', async (req, res) => {
       await fecharAtendimentoAnteriorNoHistorico(client, [Number(id)]);
     }
     await client.query(
-      `UPDATE patients SET status = 'atendido', finalizado_em = CURRENT_TIMESTAMP, ausente_temporario = false, ausente_desde = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
+      `UPDATE patients SET status = 'atendido', finalizado_em = CURRENT_TIMESTAMP, ausente_temporario = false, ausente_desde = NULL, updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1 AND status NOT IN ('atendido', 'desistencia')`,
       [id]
     );
 
@@ -6744,27 +6842,62 @@ app.get('/api/acolhimento/relatorio', async (req, res) => {
   }
 });
 
-// PUT iniciar escuta – recepcao -> primeira_escuta
+// PUT iniciar escuta – recepcao -> primeira_escuta (transacional com FOR UPDATE)
 app.put('/api/acolhimento/:id/iniciar-escuta', async (req, res) => {
+  const client = await pool.connect();
+  let inTx = false;
   try {
     const { id } = req.params;
     const { acs_responsavel } = req.body;
     if (!acs_responsavel) {
       return res.status(400).json({ error: 'Nome do ACS é obrigatório' });
     }
-    const result = await pool.query(
+
+    await client.query('BEGIN');
+    inTx = true;
+
+    const pRes = await client.query('SELECT * FROM patients WHERE id = $1 FOR UPDATE', [id]);
+    if (pRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      inTx = false;
+      return res.status(404).json({ error: 'Paciente não encontrado ou não está na recepção' });
+    }
+    const p = pRes.rows[0];
+    if (
+      p.status === 'atendido' ||
+      p.status === 'desistencia' ||
+      p.setor !== 'Acolhimento' ||
+      (p.etapa_fluxo && ['primeira_escuta', 'segunda_escuta', 'finalizado'].includes(p.etapa_fluxo))
+    ) {
+      await client.query('ROLLBACK');
+      inTx = false;
+      return res.status(409).json({ error: 'Paciente já foi puxado por outro ACS ou teve atendimento encerrado.' });
+    }
+
+    const result = await client.query(
       `UPDATE patients SET etapa_fluxo = 'primeira_escuta', acs_responsavel = $2, inicio_etapa = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-       WHERE id = $1 AND setor = 'Acolhimento' AND (etapa_fluxo IS NULL OR etapa_fluxo NOT IN ('primeira_escuta', 'segunda_escuta')) RETURNING *`,
+       WHERE id = $1
+         AND setor = 'Acolhimento'
+         AND status NOT IN ('atendido', 'desistencia')
+         AND (etapa_fluxo IS NULL OR etapa_fluxo NOT IN ('primeira_escuta', 'segunda_escuta', 'finalizado'))
+       RETURNING *`,
       [id, acs_responsavel]
     );
     if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Paciente não encontrado ou não está na recepção' });
+      await client.query('ROLLBACK');
+      inTx = false;
+      return res.status(409).json({ error: 'Paciente já foi puxado por outro ACS ou teve atendimento encerrado.' });
     }
+    await client.query('COMMIT');
+    inTx = false;
     io.emit('queueUpdate');
     io.emit('acolhimentoUpdate');
     res.json(result.rows[0]);
   } catch (error) {
+    if (inTx) await client.query('ROLLBACK').catch(() => {});
     res.status(500).json({ error: error.message });
+  } finally {
+    client.release();
   }
 });
 
@@ -6795,6 +6928,10 @@ app.put('/api/acolhimento/:id/encaminhar', async (req, res) => {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Paciente não encontrado na 1ª Escuta' });
     }
+    if (pAntesRes.rows[0].status === 'atendido' || pAntesRes.rows[0].status === 'desistencia') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Paciente já teve o atendimento encerrado ou desistência registrada.' });
+    }
     const prioEscuta1 = preservarOuElevarPrioridade(pAntesRes.rows[0], { condicoes_especiais });
 
     const result = await client.query(
@@ -6814,7 +6951,7 @@ app.put('/api/acolhimento/:id/encaminhar', async (req, res) => {
            tipo_prioridade = COALESCE($13::text, tipo_prioridade),
            inicio_etapa = CURRENT_TIMESTAMP,
            updated_at = CURRENT_TIMESTAMP
-       WHERE id = $1 AND setor = 'Acolhimento' AND etapa_fluxo = 'primeira_escuta'
+       WHERE id = $1 AND setor = 'Acolhimento' AND etapa_fluxo = 'primeira_escuta' AND status NOT IN ('atendido', 'desistencia')
        RETURNING *`,
       [
         id,
@@ -7127,6 +7264,9 @@ app.post('/api/acolhimento/:id/chamar', async (req, res) => {
     const result = await pool.query('SELECT * FROM patients WHERE id = $1', [id]);
     if (result.rows.length === 0) return res.status(404).json({ error: 'Paciente não encontrado' });
     const patient = result.rows[0];
+    if (patient.status === 'atendido' || patient.status === 'desistencia' || patient.etapa_fluxo === 'finalizado') {
+      return res.status(409).json({ error: 'Paciente já teve o atendimento encerrado.' });
+    }
     const recentDup = await pool.query(
       `SELECT id FROM call_history WHERE patient_id = $1 AND setor = 'Acolhimento' AND created_at >= NOW() - INTERVAL '2 seconds' LIMIT 1`,
       [id]
@@ -7161,24 +7301,38 @@ app.put('/api/acolhimento/:id/finalizar-escuta1', async (req, res) => {
     const { queixa, cpf, cartao_sus, agendamento_realizado, condicoes_especiais } = req.body;
     await client.query('BEGIN');
     const pResult = await client.query(
-      `SELECT * FROM patients WHERE id = $1 AND setor = 'Acolhimento' AND etapa_fluxo = 'primeira_escuta'`, [id]
+      `SELECT * FROM patients WHERE id = $1 FOR UPDATE`, [id]
     );
     if (pResult.rows.length === 0) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Paciente não encontrado na 1ª Escuta' });
     }
     const existingPatient = pResult.rows[0];
+    if (
+      existingPatient.status === 'atendido' ||
+      existingPatient.status === 'desistencia' ||
+      existingPatient.setor !== 'Acolhimento' ||
+      existingPatient.etapa_fluxo !== 'primeira_escuta'
+    ) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Paciente já foi encaminhado, finalizado ou marcado como desistência em outro computador.' });
+    }
     const queixaLimpa = queixa && String(queixa).trim() ? String(queixa).trim() : (existingPatient.motivo_primeira_escuta || existingPatient.queixa || null);
 
     // Atualiza patient e finaliza preservando motivo_primeira_escuta
     const updtResult = await client.query(
       `UPDATE patients SET 
-        etapa_fluxo = 'finalizado', status = 'atendido', updated_at = CURRENT_TIMESTAMP,
+        etapa_fluxo = 'finalizado', status = 'atendido', finalizado_em = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP,
         queixa = $2, motivo_primeira_escuta = COALESCE(NULLIF(TRIM($2), ''), motivo_primeira_escuta, queixa),
         cpf = $3, cartao_sus = $4, agendamento_realizado = $5, condicoes_especiais = COALESCE($6, condicoes_especiais)
-       WHERE id = $1 RETURNING *`,
+       WHERE id = $1 AND setor = 'Acolhimento' AND etapa_fluxo = 'primeira_escuta' AND status NOT IN ('atendido', 'desistencia')
+       RETURNING *`,
       [id, queixaLimpa, cpf || null, cartao_sus || null, agendamento_realizado || false, condicoes_especiais || null]
     );
+    if (updtResult.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Paciente já foi encaminhado ou finalizado em outro computador.' });
+    }
     const patient = updtResult.rows[0];
 
     // Add to history
@@ -7241,7 +7395,7 @@ app.put('/api/acolhimento/:id/finalizar', async (req, res) => {
     } = req.body;
     await client.query('BEGIN');
     const pResult = await client.query(
-      `SELECT * FROM patients WHERE id = $1 AND setor = 'Acolhimento' AND etapa_fluxo = 'segunda_escuta'`,
+      `SELECT * FROM patients WHERE id = $1 FOR UPDATE`,
       [id]
     );
     if (pResult.rows.length === 0) {
@@ -7250,6 +7404,15 @@ app.put('/api/acolhimento/:id/finalizar', async (req, res) => {
     }
 
     const existingPatient = pResult.rows[0];
+    if (
+      existingPatient.status === 'atendido' ||
+      existingPatient.status === 'desistencia' ||
+      existingPatient.setor !== 'Acolhimento' ||
+      existingPatient.etapa_fluxo !== 'segunda_escuta'
+    ) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Paciente já foi encaminhado, finalizado ou marcado como desistência em outro computador.' });
+    }
     const motivo1Preservado =
       (existingPatient.motivo_primeira_escuta && String(existingPatient.motivo_primeira_escuta).trim()) ||
       (motivo_primeira_escuta && String(motivo_primeira_escuta).trim()) ||
@@ -7267,11 +7430,12 @@ app.put('/api/acolhimento/:id/finalizar', async (req, res) => {
 
     const updtResult = await client.query(
       `UPDATE patients SET 
-        etapa_fluxo = 'finalizado', status = 'atendido', updated_at = CURRENT_TIMESTAMP,
+        etapa_fluxo = 'finalizado', status = 'atendido', finalizado_em = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP,
         gravidade_final = $2, agendamento_realizado = $3,
         queixa = $4, motivo_primeira_escuta = $5, observacao_segunda_escuta = $6,
         cpf = $7, cartao_sus = $8, condicoes_especiais = COALESCE($9, condicoes_especiais)
-       WHERE id = $1 RETURNING *`,
+       WHERE id = $1 AND setor = 'Acolhimento' AND etapa_fluxo = 'segunda_escuta' AND status NOT IN ('atendido', 'desistencia')
+       RETURNING *`,
       [
         id,
         gravidade_final || null,
@@ -7284,6 +7448,10 @@ app.put('/api/acolhimento/:id/finalizar', async (req, res) => {
         condicoes_especiais || null
       ]
     );
+    if (updtResult.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Paciente já foi encaminhado ou finalizado em outro computador.' });
+    }
     const patient = updtResult.rows[0];
 
     // Add to history preservando sempre 1ª Escuta + 2ª Escuta

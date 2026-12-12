@@ -1045,3 +1045,293 @@ test('Fase 1 (#1 Backend Concorrência & 7 Setores): POST /api/call-next e POST 
   assert.equal(rec2.body.idempotent, true);
   assert.equal(dbHistory.length, histAntesRechamar + 1);
 });
+
+test('Fase 1 (#6 Concorrência entre 2 PCs): FOR UPDATE e guardas de status impedem conflitos em remove-patient, finalizar escutas, rechamar, reorder e iniciar-escuta', async () => {
+  const rechamarCode = extractSlice(serverSrc, "app.post('/api/patients/:id/rechamar'", '// ====== MELHORIA G:');
+  const reorderCode = extractSlice(serverSrc, "app.put('/api/patients/:id/reorder'", '// Helper compartilhado de auditoria');
+  const removeCode = extractSlice(serverSrc, "app.post('/api/remove-patient'", '// Get call history');
+  const iniciarCode = extractSlice(serverSrc, "app.put('/api/acolhimento/:id/iniciar-escuta'", '// PUT encaminhar – primeira_escuta');
+  const finCode = extractSlice(serverSrc, "app.put('/api/acolhimento/:id/finalizar-escuta1'", '// ====== API: PROFISSIONAIS CADASTRO');
+
+  let nextHistoryId = 1;
+  const dbPatients = [
+    {
+      id: 101,
+      nome: 'Paciente Escuta 1',
+      setor: 'Acolhimento',
+      etapa_fluxo: 'primeira_escuta',
+      status: 'chamado',
+      prioridade: 'geral',
+      tipo_prioridade: null,
+      profissional: null,
+      profissional_destino: null,
+      acs_responsavel: 'ACS Ana',
+      motivo_primeira_escuta: 'Dor lombar',
+      queixa: 'Dor lombar',
+      observacao_segunda_escuta: null,
+      sort_order: null
+    },
+    {
+      id: 102,
+      nome: 'Paciente Escuta 2',
+      setor: 'Acolhimento',
+      etapa_fluxo: 'segunda_escuta',
+      status: 'chamado',
+      prioridade: 'geral',
+      tipo_prioridade: null,
+      profissional: null,
+      profissional_destino: 'Dr. Israel Christian',
+      acs_responsavel: 'ACS Ana',
+      motivo_primeira_escuta: 'Febre',
+      queixa: 'Febre',
+      observacao_segunda_escuta: null,
+      sort_order: null
+    },
+    {
+      id: 103,
+      nome: 'Paciente Dupla Desistencia',
+      setor: 'Médico',
+      etapa_fluxo: 'recepcao',
+      status: 'aguardando',
+      prioridade: 'geral',
+      tipo_prioridade: null,
+      profissional: 'Dr. Israel Christian',
+      sort_order: 1
+    },
+    {
+      id: 104,
+      nome: 'Paciente Reorder',
+      setor: 'Médico',
+      etapa_fluxo: 'recepcao',
+      status: 'chamado',
+      prioridade: 'geral',
+      tipo_prioridade: null,
+      profissional: 'Dr. Israel Christian',
+      sort_order: 2
+    },
+    {
+      id: 105,
+      nome: 'Paciente Disputado ACS',
+      setor: 'Acolhimento',
+      etapa_fluxo: 'recepcao',
+      status: 'aguardando',
+      prioridade: 'geral',
+      tipo_prioridade: null,
+      profissional: null,
+      acs_responsavel: null,
+      sort_order: null
+    }
+  ];
+  const dbHistory = [];
+  const auditLogs = [];
+  const activeRowLocks = new Map();
+  const waitTick = (ms = 10) => new Promise(r => setTimeout(r, ms));
+
+  function acquireRowLock(txLocks, rowId) {
+    const k = String(rowId);
+    if (txLocks.has(k)) return Promise.resolve();
+    const queue = activeRowLocks.get(k);
+    if (!queue) {
+      activeRowLocks.set(k, []);
+      txLocks.add(k);
+      return Promise.resolve();
+    }
+    return new Promise(resolve => {
+      queue.push(() => {
+        txLocks.add(k);
+        resolve();
+      });
+    });
+  }
+
+  function releaseTxRowLocks(txLocks) {
+    for (const k of txLocks) {
+      const queue = activeRowLocks.get(k);
+      if (queue && queue.length > 0) {
+        queue.shift()();
+      } else {
+        activeRowLocks.delete(k);
+      }
+    }
+    txLocks.clear();
+  }
+
+  async function execSql(sql, params = [], txLocks = null) {
+    const s = sql.replace(/\s+/g, ' ').trim();
+    if (s === 'BEGIN' || s === 'COMMIT' || s === 'ROLLBACK') {
+      if ((s === 'COMMIT' || s === 'ROLLBACK') && txLocks) releaseTxRowLocks(txLocks);
+      return { rows: [] };
+    }
+    if (s.startsWith('SELECT') && s.includes('FROM patients WHERE id = $1') && s.includes('FOR UPDATE')) {
+      const idNum = Number(params[0]);
+      await acquireRowLock(txLocks, idNum);
+      await waitTick(10);
+      const p = dbPatients.find(x => x.id === idNum);
+      return { rows: p ? [{ ...p }] : [] };
+    }
+    if (s.startsWith("UPDATE patients SET status = 'desistencia'")) {
+      const idNum = Number(params[0]);
+      const p = dbPatients.find(x => x.id === idNum);
+      if (!p || p.status === 'atendido' || p.status === 'desistencia') return { rows: [] };
+      p.status = 'desistencia';
+      p.ausente_temporario = false;
+      p.ausente_desde = null;
+      return { rows: [{ ...p }] };
+    }
+    if (s.startsWith("UPDATE patients SET etapa_fluxo = 'primeira_escuta'")) {
+      const idNum = Number(params[0]);
+      const p = dbPatients.find(x => x.id === idNum);
+      if (
+        !p ||
+        p.setor !== 'Acolhimento' ||
+        p.status === 'atendido' ||
+        p.status === 'desistencia' ||
+        ['primeira_escuta', 'segunda_escuta', 'finalizado'].includes(p.etapa_fluxo)
+      ) {
+        return { rows: [] };
+      }
+      p.etapa_fluxo = 'primeira_escuta';
+      p.acs_responsavel = params[1];
+      return { rows: [{ ...p }] };
+    }
+    if (s.startsWith('UPDATE patients SET etapa_fluxo = \'finalizado\', status = \'atendido\'')) {
+      const idNum = Number(params[0]);
+      const p = dbPatients.find(x => x.id === idNum);
+      const reqEtapa = s.includes("etapa_fluxo = 'primeira_escuta'") ? 'primeira_escuta' : 'segunda_escuta';
+      if (!p || p.setor !== 'Acolhimento' || p.etapa_fluxo !== reqEtapa || p.status === 'atendido' || p.status === 'desistencia') {
+        return { rows: [] };
+      }
+      p.etapa_fluxo = 'finalizado';
+      p.status = 'atendido';
+      return { rows: [{ ...p }] };
+    }
+    if (s.startsWith('SELECT id FROM call_history WHERE patient_id = $1 AND setor = \'Acolhimento\'')) {
+      const found = dbHistory.filter(h => h.patient_id === Number(params[0]) && h.setor === 'Acolhimento');
+      return { rows: found.slice(-1) };
+    }
+    if (s.includes("SELECT id FROM call_history WHERE patient_id = $1 AND created_at >= NOW() - INTERVAL '2 seconds'")) {
+      return { rows: [] };
+    }
+    if (s.startsWith('INSERT INTO call_history')) {
+      const h = { id: nextHistoryId++, patient_id: Number(params[0]), nome: params[1], setor: 'Acolhimento' };
+      dbHistory.push(h);
+      return { rows: [h] };
+    }
+    return { rows: [] };
+  }
+
+  const fakePool = {
+    query: (sql, params) => execSql(sql, params, null),
+    connect: async () => {
+      const txLocks = new Set();
+      return {
+        query: (sql, params) => execSql(sql, params, txLocks),
+        release: () => releaseTxRowLocks(txLocks)
+      };
+    }
+  };
+
+  const routes = {};
+  const fakeApp = {
+    post: (p, h) => { routes[`POST ${p}`] = h; },
+    put: (p, h) => { routes[`PUT ${p}`] = h; }
+  };
+
+  const routeCtx = {
+    app: fakeApp,
+    pool: fakePool,
+    io: { emit: () => {} },
+    SQL_ORDEM_FILA: 'sort_order ASC, id ASC',
+    garantirColunasEscuta: async () => {},
+    isValidAdminPass: () => true,
+    isManagerOrAdminAuthorized: () => true,
+    fecharAtendimentoAnteriorNoHistorico: async () => {},
+    registrarAuditoriaFila: async (_db, _req, payload) => { auditLogs.push(payload); },
+    Map,
+    Set,
+    Date,
+    Number,
+    String,
+    Boolean,
+    Promise,
+    Error,
+    console
+  };
+
+  vm.createContext(routeCtx);
+  vm.runInContext(`${rechamarCode}\n${reorderCode}\n${removeCode}\n${iniciarCode}\n${finCode}`, routeCtx);
+
+  function callEndpoint(key, { params = {}, body = {}, session = { role: 'staff' } } = {}) {
+    return new Promise((resolve, reject) => {
+      let statusCode = 200;
+      const req = { params, body, session, headers: {} };
+      const res = {
+        status(code) { statusCode = code; return this; },
+        json(payload) { resolve({ status: statusCode, body: payload }); }
+      };
+      Promise.resolve(routes[key](req, res)).catch(reject);
+    });
+  }
+
+  // 1. Conflito PC 1 finaliza 1ª Escuta x PC 2 tenta marcar desistência ao mesmo tempo (Promise.all)
+  const [finRes1, remConflito] = await Promise.all([
+    callEndpoint('PUT /api/acolhimento/:id/finalizar-escuta1', {
+      params: { id: '101' },
+      body: { queixa: 'Alta após escuta' }
+    }),
+    callEndpoint('POST /api/remove-patient', {
+      body: { id: 101 }
+    })
+  ]);
+  assert.deepEqual([finRes1.status, remConflito.status].sort((a, b) => a - b), [200, 409]);
+  const status101 = dbPatients.find(p => p.id === 101).status;
+  assert.equal(status101, finRes1.status === 200 ? 'atendido' : 'desistencia');
+
+  // 2. Dois cliques simultâneos de desistência no paciente 103: 1º muda para desistencia, 2º retorna idempotent e grava só 1 auditoria
+  const [desA, desB] = await Promise.all([
+    callEndpoint('POST /api/remove-patient', { body: { id: 103 } }),
+    callEndpoint('POST /api/remove-patient', { body: { id: 103 } })
+  ]);
+  assert.equal(desA.status, 200);
+  assert.equal(desB.status, 200);
+  assert.equal(Boolean(desA.body.idempotent || desB.body.idempotent), true);
+  const desAudits = auditLogs.filter(a => a.pacienteId === 103 && a.acao === 'DESISTENCIA');
+  assert.equal(desAudits.length, 1);
+  assert.equal(desAudits[0].valorAnterior, 'Paciente Dupla Desistencia (aguardando)');
+
+  // 3. Dupla finalização simultânea na 2ª Escuta (id 102): apenas 1 sucesso (200) e 1 conflito (409), zero histórico duplicado
+  const histAntes102 = dbHistory.length;
+  const [f2a, f2b] = await Promise.all([
+    callEndpoint('PUT /api/acolhimento/:id/finalizar', { params: { id: '102' }, body: { gravidade_final: 'verde' } }),
+    callEndpoint('PUT /api/acolhimento/:id/finalizar', { params: { id: '102' }, body: { gravidade_final: 'verde' } })
+  ]);
+  assert.deepEqual([f2a.status, f2b.status].sort((a, b) => a - b), [200, 409]);
+  assert.equal(dbHistory.length, histAntes102 + 1);
+  // Tela desatualizada da recepção tentando marcar desistência em paciente já atendido (102) -> bloqueia com 409
+  const remPosAtendido = await callEndpoint('POST /api/remove-patient', { body: { id: 102 } });
+  assert.equal(remPosAtendido.status, 409);
+  assert.equal(dbPatients.find(p => p.id === 102).status, 'atendido');
+
+  // 4. Rechamar paciente já atendido (102) ou desistente (103) -> retorna 409 sem inserir chamada na TV
+  const histAntesRec = dbHistory.length;
+  const recAtendido = await callEndpoint('POST /api/patients/:id/rechamar', { params: { id: '102' } });
+  const recDesist = await callEndpoint('POST /api/patients/:id/rechamar', { params: { id: '103' } });
+  assert.equal(recAtendido.status, 409);
+  assert.equal(recDesist.status, 409);
+  assert.equal(dbHistory.length, histAntesRec);
+
+  // 5. Reordenar paciente que já foi chamado em outro PC (id 104) -> retorna 409 sem mexer em sort_order
+  const reordConflito = await callEndpoint('PUT /api/patients/:id/reorder', {
+    params: { id: '104' },
+    body: { setor: 'Médico', newPosition: 1 }
+  });
+  assert.equal(reordConflito.status, 409);
+  assert.equal(dbPatients.find(p => p.id === 104).sort_order, 2);
+
+  // 6. Dois ACS puxando o mesmo paciente da recepção simultaneamente (id 105) -> 1 sucesso (200) e 1 conflito (409)
+  const [acs1, acs2] = await Promise.all([
+    callEndpoint('PUT /api/acolhimento/:id/iniciar-escuta', { params: { id: '105' }, body: { acs_responsavel: 'ACS Ana' } }),
+    callEndpoint('PUT /api/acolhimento/:id/iniciar-escuta', { params: { id: '105' }, body: { acs_responsavel: 'ACS Bruno' } })
+  ]);
+  assert.deepEqual([acs1.status, acs2.status].sort((a, b) => a - b), [200, 409]);
+});
