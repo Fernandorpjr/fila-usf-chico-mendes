@@ -1335,3 +1335,226 @@ test('Fase 1 (#6 Concorrência entre 2 PCs): FOR UPDATE e guardas de status impe
   ]);
   assert.deepEqual([acs1.status, acs2.status].sort((a, b) => a - b), [200, 409]);
 });
+
+test('Fase 1 (#2 Reset Transacional): POST /api/reset executa em BEGIN/COMMIT com rollback atômico, não zera patients_id_seq e preserva agendamentos futuros', async () => {
+  const resetCode = extractSlice(serverSrc, "app.post('/api/reset'", '// ====== CHAT INTERNO');
+  const sqlHojeMatch = serverSrc.match(/const SQL_HOJE_RECIFE_RANGE = `([^`]+)`;/);
+  assert.ok(sqlHojeMatch, 'SQL_HOJE_RECIFE_RANGE deve existir em server.js');
+  const sqlHojeRecifeRange = sqlHojeMatch[1];
+
+  // Garantia estática: rota não contém ALTER SEQUENCE nem zera patients_id_seq
+  assert.equal(/ALTER\s+SEQUENCE/i.test(resetCode), false);
+  assert.equal(/patients_id_seq/i.test(resetCode), false);
+  assert.equal(/DELETE\s+FROM\s+agendamentos\b/i.test(resetCode), false);
+
+  let state = {
+    patients: [{ id: 50, nome: 'Paciente A' }, { id: 51, nome: 'Paciente B' }],
+    receitas_previas: [{ id: 10, nome: 'Receita Hoje' }],
+    call_history: [
+      { id: 1, nome: 'Chamado Hoje', isToday: true },
+      { id: 2, nome: 'Chamado Ontem', isToday: false }
+    ],
+    chat_messages: [{ id: 1, msg: 'Oi' }],
+    chat_channels: [{ id: 1, nome: 'geral' }],
+    chat_leituras: [{ id: 1, user: 'recepcao' }],
+    ctrl_agendamentos: [
+      { id: 1, nome: 'Pendente Hoje', isToday: true, status: 'pendente', mes_agendamento: null, ano_agendamento: null },
+      { id: 2, nome: 'Pendente Ontem', isToday: false, status: 'pendente', mes_agendamento: null, ano_agendamento: null },
+      { id: 3, nome: 'Retorno Futuro 2027/01', isToday: true, status: 'pendente', mes_agendamento: 1, ano_agendamento: 2027 },
+      { id: 4, nome: 'Ja Agendado Hoje', isToday: true, status: 'agendado', mes_agendamento: 12, ano_agendamento: 2026 }
+    ],
+    agendamentos: [{ id: 900, nome: 'Agendamento Consulta Futura' }]
+  };
+
+  let auditLogs = [];
+  let emittedEvents = [];
+  let executedSqls = [];
+  let txEvents = [];
+  let connectCount = 0;
+  let failOnChatChannels = false;
+
+  const refYear = 2026;
+  const refMonth = 12;
+
+  const fakePool = {
+    connect: async () => {
+      connectCount++;
+      let draft = null;
+      let draftAudits = [];
+      let released = false;
+
+      return {
+        async query(sql) {
+          const s = String(sql).replace(/\s+/g, ' ').trim();
+          executedSqls.push(s);
+
+          if (s === 'BEGIN') {
+            txEvents.push('BEGIN');
+            draft = JSON.parse(JSON.stringify(state));
+            draftAudits = [];
+            return { rows: [] };
+          }
+          if (s === 'COMMIT') {
+            txEvents.push('COMMIT');
+            state = draft;
+            auditLogs.push(...draftAudits);
+            draft = null;
+            return { rows: [] };
+          }
+          if (s === 'ROLLBACK') {
+            txEvents.push('ROLLBACK');
+            draft = null;
+            draftAudits = [];
+            return { rows: [] };
+          }
+          if (s.startsWith('SAVEPOINT ') || s.startsWith('RELEASE SAVEPOINT ') || s.startsWith('ROLLBACK TO SAVEPOINT ')) {
+            return { rows: [] };
+          }
+
+          const target = draft || state;
+          if (s === 'DELETE FROM patients') {
+            target.patients = [];
+            return { rows: [] };
+          }
+          if (s === 'DELETE FROM receitas_previas') {
+            target.receitas_previas = [];
+            return { rows: [] };
+          }
+          if (s.startsWith('DELETE FROM call_history WHERE')) {
+            assert.equal(s.includes("America/Recife"), true);
+            target.call_history = target.call_history.filter(h => !h.isToday);
+            return { rows: [] };
+          }
+          if (s === 'DELETE FROM chat_messages') {
+            target.chat_messages = [];
+            return { rows: [] };
+          }
+          if (s === 'DELETE FROM chat_channels') {
+            if (failOnChatChannels) {
+              throw new Error('Falha simulada em chat_channels');
+            }
+            target.chat_channels = [];
+            return { rows: [] };
+          }
+          if (s === 'DELETE FROM chat_leituras') {
+            target.chat_leituras = [];
+            return { rows: [] };
+          }
+          if (s.startsWith('DELETE FROM ctrl_agendamentos WHERE')) {
+            assert.equal(s.includes("America/Recife"), true);
+            assert.equal(s.includes("COALESCE(status, 'pendente') <> 'agendado'"), true);
+            assert.equal(s.includes('ano_agendamento * 100 + mes_agendamento'), true);
+            target.ctrl_agendamentos = target.ctrl_agendamentos.filter((row) => {
+              if (!row.isToday) return true;
+              if ((row.status || 'pendente') === 'agendado') return true;
+              if (row.ano_agendamento != null && row.mes_agendamento != null) {
+                const rowYM = row.ano_agendamento * 100 + row.mes_agendamento;
+                const refYM = refYear * 100 + refMonth;
+                if (rowYM > refYM) return true;
+              }
+              return false;
+            });
+            return { rows: [] };
+          }
+          return { rows: [] };
+        },
+        _pushAudit(payload) {
+          if (draft) draftAudits.push(payload);
+          else auditLogs.push(payload);
+        },
+        release() {
+          released = true;
+        },
+        isReleased() {
+          return released;
+        }
+      };
+    }
+  };
+
+  const routes = {};
+  const routeCtx = {
+    app: { post: (p, h) => { routes[`POST ${p}`] = h; } },
+    pool: fakePool,
+    io: { emit: (ev, data) => emittedEvents.push({ ev, data }) },
+    SQL_HOJE_RECIFE_RANGE: sqlHojeRecifeRange,
+    isValidAdminPass: (senha) => senha === 'admin-ok',
+    registrarAuditoriaFila: async (db, _req, payload) => {
+      if (typeof db._pushAudit === 'function') db._pushAudit(payload);
+      else auditLogs.push(payload);
+    },
+    Promise,
+    Error,
+    console
+  };
+
+  vm.createContext(routeCtx);
+  vm.runInContext(resetCode, routeCtx);
+
+  function invokeReset(body) {
+    return new Promise((resolve, reject) => {
+      let statusCode = 200;
+      const req = { body, headers: {}, session: { role: 'admin' } };
+      const res = {
+        status(code) { statusCode = code; return this; },
+        json(payload) { resolve({ status: statusCode, body: payload }); }
+      };
+      Promise.resolve(routes['POST /api/reset'](req, res)).catch(reject);
+    });
+  }
+
+  // 1. Senha incorreta retorna 403 sem abrir conexão nem BEGIN
+  const badPass = await invokeReset({ senha: 'errada' });
+  assert.equal(badPass.status, 403);
+  assert.equal(connectCount, 0);
+  assert.equal(txEvents.length, 0);
+  assert.equal(state.patients.length, 2);
+
+  // 2. Senha válida executa reset transacional completo preservando histórico antigo, agendamentos futuros e sem zerar sequence
+  const okRes = await invokeReset({ senha: 'admin-ok' });
+  assert.equal(okRes.status, 200);
+  assert.deepEqual(txEvents, ['BEGIN', 'COMMIT']);
+  assert.equal(executedSqls.some(sql => /ALTER\s+SEQUENCE|patients_id_seq/i.test(sql)), false);
+  assert.equal(executedSqls.some(sql => sql.includes(sqlHojeRecifeRange.replace(/\s+/g, ' ').trim())), true);
+  assert.equal(state.patients.length, 0);
+  assert.equal(state.receitas_previas.length, 0);
+  assert.deepEqual(state.call_history.map(h => h.id), [2]);
+  assert.equal(state.chat_messages.length, 0);
+  assert.equal(state.chat_channels.length, 0);
+  assert.equal(state.chat_leituras.length, 0);
+  assert.deepEqual(state.ctrl_agendamentos.map(c => c.id), [2, 3, 4]);
+  assert.equal(state.agendamentos.length, 1);
+  assert.equal(auditLogs.length, 1);
+  assert.equal(auditLogs[0].acao, 'RESET_DIARIO');
+  assert.deepEqual(emittedEvents.map(e => e.ev), ['queueUpdate', 'chatReset', 'chatChannelClear']);
+
+  // 3. Falha no meio do reset dispara ROLLBACK e mantém todos os dados intactos
+  state = {
+    patients: [{ id: 88, nome: 'Paciente Intacto' }],
+    receitas_previas: [{ id: 20, nome: 'Receita Intacta' }],
+    call_history: [{ id: 3, nome: 'Chamado Hoje', isToday: true }],
+    chat_messages: [{ id: 9, msg: 'Msg Intacta' }],
+    chat_channels: [{ id: 2, nome: 'geral' }],
+    chat_leituras: [{ id: 2, user: 'admin' }],
+    ctrl_agendamentos: [
+      { id: 10, nome: 'Pendente Hoje', isToday: true, status: 'pendente', mes_agendamento: null, ano_agendamento: null }
+    ],
+    agendamentos: [{ id: 901, nome: 'Agendamento Preservado' }]
+  };
+  txEvents = [];
+  emittedEvents = [];
+  auditLogs = [];
+  failOnChatChannels = true;
+
+  const failRes = await invokeReset({ senha: 'admin-ok' });
+  assert.equal(failRes.status, 500);
+  assert.deepEqual(txEvents, ['BEGIN', 'ROLLBACK']);
+  assert.equal(emittedEvents.length, 0);
+  assert.equal(auditLogs.length, 0);
+  assert.equal(state.patients.length, 1);
+  assert.equal(state.receitas_previas.length, 1);
+  assert.equal(state.call_history.length, 1);
+  assert.equal(state.chat_messages.length, 1);
+  assert.equal(state.ctrl_agendamentos.length, 1);
+  assert.equal(state.agendamentos.length, 1);
+});

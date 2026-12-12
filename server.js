@@ -4306,35 +4306,57 @@ app.get('/api/dashboard/resumo-operacional', requireManagerOrAdmin, async (req, 
   }
 });
 
-// Reset database (requires admin password) – full daily reset
+// Reset database (requires admin password) – full daily reset (transactional)
 app.post('/api/reset', async (req, res) => {
-  try {
-    const { senha } = req.body;
-    
-    if (!isValidAdminPass(senha)) {
-      return res.status(403).json({ error: 'Senha administrativa incorreta' });
-    }
-    
-    // Full daily reset: clear active queue, today's call history, and chat
-    await pool.query('DELETE FROM patients');
-    await pool.query('DELETE FROM receitas_previas').catch(() => {});
-    await pool.query(
-      `DELETE FROM call_history
-       WHERE DATE(created_at AT TIME ZONE 'America/Sao_Paulo') = (NOW() AT TIME ZONE 'America/Sao_Paulo')::date`
-    );
-    await pool.query('DELETE FROM chat_messages');
-    await pool.query('DELETE FROM chat_channels');
-    await pool.query('DELETE FROM chat_leituras');
-    // Limpar checklist interno do dia (ctrl_agendamentos)
-    await pool.query(
-      `DELETE FROM ctrl_agendamentos
-       WHERE DATE(criado_em AT TIME ZONE 'America/Sao_Paulo') = (NOW() AT TIME ZONE 'America/Sao_Paulo')::date`
-    );
-    await pool.query('ALTER SEQUENCE patients_id_seq RESTART WITH 1');
-    await pool.query('ALTER SEQUENCE chat_messages_id_seq RESTART WITH 1');
-    try { await pool.query('ALTER SEQUENCE chat_channels_id_seq RESTART WITH 1'); } catch(e) {}
+  const { senha } = req.body || {};
 
-    await registrarAuditoriaFila(pool, req, {
+  if (!isValidAdminPass(senha)) {
+    return res.status(403).json({ error: 'Senha administrativa incorreta' });
+  }
+
+  let client = null;
+  let inTx = false;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    inTx = true;
+
+    // Full daily reset: clear active queue, today's call history, and chat without restarting ID sequences
+    await client.query('DELETE FROM patients');
+    await client.query('SAVEPOINT sp_reset_receitas');
+    try {
+      await client.query('DELETE FROM receitas_previas');
+      await client.query('RELEASE SAVEPOINT sp_reset_receitas');
+    } catch (_) {
+      await client.query('ROLLBACK TO SAVEPOINT sp_reset_receitas');
+      await client.query('RELEASE SAVEPOINT sp_reset_receitas').catch(() => {});
+    }
+
+    await client.query(
+      `DELETE FROM call_history
+       WHERE ${SQL_HOJE_RECIFE_RANGE}`
+    );
+    await client.query('DELETE FROM chat_messages');
+    await client.query('DELETE FROM chat_channels');
+    await client.query('DELETE FROM chat_leituras');
+
+    // Limpar apenas checklist pendente criado hoje (America/Recife), preservando agendados e meses futuros
+    await client.query(
+      `DELETE FROM ctrl_agendamentos
+       WHERE criado_em >= (date_trunc('day', NOW() AT TIME ZONE 'America/Recife') AT TIME ZONE 'America/Recife')
+         AND criado_em < ((date_trunc('day', NOW() AT TIME ZONE 'America/Recife') + INTERVAL '1 day') AT TIME ZONE 'America/Recife')
+         AND COALESCE(status, 'pendente') <> 'agendado'
+         AND NOT (
+           ano_agendamento IS NOT NULL
+           AND mes_agendamento IS NOT NULL
+           AND (ano_agendamento * 100 + mes_agendamento) > (
+             EXTRACT(YEAR FROM NOW() AT TIME ZONE 'America/Recife')::int * 100
+             + EXTRACT(MONTH FROM NOW() AT TIME ZONE 'America/Recife')::int
+           )
+         )`
+    );
+
+    await registrarAuditoriaFila(client, req, {
       pacienteId: null,
       acao: 'RESET_DIARIO',
       setor: 'Admin',
@@ -4342,13 +4364,23 @@ app.post('/api/reset', async (req, res) => {
       valorNovo: 'zerado'
     });
 
+    await client.query('COMMIT');
+    inTx = false;
+
     io.emit('queueUpdate');
     io.emit('chatReset');
     io.emit('chatChannelClear', { canal: '__all__' });
-    
+
     res.json({ message: 'Fila diária resetada com sucesso! Tudo zerado.' });
   } catch (error) {
+    if (client && inTx) {
+      await client.query('ROLLBACK').catch(() => {});
+    }
     res.status(500).json({ error: error.message });
+  } finally {
+    if (client) {
+      client.release();
+    }
   }
 });
 
