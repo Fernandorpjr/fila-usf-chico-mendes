@@ -159,3 +159,210 @@ test('Painéis Retráteis (Médico, Enfermagem, Dentista): minimizados por padr�
   assert.equal(indexHtml.includes('.prof-head-alert-pill--danger'), true);
 });
 
+test('Fase 1 #4: window.fetch aplica timeout automático (18s padrão / 55s rotas longas), limpa timers e loopData1 detecta queda sem cascata', async () => {
+  const vm = require('node:vm');
+
+  const idxApiUrl = appSrc.indexOf('const API_URL =');
+  const idxGateExpiry = appSrc.indexOf('const GATE_EXPIRY_MS =');
+  assert.ok(idxApiUrl >= 0 && idxGateExpiry > idxApiUrl);
+  const fetchBlock = appSrc.slice(idxApiUrl, idxGateExpiry);
+
+  const idxIsErroRede = appSrc.indexOf('function isErroDeRede(err)');
+  const idxVerificarAgora = appSrc.indexOf('async function verificarConexaoAgora(manual)');
+  assert.ok(idxIsErroRede > 0 && idxVerificarAgora > idxIsErroRede);
+  const netBlock = appSrc.slice(idxIsErroRede, idxVerificarAgora);
+
+  const idxLoop1 = appSrc.indexOf('async function loopData1()');
+  const idxLoop2 = appSrc.indexOf('async function loopData2()');
+  assert.ok(idxLoop1 > 0 && idxLoop2 > idxLoop1);
+  const loop1Block = appSrc.slice(idxLoop1, idxLoop2);
+
+  let nextTimerId = 1;
+  const timersAtivos = new Map();
+  const chamadasOriginais = [];
+  const chamadasFallback = [];
+  let espelhoRestaurado = 0;
+  let originalFetchHandler = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({})
+  });
+
+  const noopEl = () => ({
+    classList: {
+      contains: () => false,
+      add: () => {},
+      remove: () => {},
+      toggle: () => {}
+    },
+    textContent: '',
+    title: ''
+  });
+
+  const ctx = {
+    window: { location: { hostname: 'localhost', search: '' } },
+    navigator: { onLine: true },
+    document: {
+      hidden: false,
+      getElementById: noopEl
+    },
+    localStorage: { getItem: () => 'dev-test-1' },
+    Headers,
+    URLSearchParams,
+    DOMException,
+    AbortController,
+    FormData: typeof FormData === 'function' ? FormData : undefined,
+    setTimeout: (fn, ms) => {
+      const id = nextTimerId++;
+      timersAtivos.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeout: id => {
+      timersAtivos.delete(id);
+    },
+    showToast: () => {},
+    _dispositivoAtualId: 'dev-test-1',
+    netEstadoAtual: 'online',
+    netFalhasConsecutivas: 0,
+    socketConnected: true,
+    _historySeq: 0,
+    _syncFallbackAtivo: false,
+    isPausado: false,
+    isDentroDoHorario: () => true,
+    getMeuSetorAtivo: () => 'Médico',
+    obterIdentificacaoRemetenteChat: () => ({ setor: 'Médico' }),
+    startPolling1: () => {},
+    aplicarDadosCurrentCalling: () => {},
+    aplicarDadosQueues: () => {},
+    aplicarDadosAcolhimentoFluxo: () => {},
+    aplicarDadosHistory: () => {},
+    aplicarDadosNotificacoes: () => {},
+    aplicarDadosChatResumo: async () => {},
+    aplicarDadosAttended: () => {},
+    aplicarDadosPendingVoiceCalls: async () => {},
+    restaurarEspelhoFilaContingenciaSeVazio: () => { espelhoRestaurado++; },
+    loadQueues: async () => { chamadasFallback.push('queues'); },
+    loadCurrentCalling: async () => { chamadasFallback.push('currentCalling'); },
+    loadHistory: async () => { chamadasFallback.push('history'); },
+    loadAttended: async () => { chamadasFallback.push('attended'); },
+    loadAcolhimentoFluxo: async () => { chamadasFallback.push('acolhimento'); },
+    loadNotificacoes: async () => { chamadasFallback.push('notificacoes'); },
+    loadPendingVoiceCalls: async () => { chamadasFallback.push('voice'); },
+    handleSessaoExpirada: () => {},
+    Promise,
+    Error,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    console
+  };
+
+  ctx.window.fetch = (resource, cfg) => {
+    chamadasOriginais.push({
+      resource: typeof resource === 'string' ? resource : String(resource?.url || ''),
+      signal: cfg?.signal || null
+    });
+    return originalFetchHandler(resource, cfg);
+  };
+  ctx.fetch = ctx.window.fetch;
+
+  vm.createContext(ctx);
+  vm.runInContext(
+    `${fetchBlock}\nfetch = window.fetch;\nwindow.resolverTimeoutApiFetch = resolverTimeoutApiFetch;\nwindow.executarOriginalFetchComTimeout = executarOriginalFetchComTimeout;\nwindow.FETCH_TIMEOUT_PADRAO_MS = FETCH_TIMEOUT_PADRAO_MS;\nwindow.FETCH_TIMEOUT_LONGO_MS = FETCH_TIMEOUT_LONGO_MS;\nwindow.setGateAuth = v => { isGateAuthenticated = v; };\n${netBlock}\n${loop1Block}\nwindow.fetchWrapped = window.fetch;\nwindow.loopData1 = loopData1;\nwindow.isErroDeRede = isErroDeRede;`,
+    ctx
+  );
+
+  // 1. Verifica faixas seguras de timeout (15-20s padrão, 45-60s rotas longas e payloads > 50 KB)
+  assert.equal(ctx.window.FETCH_TIMEOUT_PADRAO_MS >= 15000 && ctx.window.FETCH_TIMEOUT_PADRAO_MS <= 20000, true);
+  assert.equal(ctx.window.FETCH_TIMEOUT_LONGO_MS >= 45000 && ctx.window.FETCH_TIMEOUT_LONGO_MS <= 60000, true);
+  assert.equal(ctx.window.resolverTimeoutApiFetch('http://localhost:3000/api/sync?setor=Medico', {}), 18000);
+  assert.equal(ctx.window.resolverTimeoutApiFetch('http://localhost:3000/api/patients', { method: 'POST', body: '{"nome":"Ana"}' }), 18000);
+  assert.equal(ctx.window.resolverTimeoutApiFetch('http://localhost:3000/api/call-next/M%C3%A9dico', { method: 'POST' }), 18000);
+  assert.equal(ctx.window.resolverTimeoutApiFetch('http://localhost:3000/api/patients/10/previa-receita', { method: 'POST' }), 55000);
+  assert.equal(ctx.window.resolverTimeoutApiFetch('http://localhost:3000/api/sisreg/analisar', { method: 'POST' }), 55000);
+  assert.equal(ctx.window.resolverTimeoutApiFetch('http://localhost:3000/api/sisreg/catalogo/importar', { method: 'POST' }), 55000);
+  assert.equal(ctx.window.resolverTimeoutApiFetch('/api/mobile-scan/abc123/upload', { method: 'POST' }), 55000);
+  assert.equal(ctx.window.resolverTimeoutApiFetch('http://localhost:3000/api/tts', { method: 'POST' }), 55000);
+  assert.equal(ctx.window.resolverTimeoutApiFetch('http://localhost:3000/api/history/filtered', {}), 55000);
+  assert.equal(ctx.window.resolverTimeoutApiFetch('http://localhost:3000/api/admin/relatorio-prioridade-busca', {}), 55000);
+  assert.equal(ctx.window.resolverTimeoutApiFetch('http://localhost:3000/api/chat/canais/geral', { method: 'POST', body: 'x'.repeat(55000) }), 55000);
+
+  // 2. Rede travada (blackhole sem resposta com navigator.onLine = true) -> aborta no timeout e limpa timer
+  timersAtivos.clear();
+  chamadasOriginais.length = 0;
+  originalFetchHandler = () => new Promise(() => {}); // nunca resolve
+  const reqTravada = ctx.window.fetchWrapped('http://localhost:3000/api/queues');
+  assert.equal(timersAtivos.size, 1);
+  const [tid1, timer1] = Array.from(timersAtivos.entries())[0];
+  assert.equal(timer1.ms, 18000);
+  assert.equal(chamadasOriginais[0].signal.aborted, false);
+  timer1.fn(); // dispara timeout de 18s
+  await assert.rejects(reqTravada, err => {
+    assert.equal(err.name, 'AbortError');
+    assert.equal(ctx.window.isErroDeRede(err), true);
+    return true;
+  });
+  assert.equal(chamadasOriginais[0].signal.aborted, true);
+  assert.equal(timersAtivos.has(tid1), false);
+  assert.equal(timersAtivos.size, 0);
+
+  // 3. Resposta rápida limpa o timer sem vazamentos + AbortSignal do chamador (ex.: probe 5s) aborta antes e limpa timer externo
+  originalFetchHandler = async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) });
+  const rOk = await ctx.window.fetchWrapped('http://localhost:3000/api/queues');
+  assert.equal(rOk.status, 200);
+  assert.equal(timersAtivos.size, 0);
+
+  const callerCtrl = new AbortController();
+  originalFetchHandler = () => new Promise(() => {});
+  const reqCallerAbort = ctx.window.fetchWrapped('http://localhost:3000/api/health', { signal: callerCtrl.signal });
+  assert.equal(timersAtivos.size, 1);
+  assert.equal(Array.from(timersAtivos.values())[0].ms, 55000);
+  callerCtrl.abort();
+  await assert.rejects(reqCallerAbort, err => err && err.name === 'AbortError');
+  assert.equal(timersAtivos.size, 0);
+
+  // 4. loopData1 com 2 timeouts seguidos: NÃO dispara 7 fallbacks, vai online -> unstable -> offline, restaura espelho e volta ao online quando responde
+  ctx.window.setGateAuth(true);
+  chamadasOriginais.length = 0;
+  chamadasFallback.length = 0;
+  espelhoRestaurado = 0;
+
+  originalFetchHandler = () => new Promise(() => {});
+  const pLoop1 = ctx.window.loopData1();
+  assert.equal(timersAtivos.size, 1);
+  Array.from(timersAtivos.values())[0].fn();
+  await pLoop1;
+  assert.equal(chamadasOriginais.length, 1);
+  assert.equal(chamadasFallback.length, 0);
+  assert.equal(ctx.netEstadoAtual, 'unstable');
+  assert.equal(espelhoRestaurado, 1);
+
+  const pLoop2 = ctx.window.loopData1();
+  assert.equal(timersAtivos.size, 1);
+  Array.from(timersAtivos.values())[0].fn();
+  await pLoop2;
+  assert.equal(chamadasOriginais.length, 2);
+  assert.equal(chamadasFallback.length, 0);
+  assert.equal(ctx.netEstadoAtual, 'offline');
+  assert.equal(espelhoRestaurado, 2);
+
+  // Recupera ao voltar a responder 200 OK
+  originalFetchHandler = async () => ({ ok: true, status: 200, json: async () => ({}) });
+  await ctx.window.loopData1();
+  assert.equal(ctx.netEstadoAtual, 'online');
+  assert.equal(ctx.netFalhasConsecutivas, 0);
+
+  // Aguarda microtasks da reconexão (offline -> online) e zera contador antes de simular HTTP 500
+  await new Promise(r => setImmediate(r));
+  chamadasFallback.length = 0;
+
+  // Erro HTTP 500 (servidor respondeu, não é queda de rede) -> mantém fallback legado
+  originalFetchHandler = async () => ({ ok: false, status: 500, json: async () => ({}) });
+  await ctx.window.loopData1();
+  assert.equal(ctx._syncFallbackAtivo, true);
+  assert.equal(chamadasFallback.length, 7);
+});
+

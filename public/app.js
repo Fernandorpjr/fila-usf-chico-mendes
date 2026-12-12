@@ -12,14 +12,118 @@ let _dadosAutenticadosIniciados = false;
 let _modoTvIniciado = false;
 let _confirmandoSessaoExpiradaPromise = null;
 
+// Timeout automático por rota no window.fetch: 18s padrão (15-20s) e 55s para OCR/PDF/uploads/relatórios (45-60s)
+const FETCH_TIMEOUT_PADRAO_MS = 18000;
+const FETCH_TIMEOUT_LONGO_MS = 55000;
+const ROTAS_API_LONGAS_RE = /\/(analisar|ocr|previa-receita|receita-previa|sisreg\/analisar|sisreg\/catalogo\/importar|sisreg\/devolucoes|mobile-scan|tts|chat\/anexo|history\/filtered|history\/monthly|acolhimento\/relatorio|mensagens-enviadas\/relatorio|relatorio-diario|admin\/relatorio|dashboard\/|export)/i;
+
+function extrairUrlRecursoFetch(resource) {
+  if (typeof resource === 'string') return resource;
+  if (resource && typeof resource.url === 'string') return resource.url;
+  return '';
+}
+
+function resolverTimeoutApiFetch(resource, nextConfig) {
+  const urlStr = extrairUrlRecursoFetch(resource);
+  if (ROTAS_API_LONGAS_RE.test(urlStr)) return FETCH_TIMEOUT_LONGO_MS;
+  const body = nextConfig && nextConfig.body;
+  if (typeof body === 'string' && body.length > 50000) return FETCH_TIMEOUT_LONGO_MS;
+  if (typeof FormData !== 'undefined' && body instanceof FormData) return FETCH_TIMEOUT_LONGO_MS;
+  return FETCH_TIMEOUT_PADRAO_MS;
+}
+
+function criarErroTimeoutFetch(timeoutMs) {
+  const sec = Math.round((Number(timeoutMs) || FETCH_TIMEOUT_PADRAO_MS) / 1000);
+  const msg = `Tempo limite de conexão excedido (${sec}s).`;
+  if (typeof DOMException === 'function') {
+    return new DOMException(msg, 'AbortError');
+  }
+  const err = new Error(msg);
+  err.name = 'AbortError';
+  return err;
+}
+
+function executarOriginalFetchComTimeout(resource, config, timeoutMs) {
+  const ms = Number(timeoutMs) > 0 ? Number(timeoutMs) : FETCH_TIMEOUT_PADRAO_MS;
+  if (typeof AbortController !== 'function') {
+    return originalFetch(resource, config);
+  }
+  const opts = config ? { ...config } : {};
+  const callerSignal = opts.signal || null;
+  if (callerSignal && callerSignal.aborted) {
+    const abortErr = callerSignal.reason instanceof Error
+      ? callerSignal.reason
+      : criarErroTimeoutFetch(ms);
+    return Promise.reject(abortErr);
+  }
+
+  const timeoutCtrl = new AbortController();
+  opts.signal = timeoutCtrl.signal;
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timeoutId = null;
+    let onCallerAbort = null;
+
+    const cleanup = () => {
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      if (callerSignal && onCallerAbort) {
+        try { callerSignal.removeEventListener('abort', onCallerAbort); } catch (_) {}
+        onCallerAbort = null;
+      }
+    };
+
+    if (callerSignal && typeof callerSignal.addEventListener === 'function') {
+      onCallerAbort = () => {
+        if (settled) return;
+        settled = true;
+        const callerErr = callerSignal.reason instanceof Error
+          ? callerSignal.reason
+          : criarErroTimeoutFetch(ms);
+        cleanup();
+        try { timeoutCtrl.abort(callerErr); } catch (_) {}
+        reject(callerErr);
+      };
+      callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+    }
+
+    timeoutId = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      const timeoutErr = criarErroTimeoutFetch(ms);
+      cleanup();
+      try { timeoutCtrl.abort(timeoutErr); } catch (_) {}
+      reject(timeoutErr);
+    }, ms);
+
+    Promise.resolve(originalFetch(resource, opts)).then(
+      res => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(res);
+      },
+      err => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      }
+    );
+  });
+}
+
 function confirmarETratarSessaoExpirada() {
   if (_confirmandoSessaoExpiradaPromise) return _confirmandoSessaoExpiradaPromise;
   _confirmandoSessaoExpiradaPromise = (async () => {
     try {
-      const sr = await originalFetch(`${API_URL}/auth/session`, {
+      const sr = await executarOriginalFetchComTimeout(`${API_URL}/auth/session`, {
         credentials: 'same-origin',
         cache: 'no-store'
-      });
+      }, FETCH_TIMEOUT_PADRAO_MS);
       if (sr.status === 401) {
         handleSessaoExpirada();
         return;
@@ -41,7 +145,12 @@ function confirmarETratarSessaoExpirada() {
 
 window.fetch = function(resource, config) {
   let nextConfig = config;
-  const isApiCall = typeof resource === 'string' && resource.startsWith(API_URL);
+  const urlStr = extrairUrlRecursoFetch(resource);
+  const isApiCall = Boolean(urlStr) && (
+    urlStr.startsWith(API_URL) ||
+    urlStr.startsWith('/api/') ||
+    urlStr === '/api'
+  );
   if (isApiCall) {
     nextConfig = config ? { ...config } : {};
     if (!nextConfig.credentials) nextConfig.credentials = 'same-origin';
@@ -65,20 +174,27 @@ window.fetch = function(resource, config) {
       if (!nextConfig.cache) nextConfig.cache = 'no-cache';
     }
   }
-  const promise = originalFetch(resource, nextConfig);
+  const timeoutMs = isApiCall
+    ? (nextConfig && nextConfig.signal
+      ? Math.max(resolverTimeoutApiFetch(urlStr, nextConfig), FETCH_TIMEOUT_LONGO_MS)
+      : resolverTimeoutApiFetch(urlStr, nextConfig))
+    : 0;
+  const promise = isApiCall
+    ? executarOriginalFetchComTimeout(resource, nextConfig, timeoutMs)
+    : originalFetch(resource, nextConfig);
   if (isApiCall) {
     return promise.then(res => {
       const isRotaIsenta401 =
-        resource.includes('/auth/') ||
-        resource.includes('/verify-admin') ||
-        resource.includes('/config/pausa') ||
-        resource.includes('/config/mutirao-hoje') ||
-        resource.includes('/config/jingle') ||
-        resource.includes('/config/metas-dia') ||
-        resource.includes('/ctrl-agendamentos') ||
-        resource.includes('/agendamentos/') ||
-        resource.includes('/clear') ||
-        resource.includes('/admin/');
+        urlStr.includes('/auth/') ||
+        urlStr.includes('/verify-admin') ||
+        urlStr.includes('/config/pausa') ||
+        urlStr.includes('/config/mutirao-hoje') ||
+        urlStr.includes('/config/jingle') ||
+        urlStr.includes('/config/metas-dia') ||
+        urlStr.includes('/ctrl-agendamentos') ||
+        urlStr.includes('/agendamentos/') ||
+        urlStr.includes('/clear') ||
+        urlStr.includes('/admin/');
       if (
         res.status === 401 &&
         isGateAuthenticated &&
@@ -250,10 +366,10 @@ async function fetchSessionComRetry(tentativas = 3) {
   let lastErr = null;
   for (let i = 0; i < tentativas; i++) {
     try {
-      const r = await originalFetch(`${API_URL}/auth/session`, {
+      const r = await executarOriginalFetchComTimeout(`${API_URL}/auth/session`, {
         credentials: 'same-origin',
         cache: 'no-store'
-      });
+      }, FETCH_TIMEOUT_PADRAO_MS);
       if (r.status >= 500 && i < tentativas - 1) {
         await new Promise(res => setTimeout(res, delays[i] || 600));
         continue;
@@ -11079,10 +11195,14 @@ async function loopData1() {
       if (d.currentCalling) aplicarDadosCurrentCalling(d.currentCalling);
       if (Array.isArray(d.history)) aplicarDadosHistory(d.history, { skipDerived: false, reqSeq });
       if (Array.isArray(d.pendingVoiceCalls)) await aplicarDadosPendingVoiceCalls(d.pendingVoiceCalls);
-    } catch (_) {
-      await Promise.all([
-        loadCurrentCalling(), loadHistory(), loadPendingVoiceCalls()
-      ].map(p => p.catch(() => {})));
+    } catch (err) {
+      if (typeof isErroDeRede === 'function' && isErroDeRede(err)) {
+        if (typeof registrarFalhaRede === 'function') registrarFalhaRede(err);
+      } else {
+        await Promise.all([
+          loadCurrentCalling(), loadHistory(), loadPendingVoiceCalls()
+        ].map(p => p.catch(() => {})));
+      }
     }
     startPolling1();
     return;
@@ -11117,11 +11237,16 @@ async function loopData1() {
     if (d.chatResumo) await aplicarDadosChatResumo(d.chatResumo);
     if (Array.isArray(d.attended)) aplicarDadosAttended(d.attended);
     if (Array.isArray(d.pendingVoiceCalls)) await aplicarDadosPendingVoiceCalls(d.pendingVoiceCalls);
-  } catch (_) {
-    _syncFallbackAtivo = true;
-    await Promise.all([
-      loadQueues(), loadCurrentCalling(), loadHistory({ skipDerived: true }), loadAttended(), loadAcolhimentoFluxo(), loadNotificacoes(), loadPendingVoiceCalls()
-    ].map(p => p.catch(() => {})));
+  } catch (err) {
+    if (typeof isErroDeRede === 'function' && isErroDeRede(err)) {
+      if (typeof registrarFalhaRede === 'function') registrarFalhaRede(err);
+      if (typeof restaurarEspelhoFilaContingenciaSeVazio === 'function') restaurarEspelhoFilaContingenciaSeVazio();
+    } else {
+      _syncFallbackAtivo = true;
+      await Promise.all([
+        loadQueues(), loadCurrentCalling(), loadHistory({ skipDerived: true }), loadAttended(), loadAcolhimentoFluxo(), loadNotificacoes(), loadPendingVoiceCalls()
+      ].map(p => p.catch(() => {})));
+    }
   }
   startPolling1();
 }
