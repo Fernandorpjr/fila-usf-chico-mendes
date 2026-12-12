@@ -56,6 +56,8 @@ const {
   isPublicApiRoute,
   verifySameOriginMutation,
   getSessionFromRequest,
+  gerarTokenQrPaciente,
+  validarTokenQrPaciente,
   shouldRefreshSession,
   warnIfWeakSessionSecret,
   setSessionCookie,
@@ -201,6 +203,9 @@ function preservarOuElevarPrioridade(patientAntes, novosDados = {}) {
 function sanitizarPacientePublico(p) {
   if (!p) return p;
   const clone = { ...p };
+  clone.eh_prioritario = Boolean(
+    clone.eh_prioritario || clone.prioridade === 'prioritario' || Number(clone.nivel_prioridade) <= 2
+  );
   delete clone.idade;
   delete clone.busca_ativa;
   delete clone.busca_ativa_ofertada;
@@ -211,6 +216,14 @@ function sanitizarPacientePublico(p) {
   delete clone.exames_coleta;
   delete clone.cpf;
   delete clone.cartao_sus;
+  delete clone.tipo_prioridade;
+  delete clone.tipo_atendimento;
+  delete clone.ordem_prioridade_odonto;
+  delete clone.condicoes_especiais;
+  delete clone.queixa;
+  delete clone.risco_clinico;
+  delete clone.gravidade_final;
+  delete clone.nivel_prioridade;
   return clone;
 }
 
@@ -2348,35 +2361,73 @@ app.post('/api/patients', async (req, res) => {
   }
 });
 
-// Patient status for QR Code (público — lista explícita sem expor idade nem busca_ativa)
+// Patient status for QR Code (exige token HMAC assinado ou sessão autenticada, com rate-limit e sem categorias clínicas sensíveis)
 app.get('/api/patients/:id/status', async (req, res) => {
   try {
+    const rl = checkRateLimit('patient_qr_status_ip', getClientIp(req), 40, 60 * 1000);
+    if (!rl.allowed) {
+      return res.status(429).json({
+        error: 'Muitas consultas seguidas neste dispositivo. Aguarde alguns segundos e tente novamente.'
+      });
+    }
+
+    const idNum = parseInt(req.params?.id, 10);
+    if (!Number.isInteger(idNum) || idNum <= 0) {
+      return res.status(400).json({ error: 'Código do paciente inválido.' });
+    }
+
     await garantirColunasEscuta(pool);
-    const { id } = req.params;
-    
+
     const pResult = await pool.query(
-      `SELECT id, nome, setor, horario, horario_marcado, ordem_prioridade_odonto, status, medico, consultorio, profissional,
-              prioridade, tipo_prioridade, tipo_atendimento, etapa_fluxo, created_at, updated_at
+      `SELECT id, nome, setor, horario, horario_marcado, status, medico, consultorio, profissional,
+              prioridade, nivel_prioridade, etapa_fluxo, created_at, updated_at
        FROM patients WHERE id = $1`,
-      [id]
+      [idNum]
     );
     if (pResult.rows.length === 0) return res.status(404).json({ error: 'Paciente não encontrado' });
     const p = pResult.rows[0];
-    
-    if (p.status !== 'aguardando') {
-      return res.json({ patient: p, position: 0 });
+
+    const isEquipeAutenticada = Boolean(req.session);
+    const tokenRecebido = String(req.query?.t || '').trim();
+    const tokenValido = validarTokenQrPaciente(tokenRecebido, p.id, p.created_at);
+    if (!isEquipeAutenticada && !tokenValido) {
+      return res.status(403).json({
+        error: tokenRecebido
+          ? 'Este QR Code expirou ou não é mais válido. Solicite um novo comprovante na recepção.'
+          : 'Este QR Code está no formato antigo e foi desativado para proteger seus dados (LGPD). Solicite um novo QR Code na recepção.',
+        code: tokenRecebido ? 'QR_TOKEN_INVALID' : 'QR_TOKEN_REQUIRED'
+      });
     }
-    
+
+    const patientPublico = {
+      id: p.id,
+      nome: p.nome,
+      setor: p.setor,
+      horario: p.horario,
+      horario_marcado: p.horario_marcado || null,
+      status: p.status,
+      medico: p.medico || null,
+      consultorio: p.consultorio || null,
+      profissional: p.profissional || null,
+      eh_prioritario: Boolean(p.prioridade === 'prioritario' || Number(p.nivel_prioridade) <= 2),
+      etapa_fluxo: p.etapa_fluxo || null,
+      created_at: p.created_at,
+      updated_at: p.updated_at
+    };
+    if (isEquipeAutenticada) {
+      patientPublico.qr_token = gerarTokenQrPaciente(p.id, p.created_at);
+    }
+
+    if (p.status !== 'aguardando') {
+      return res.json({ patient: patientPublico, position: 0 });
+    }
+
     const queueParams = [p.setor];
     let filtroProfSql = '';
-    // Fila individualizada: se o paciente está vinculado a um profissional (ex.: Dr. Fulano),
-    // a posição considera SOMENTE a fila daquele profissional (+ fila geral do setor, exatamente
-    // como o profissional enxerga na tela dele). Não soma pacientes de outros médicos/consultórios.
     if (p.profissional && String(p.profissional).trim()) {
       queueParams.push(String(p.profissional).trim());
       filtroProfSql = ` AND (profissional = $2 OR profissional IS NULL OR profissional = '')`;
     }
-    // Acolhimento: separa 1ª e 2ª escuta
     if (p.setor === 'Acolhimento' && p.etapa_fluxo) {
       queueParams.push(p.etapa_fluxo);
       filtroProfSql += ` AND etapa_fluxo = $${queueParams.length}`;
@@ -2388,9 +2439,9 @@ app.get('/api/patients/:id/status', async (req, res) => {
        ORDER BY ${SQL_ORDEM_FILA}`,
       queueParams
     );
-    
-    const position = queueResult.rows.findIndex(row => row.id == id) + 1;
-    res.json({ patient: p, position, total_fila: queueResult.rows.length });
+
+    const position = queueResult.rows.findIndex(row => row.id == idNum) + 1;
+    res.json({ patient: patientPublico, position, total_fila: queueResult.rows.length });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -3712,7 +3763,7 @@ app.get('/api/history', async (req, res) => {
 app.get('/api/tv/history', async (req, res) => {
   try {
     const result = await pool.query(
-      `SELECT id, nome, setor, horario_chamada, medico, prioridade, tipo_prioridade, consultorio, profissional, created_at
+      `SELECT id, nome, setor, horario_chamada, medico, (prioridade = 'prioritario') AS eh_prioritario, consultorio, profissional, created_at
        FROM call_history
        WHERE ${SQL_HOJE_RECIFE_RANGE}
          AND COALESCE(profissional, '') NOT LIKE '➡️ Encaminhado%'
@@ -3866,7 +3917,8 @@ app.get('/api/current-calling', async (req, res) => {
       `WITH chamando AS (
          SELECT DISTINCT ON (setor)
            id, nome, setor, horario, status, medico, consultorio, profissional,
-           prioridade, tipo_prioridade, tipo_atendimento, etapa_fluxo, created_at, updated_at
+           (prioridade = 'prioritario' OR COALESCE(nivel_prioridade, 3) IN (1, 2)) AS eh_prioritario,
+           etapa_fluxo, created_at, updated_at
          FROM patients
          WHERE setor = ANY($1::text[]) AND status = 'chamado'
          ORDER BY setor, updated_at DESC NULLS LAST, id DESC
@@ -5251,7 +5303,8 @@ async function consultarCurrentCallingPayload() {
     `WITH chamando AS (
        SELECT DISTINCT ON (setor)
          id, nome, setor, horario, status, medico, consultorio, profissional,
-         prioridade, tipo_prioridade, tipo_atendimento, etapa_fluxo, created_at, updated_at
+         (prioridade = 'prioritario' OR COALESCE(nivel_prioridade, 3) IN (1, 2)) AS eh_prioritario,
+         etapa_fluxo, created_at, updated_at
        FROM patients
        WHERE setor = ANY($1::text[]) AND status = 'chamado'
        ORDER BY setor, updated_at DESC NULLS LAST, id DESC
@@ -5321,7 +5374,7 @@ async function consultarCurrentCallingPayload() {
 
 async function consultarTvHistoryRows() {
   const result = await pool.query(
-    `SELECT id, nome, setor, horario_chamada, medico, prioridade, tipo_prioridade, consultorio, profissional, created_at
+    `SELECT id, nome, setor, horario_chamada, medico, (prioridade = 'prioritario') AS eh_prioritario, consultorio, profissional, created_at
      FROM call_history
      WHERE ${SQL_HOJE_RECIFE_RANGE}
        AND COALESCE(profissional, '') NOT LIKE '➡️ Encaminhado%'

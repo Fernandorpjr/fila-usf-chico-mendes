@@ -14,6 +14,8 @@ const {
   appendSetCookie,
   createSessionToken,
   verifySessionToken,
+  gerarTokenQrPaciente,
+  validarTokenQrPaciente,
   isValidGatePass,
   isValidAdminPass,
   isValidManagerPass,
@@ -719,7 +721,7 @@ test('Sala de Agendamento (Admin-only manual), Atendidos e SISREG invariants are
   assert.equal(indexHtml.includes('dispositivos.js?v=5.5'), true);
   assert.equal(indexHtml.includes('receitas-calculo.js?v=1.2'), true);
   assert.equal(indexHtml.includes('receitas-previa.js?v=3.2'), true);
-  assert.equal(indexHtml.includes('app.js?v=9.6'), true);
+  assert.equal(indexHtml.includes('app.js?v=9.7'), true);
   const dispFront = fs.readFileSync(path.join(__dirname, '..', 'public', 'dispositivos.js'), 'utf8');
   assert.equal(dispFront.includes('bloqueio_total_emergencia'), true);
   assert.equal(dispFront.includes('BLOQUEIO TOTAL DO APARELHO'), true);
@@ -847,5 +849,196 @@ test('Senhas de Administrador/Gerente usam modal mascarado (nunca prompt em text
       false,
       `Encontrado prompt() pedindo senha em texto claro em ${path.relative(root, filePath)}`
     );
+  }
+});
+
+test('Fase 1 (#3 LGPD/IDOR): QR Code exige token HMAC assinado com rate-limit, telas públicas ocultam categoria clínica sensível e mantêm eh_prioritario', async () => {
+  const vm = require('node:vm');
+  const root = path.join(__dirname, '..');
+  const serverSrc = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
+  const virtualHtml = fs.readFileSync(path.join(root, 'public', 'virtual.html'), 'utf8');
+
+  const prevSecret = process.env.SESSION_SECRET;
+  process.env.SESSION_SECRET = 'qr-hmac-secret-test-2026';
+  try {
+    // 1. Token HMAC do QR Code: aceita par (id, created_at) exato e rejeita adulterações
+    const createdAt = '2026-12-12T10:30:00.000Z';
+    const tokenOk = gerarTokenQrPaciente(42, createdAt);
+    assert.match(tokenOk, /^[a-f0-9]{16}$/);
+    assert.equal(validarTokenQrPaciente(tokenOk, 42, createdAt), true);
+    assert.equal(validarTokenQrPaciente('', 42, createdAt), false);
+    assert.equal(validarTokenQrPaciente(tokenOk, 43, createdAt), false);
+    assert.equal(validarTokenQrPaciente(tokenOk, 42, '2026-12-13T10:30:00.000Z'), false);
+    assert.equal(validarTokenQrPaciente('0000000000000000', 42, createdAt), false);
+
+    // 2. Executa GET /api/patients/:id/status e sanitizarPacientePublico reais do server.js em VM
+    const idxSanit = serverSrc.indexOf('function sanitizarPacientePublico(p)');
+    const idxObterDisp = serverSrc.indexOf('async function obterUsuarioDispositivo(');
+    const sanitCode = serverSrc.slice(idxSanit, idxObterDisp);
+
+    const idxStatus = serverSrc.indexOf("app.get('/api/patients/:id/status'");
+    const idxCallNextBlock = serverSrc.indexOf('const _recentCallNextByReqId = new Map();');
+    const statusRouteCode = serverSrc.slice(idxStatus, idxCallNextBlock);
+
+    const sampleRow = {
+      id: 42,
+      nome: 'Maria das Dores',
+      setor: 'Médico',
+      horario: '08:15',
+      horario_marcado: '09:00',
+      status: 'aguardando',
+      medico: 'Consultório 1 - Dr. Israel Christian',
+      consultorio: '1',
+      profissional: 'Dr. Israel Christian',
+      prioridade: 'prioritario',
+      tipo_prioridade: '3. Pessoa com TEA',
+      tipo_atendimento: 'Consulta',
+      ordem_prioridade_odonto: 3,
+      nivel_prioridade: 1,
+      etapa_fluxo: 'recepcao',
+      cpf: '12345678901',
+      cartao_sus: '898000011112222',
+      idade: 34,
+      created_at: new Date(createdAt),
+      updated_at: new Date(createdAt)
+    };
+
+    let qrStatusRoute = null;
+    const rlHits = new Map();
+    const vmCtx = {
+      app: {
+        get: (routePath, handler) => {
+          if (routePath === '/api/patients/:id/status') qrStatusRoute = handler;
+        }
+      },
+      pool: {
+        query: async sql => {
+          if (sql.includes('FROM patients WHERE id = $1')) {
+            return { rows: [{ ...sampleRow }] };
+          }
+          if (sql.includes('SELECT id FROM patients')) {
+            return { rows: [{ id: 10 }, { id: 42 }] };
+          }
+          return { rows: [] };
+        }
+      },
+      garantirColunasEscuta: async () => {},
+      SQL_ORDEM_FILA: 'id ASC',
+      gerarTokenQrPaciente,
+      validarTokenQrPaciente,
+      getClientIp: req => req.ip || '10.10.10.1',
+      checkRateLimit: (bucket, ip, maxReq) => {
+        const k = `${bucket}:${ip}`;
+        const cur = (rlHits.get(k) || 0) + 1;
+        rlHits.set(k, cur);
+        return { allowed: cur <= maxReq };
+      },
+      Boolean,
+      Number,
+      String,
+      Date,
+      Math,
+      console
+    };
+    vm.createContext(vmCtx);
+    vm.runInContext(`${sanitCode}\n${statusRouteCode}\nthis.sanitizarPacientePublico = sanitizarPacientePublico;`, vmCtx);
+    assert.ok(qrStatusRoute);
+
+    const invokeStatus = ({ query = {}, session = null, ip = '10.10.10.1' } = {}) =>
+      new Promise((resolve, reject) => {
+        let statusCode = 200;
+        const req = { params: { id: '42' }, query, session, ip, headers: {} };
+        const res = {
+          status(c) { statusCode = c; return this; },
+          json(body) { resolve({ status: statusCode, body }); }
+        };
+        Promise.resolve(qrStatusRoute(req, res)).catch(reject);
+      });
+
+    // Sem ?t= (QR antigo) -> 403 QR_TOKEN_REQUIRED
+    const rSemToken = await invokeStatus({});
+    assert.equal(rSemToken.status, 403);
+    assert.equal(rSemToken.body.code, 'QR_TOKEN_REQUIRED');
+    assert.equal(rSemToken.body.error.includes('LGPD'), true);
+
+    // ?t= adulterado -> 403 QR_TOKEN_INVALID
+    const rTokenInvalido = await invokeStatus({ query: { t: 'deadbeefdeadbeef' } });
+    assert.equal(rTokenInvalido.status, 403);
+    assert.equal(rTokenInvalido.body.code, 'QR_TOKEN_INVALID');
+
+    // ?t= válido (visão pública do celular) -> 200 com eh_prioritario e SEM tipo_prioridade/tipo_atendimento/qr_token
+    const rPublicoOk = await invokeStatus({ query: { t: tokenOk } });
+    assert.equal(rPublicoOk.status, 200);
+    assert.equal(rPublicoOk.body.position, 2);
+    assert.equal(rPublicoOk.body.patient.eh_prioritario, true);
+    assert.equal(rPublicoOk.body.patient.tipo_prioridade, undefined);
+    assert.equal(rPublicoOk.body.patient.tipo_atendimento, undefined);
+    assert.equal(rPublicoOk.body.patient.ordem_prioridade_odonto, undefined);
+    assert.equal(rPublicoOk.body.patient.nivel_prioridade, undefined);
+    assert.equal(rPublicoOk.body.patient.cpf, undefined);
+    assert.equal(rPublicoOk.body.patient.cartao_sus, undefined);
+    assert.equal(rPublicoOk.body.patient.idade, undefined);
+    assert.equal(rPublicoOk.body.patient.qr_token, undefined);
+
+    // Sessão autenticada da equipe -> 200 e inclui qr_token para montar QR assinado no modal
+    const rStaff = await invokeStatus({ session: { role: 'staff' } });
+    assert.equal(rStaff.status, 200);
+    assert.equal(rStaff.body.patient.qr_token, tokenOk);
+
+    // Rate limit por IP -> 41ª chamada em 1 minuto recebe 429
+    let r429 = null;
+    for (let i = 0; i < 42; i++) {
+      r429 = await invokeStatus({ query: { t: tokenOk }, ip: '10.10.10.99' });
+    }
+    assert.equal(r429.status, 429);
+
+    // sanitizarPacientePublico também remove categoria clínica mantendo eh_prioritario
+    const sanit = vmCtx.sanitizarPacientePublico(sampleRow);
+    assert.equal(sanit.eh_prioritario, true);
+    assert.equal(sanit.tipo_prioridade, undefined);
+    assert.equal(sanit.tipo_atendimento, undefined);
+    assert.equal(sanit.exames_coleta, undefined);
+
+    // 3. Telas públicas da TV (/api/tv/history, /api/current-calling, /api/tv/sync) e frontend (updatePainel, showQrModal, virtual.html)
+    const idxTvHist = serverSrc.indexOf("app.get('/api/tv/history'");
+    const tvHistSlice = serverSrc.slice(idxTvHist, idxTvHist + 500);
+    assert.equal(tvHistSlice.includes('eh_prioritario'), true);
+    assert.equal(tvHistSlice.includes('tipo_prioridade'), false);
+
+    const idxCurr = serverSrc.indexOf("app.get('/api/current-calling'");
+    const currSlice = serverSrc.slice(idxCurr, idxCurr + 500);
+    assert.equal(currSlice.includes('eh_prioritario'), true);
+    assert.equal(currSlice.includes('tipo_prioridade'), false);
+    assert.equal(currSlice.includes('tipo_atendimento'), false);
+
+    const idxConsultCurr = serverSrc.indexOf('async function consultarCurrentCallingPayload()');
+    const consultCurrSlice = serverSrc.slice(idxConsultCurr, idxConsultCurr + 500);
+    assert.equal(consultCurrSlice.includes('eh_prioritario'), true);
+    assert.equal(consultCurrSlice.includes('tipo_prioridade'), false);
+    assert.equal(consultCurrSlice.includes('tipo_atendimento'), false);
+
+    const idxConsultTvHist = serverSrc.indexOf('async function consultarTvHistoryRows()');
+    const consultTvHistSlice = serverSrc.slice(idxConsultTvHist, idxConsultTvHist + 450);
+    assert.equal(consultTvHistSlice.includes('eh_prioritario'), true);
+    assert.equal(consultTvHistSlice.includes('tipo_prioridade'), false);
+
+    const idxUpdatePainel = appSrc.indexOf('function updatePainel()');
+    const idxMetas = appSrc.indexOf('// ====== SECTOR ATTENDED HISTORY');
+    const painelSlice = appSrc.slice(idxUpdatePainel, idxMetas);
+    assert.equal(painelSlice.includes('eh_prioritario'), true);
+    assert.equal(painelSlice.includes('tipo_prioridade'), false);
+
+    const idxShowQr = appSrc.indexOf('function showQrModal(p)');
+    const showQrSlice = appSrc.slice(idxShowQr, idxShowQr + 500);
+    assert.equal(showQrSlice.includes('&t=${encodeURIComponent(p.qr_token)}'), true);
+
+    assert.equal(virtualHtml.includes("const qrToken = (urlParams.get('t') || '').trim();"), true);
+    assert.equal(virtualHtml.includes('QR Code em formato antigo'), true);
+    assert.equal(virtualHtml.includes('mostrarAvisoQrAmigavel'), true);
+    assert.equal(virtualHtml.includes('?t=${encodeURIComponent(qrToken)}'), true);
+  } finally {
+    if (prevSecret === undefined) delete process.env.SESSION_SECRET;
+    else process.env.SESSION_SECRET = prevSecret;
   }
 });

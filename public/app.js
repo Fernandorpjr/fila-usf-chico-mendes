@@ -2704,7 +2704,8 @@ function showQrModal(p) {
   const qrContainer = document.getElementById('qrcode-container');
   qrContainer.innerHTML = '';
   
-  const virtualUrl = `${window.location.origin}/virtual.html?id=${p.id}`;
+  const qrTokenParam = p.qr_token ? `&t=${encodeURIComponent(p.qr_token)}` : '';
+  const virtualUrl = `${window.location.origin}/virtual.html?id=${encodeURIComponent(p.id)}${qrTokenParam}`;
   
   if (window.QRCode) {
     qrCodeInstance = new QRCode(qrContainer, {
@@ -4946,7 +4947,8 @@ function updatePainel() {
   if (callsOnly.length) {
     const l = callsOnly[0];
     const cfg = SECTOR_CONFIG[l.setor] || {};
-    const prioBadge = l.prioridade === 'prioritario' ? `<div class="priority-badge-tv">⭐ ${escapeText(l.tipo_prioridade || 'PRIORITÁRIO')}</div>` : '';
+    const ehPrioTv = Boolean(l.eh_prioritario) || l.prioridade === 'prioritario';
+    const prioBadge = ehPrioTv ? `<div class="priority-badge-tv">⭐ PRIORITÁRIO</div>` : '';
     const destinoPrincipal = formatarDestinoPainel(l);
     let profLine = '';
     if (l.profissional) {
@@ -4988,7 +4990,8 @@ function updatePainel() {
     return;
   }
   const histHtml = callsOnly.map((p, i) => {
-    const prioBadge = p.prioridade === 'prioritario' ? ' <span style="color:#fbbf24;font-weight:800;">⭐</span>' : '';
+    const ehPrioRow = Boolean(p.eh_prioritario) || p.prioridade === 'prioritario';
+    const prioBadge = ehPrioRow ? ' <span style="color:#fbbf24;font-weight:800;" title="Atendimento Prioritário">⭐</span>' : '';
     const destino = formatarDestinoPainel(p);
     const profText = p.profissional ? p.profissional : (p.medico ? String(p.medico).replace(/\s*\(sem designa[çc][aã]o\)/gi, '').trim() : '');
     const horaExibida = p.created_at

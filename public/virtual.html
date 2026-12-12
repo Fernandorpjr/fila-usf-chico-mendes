@@ -162,23 +162,88 @@
 
 <script>
     const urlParams = new URLSearchParams(window.location.search);
-    const patientId = urlParams.get('id');
+    const patientId = (urlParams.get('id') || '').trim();
+    const qrToken = (urlParams.get('t') || '').trim();
     const API_URL = window.location.hostname === 'localhost' ? 'http://localhost:3000/api' : '/api';
     
     let isCalled = false;
+    let pollTimer = null;
+
+    function mostrarAvisoQrAmigavel(icone, titulo, mensagem) {
+        if (pollTimer) {
+            clearInterval(pollTimer);
+            pollTimer = null;
+        }
+        const loader = document.getElementById('loader');
+        const content = document.getElementById('content');
+        if (loader) loader.style.display = 'none';
+        if (!content) return;
+        content.style.display = 'block';
+        content.innerHTML = '';
+
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.style.borderColor = 'var(--blue)';
+
+        const icoEl = document.createElement('div');
+        icoEl.style.cssText = 'font-size:40px;margin-bottom:10px;';
+        icoEl.textContent = icone;
+
+        const titleEl = document.createElement('div');
+        titleEl.className = 'card-title';
+        titleEl.style.cssText = 'color:var(--blue-dark);font-size:17px;margin-bottom:8px;';
+        titleEl.textContent = titulo;
+
+        const msgEl = document.createElement('div');
+        msgEl.style.cssText = 'font-weight:700;color:var(--gray-600);line-height:1.5;font-size:14px;';
+        msgEl.textContent = mensagem;
+
+        const tipEl = document.createElement('div');
+        tipEl.style.cssText = 'margin-top:14px;font-size:12.5px;color:#475569;font-weight:600;background:rgba(26,79,196,0.06);padding:10px 12px;border-radius:10px;';
+        tipEl.textContent = 'Acompanhe também o chamamento pelo painel da TV da unidade ou peça um novo comprovante na recepção.';
+
+        card.appendChild(icoEl);
+        card.appendChild(titleEl);
+        card.appendChild(msgEl);
+        card.appendChild(tipEl);
+        content.appendChild(card);
+    }
 
     if (!patientId) {
-        document.getElementById('loader').innerHTML = '❌ Código do paciente inválido ou não fornecido.';
+        mostrarAvisoQrAmigavel('❌', 'Código Inválido', 'O código do paciente não foi informado neste link.');
+    } else if (!qrToken) {
+        mostrarAvisoQrAmigavel(
+            '🔒',
+            'QR Code em formato antigo',
+            'Este QR Code antigo foi desativado para proteger a privacidade dos pacientes (LGPD).'
+        );
     } else {
-        setInterval(fetchStatus, 5000); // Increased polling interval to 5000ms
+        pollTimer = setInterval(fetchStatus, 5000);
         fetchStatus();
     }
 
     async function fetchStatus() {
-        if (isCalled) return; // Stop fetching if already called
+        if (isCalled) return;
         try {
-            const res = await fetch(`${API_URL}/patients/${patientId}/status`);
-            if (!res.ok) throw new Error('Patient not found');
+            const res = await fetch(
+                `${API_URL}/patients/${encodeURIComponent(patientId)}/status?t=${encodeURIComponent(qrToken)}`
+            );
+            if (!res.ok) {
+                const errBody = await res.json().catch(() => ({}));
+                if (res.status === 400 || res.status === 403 || res.status === 404) {
+                    const titulo = res.status === 404 ? 'Atendimento não localizado' : 'Link do QR Code inválido ou expirado';
+                    mostrarAvisoQrAmigavel(
+                        res.status === 404 ? '📋' : '🔒',
+                        titulo,
+                        errBody.error || 'Não foi possível validar este QR Code. Solicite um novo comprovante na recepção.'
+                    );
+                    return;
+                }
+                if (res.status === 429) {
+                    return;
+                }
+                throw new Error(errBody.error || `HTTP ${res.status}`);
+            }
             const data = await res.json();
             
             document.getElementById('loader').style.display = 'none';
@@ -191,8 +256,16 @@
             
             if (p.status === 'chamado' || p.status === 'atendido') {
                 isCalled = true;
+                if (pollTimer) {
+                    clearInterval(pollTimer);
+                    pollTimer = null;
+                }
                 showCalled(p);
             } else if (p.status === 'desistencia') {
+                if (pollTimer) {
+                    clearInterval(pollTimer);
+                    pollTimer = null;
+                }
                 document.getElementById('content').innerHTML = `
                   <div class="card" style="border-color:var(--orange);">
                     <div style="font-size:40px;margin-bottom:12px;">🚶</div>
