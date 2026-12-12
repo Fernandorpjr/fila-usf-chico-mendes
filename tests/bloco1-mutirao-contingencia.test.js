@@ -461,3 +461,587 @@ test('Fase 1 (#11): sincronizarFilaOfflinePendente preserva cadastro offline em 
   assert.equal(elements['input-motivo-primeira-escuta'].value, 'Dor lombar');
   assert.equal(ctx.lerOutboxOffline().length, 0);
 });
+
+test('Fase 1 (#1 Frontend): callNext, callNextMulti e addPatient bloqueiam duplo clique em rede lenta (> 3s) e preservam client_request_id em retry', async () => {
+  const sliceAddCall = extractSlice(appSrc, '// ====== ADD PATIENT ======', '// ====== REMOVE PATIENT ======');
+
+  let nextTimerId = 1;
+  const scheduledTimers = new Map();
+  const fetchCalls = [];
+  let pendingFetchResolvers = [];
+  let fetchMode = 'manual'; // 'manual' | 'ok' | 'fail500'
+  let reqSeq = 0;
+
+  const elements = {
+    'input-nome': { value: 'Maria da Silva', focus: () => {} },
+    'input-idade': { value: '45' },
+    'input-setor': { value: 'Téc. Enfermagem' },
+    'input-prioridade': { value: 'geral' },
+    'input-tipo-prioridade': { value: '' },
+    'input-tipo-atendimento': { value: 'Coleta' },
+    'input-profissional': { value: 'Viviane' },
+    'input-equipe-paciente': { value: 'ESF 1' },
+    'input-motivo-primeira-escuta': { value: '' },
+    'input-horario-marcado': { value: '' },
+    'consultorio-medico': { value: '1' },
+    'profissional-medico': { value: 'Dr. Israel Christian' },
+    'consultorio-tec_enfermagem': { value: 'Sala de Procedimentos' },
+    'profissional-tec_enfermagem': { value: 'Viviane' }
+  };
+
+  const btnChamarMedico = { disabled: false, innerHTML: '📢 Chamar Próximo' };
+  const btnMultiFarmacia = { disabled: false, innerHTML: '📢 Chamar 3 Próximos' };
+  const btnCadastrarRec = { disabled: false, innerHTML: '➕ Cadastrar e Enviar para a Fila' };
+  const heroBtnsFarmacia = [
+    { disabled: false, innerHTML: '📢 Chamar Próximo' },
+    btnMultiFarmacia
+  ];
+
+  const ctx = {
+    API_URL: 'http://localhost:3000/api',
+    SETORES_HORARIO_MARCADO: ['Médico', 'Odontologia', 'Enfermagem'],
+    SECTOR_CONFIG: {
+      'Médico': { key: 'medico', profissionais: ['Dr. Israel Christian'] },
+      'Farmácia': { key: 'farmacia' },
+      'Téc. Enfermagem': { key: 'tec_enfermagem', profissionais: ['Viviane', 'Vilma'] }
+    },
+    sectorFilters: {},
+    acolhimentoFilter: 'todos',
+    audioUnlocked: true,
+    lastSpokenCallId: 10,
+    _pendingUserCallSpeakUntil: 0,
+    _examesColetaRecepcao: null,
+    navigator: { onLine: true },
+    window: { _previaReceitaPendente: null },
+    document: {
+      getElementById: id => elements[id] || null,
+      querySelectorAll: sel => {
+        if (sel.includes('#screen-recepcao')) return [btnCadastrarRec];
+        if (sel.includes('#screen-farmacia')) return heroBtnsFarmacia;
+        if (sel.includes('#screen-medico')) return [btnChamarMedico];
+        return [];
+      }
+    },
+    setTimeout: (fn, ms) => {
+      const id = nextTimerId++;
+      scheduledTimers.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeout: id => scheduledTimers.delete(id),
+    gerarClientRequestId: () => `req_fix_${++reqSeq}`,
+    getCondicoesFromContainer: () => '',
+    togglePrioridadeDetalhes: () => {},
+    toggleTipoAtendimento: () => {},
+    atualizarResumoTubosBox: () => {},
+    unlockAudio: () => {},
+    showToast: () => {},
+    mostrarBannerPosCadastroAlumia: () => {},
+    limparPreviaReceitaPendente: () => {},
+    loadQueues: async () => {},
+    loadAcolhimentoFluxo: async () => {},
+    loadCurrentCalling: async () => {},
+    loadHistory: async () => {},
+    registrarSucessoRede: () => {},
+    registrarFalhaRede: () => {},
+    isErroDeRede: () => false,
+    atualizarStatusConexao: () => {},
+    fetch: (url, opts) => {
+      const parsed = opts?.body ? JSON.parse(opts.body) : null;
+      fetchCalls.push({ url, method: opts?.method || 'GET', body: parsed });
+      if (fetchMode === 'ok') {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ id: 99, nome: 'Maria', prioridade: 'geral', nivel_prioridade: 3 })
+        });
+      }
+      if (fetchMode === 'fail500') {
+        return Promise.resolve({
+          ok: false,
+          status: 500,
+          json: async () => ({ error: 'Erro temporário no servidor' })
+        });
+      }
+      return new Promise(resolve => pendingFetchResolvers.push(resolve));
+    },
+    Promise,
+    Date,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    Set,
+    JSON,
+    Error,
+    console
+  };
+
+  vm.createContext(ctx);
+  vm.runInContext(
+    `${sliceAddCall}\nthis.addPatient = addPatient; this.callNext = callNext; this.callNextMulti = callNextMulti;`,
+    ctx
+  );
+
+  // 1. Duplo/triplo clique em callNext sob rede lenta (> 3s): botão NÃO reabilita antes da resposta real
+  fetchMode = 'manual';
+  const pCall1 = ctx.callNext('Médico', btnChamarMedico);
+  const pCall2 = ctx.callNext('Médico', btnChamarMedico);
+  const pCall3 = ctx.callNext('Médico', btnChamarMedico);
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(btnChamarMedico.disabled, true);
+  // Mesmo sem nenhum timer de destravamento precoce (antes era 2500ms fixo), segue bloqueado
+  assert.equal(scheduledTimers.size, 0);
+  pendingFetchResolvers.shift()({ ok: true, status: 200, json: async () => ({ id: 1 }) });
+  assert.equal(await pCall1, true);
+  assert.equal(await pCall2, false);
+  assert.equal(await pCall3, false);
+  // Cooldown pós-resposta (400ms) só roda depois do servidor responder
+  assert.equal(scheduledTimers.size, 1);
+  Array.from(scheduledTimers.values())[0].fn();
+  scheduledTimers.clear();
+  assert.equal(btnChamarMedico.disabled, false);
+
+  // 2. callNextMulti em Farmácia envia multi_batch=true e bloqueia cliques paralelos até concluir os 3
+  fetchCalls.length = 0;
+  fetchMode = 'ok';
+  const pMulti1 = ctx.callNextMulti('Farmácia', btnMultiFarmacia, 3);
+  const pMulti2 = ctx.callNextMulti('Farmácia', btnMultiFarmacia, 3);
+  await Promise.resolve();
+  assert.equal(btnMultiFarmacia.disabled, true);
+  // Dispara os 2 delays de 800ms entre chamadas
+  for (let step = 0; step < 3; step++) {
+    await Promise.resolve();
+    const timersNow = Array.from(scheduledTimers.entries());
+    for (const [id, t] of timersNow) {
+      scheduledTimers.delete(id);
+      t.fn();
+    }
+    await new Promise(r => setImmediate(r));
+  }
+  await Promise.all([pMulti1, pMulti2]);
+  assert.equal(fetchCalls.length, 3);
+  assert.equal(fetchCalls.every(c => c.body && c.body.multi_batch === true), true);
+  assert.equal(btnMultiFarmacia.disabled, false);
+
+  // 3. Triplo disparo simultâneo em addPatient + retry após erro 500 preserva exatamente o mesmo client_request_id
+  fetchCalls.length = 0;
+  pendingFetchResolvers = [];
+  fetchMode = 'manual';
+  const pAdd1 = ctx.addPatient(btnCadastrarRec);
+  const pAdd2 = ctx.addPatient(btnCadastrarRec);
+  const pAdd3 = ctx.addPatient(btnCadastrarRec);
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(btnCadastrarRec.disabled, true);
+  const firstClientReqId = fetchCalls[0].body.client_request_id;
+  assert.ok(firstClientReqId);
+  // Simula HTTP 500 -> usuário clica de novo -> precisa enviar o MESMO client_request_id
+  pendingFetchResolvers.shift()({ ok: false, status: 500, json: async () => ({ error: 'Falha transitória' }) });
+  await Promise.all([pAdd1, pAdd2, pAdd3]);
+  assert.equal(btnCadastrarRec.disabled, false);
+
+  fetchMode = 'ok';
+  await ctx.addPatient(btnCadastrarRec);
+  assert.equal(fetchCalls.length, 2);
+  assert.equal(fetchCalls[1].body.client_request_id, firstClientReqId);
+});
+
+test('Fase 1 (#1 Backend Concorrência & 7 Setores): POST /api/call-next e POST /api/patients impedem duplicidade simultânea, isolam Téc. Enfermagem e não prendem chamado no Acolhimento', async () => {
+  const idxPatients = serverSrc.indexOf("app.post('/api/patients', async (req, res) =>");
+  const idxPatientsEnd = serverSrc.indexOf("app.get('/api/patients/:id/status'");
+  const patientsRouteCode = serverSrc.slice(idxPatients, idxPatientsEnd);
+
+  const idxCallNext = serverSrc.indexOf('const _recentCallNextByReqId = new Map();');
+  const idxCallNextEnd = serverSrc.indexOf("// POST /api/patients/:id/rechamar");
+  const callNextRouteCode = serverSrc.slice(idxCallNext, idxCallNextEnd);
+
+  const idxRechamar = serverSrc.indexOf("app.post('/api/patients/:id/rechamar'");
+  const idxRechamarEnd = serverSrc.indexOf("// ====== MELHORIA G:");
+  const rechamarRouteCode = serverSrc.slice(idxRechamar, idxRechamarEnd);
+
+  let nextPatientId = 1;
+  let nextHistoryId = 1;
+  const dbPatients = [];
+  const dbHistory = [];
+  const dbPriorityLog = [];
+  const activeAdvisoryLocks = new Map(); // lockKey -> queue of resolvers
+  let nowClockMs = Date.now();
+
+  const waitTick = (ms = 8) => new Promise(r => setTimeout(r, ms));
+
+  function acquireLock(txLocks, lockKey) {
+    if (txLocks.has(lockKey)) return Promise.resolve();
+    const state = activeAdvisoryLocks.get(lockKey);
+    if (!state) {
+      activeAdvisoryLocks.set(lockKey, []);
+      txLocks.add(lockKey);
+      return Promise.resolve();
+    }
+    return new Promise(resolve => {
+      state.push(() => {
+        txLocks.add(lockKey);
+        resolve();
+      });
+    });
+  }
+
+  function releaseTxLocks(txLocks) {
+    for (const lockKey of txLocks) {
+      const queue = activeAdvisoryLocks.get(lockKey);
+      if (queue && queue.length > 0) {
+        const nextFn = queue.shift();
+        nextFn();
+      } else {
+        activeAdvisoryLocks.delete(lockKey);
+      }
+    }
+    txLocks.clear();
+  }
+
+  async function execSql(sql, params = [], txLocks = null) {
+    const s = sql.replace(/\s+/g, ' ').trim();
+    if (s === 'BEGIN' || s === 'COMMIT' || s === 'ROLLBACK') {
+      if ((s === 'COMMIT' || s === 'ROLLBACK') && txLocks) releaseTxLocks(txLocks);
+      return { rows: [] };
+    }
+    if (s.startsWith('SELECT pg_advisory_xact_lock')) {
+      const ns = s.includes('add_patient_dedup') ? 'add_patient_dedup' : 'call_next_caller';
+      await acquireLock(txLocks, `${ns}:${params[0]}`);
+      await waitTick(10);
+      return { rows: [] };
+    }
+    if (s.startsWith('SELECT * FROM patients WHERE client_request_id = $1')) {
+      return { rows: dbPatients.filter(p => p.client_request_id === params[0]).slice(0, 1) };
+    }
+    if (s.includes("AND created_at >= NOW() - INTERVAL '10 seconds'")) {
+      const [setor, nome, prof, etapa] = params;
+      const found = dbPatients.filter(p =>
+        p.setor === setor &&
+        p.nome.trim().toLowerCase() === String(nome).trim().toLowerCase() &&
+        (p.profissional || '') === (prof || '') &&
+        (p.etapa_fluxo || 'recepcao') === etapa &&
+        (p.status === 'aguardando' || p.status === 'chamado') &&
+        (nowClockMs - p.created_at_ms) <= 10000
+      );
+      return { rows: found.slice(-1) };
+    }
+    if (s.startsWith('INSERT INTO patients (')) {
+      await waitTick(8);
+      const clientReqId = params[20];
+      if (clientReqId && dbPatients.some(p => p.client_request_id === clientReqId)) {
+        const err = new Error('duplicate key');
+        err.code = '23505';
+        throw err;
+      }
+      const row = {
+        id: nextPatientId++,
+        nome: params[0],
+        setor: params[1],
+        horario: params[2],
+        status: params[3],
+        prioridade: params[4],
+        tipo_prioridade: params[5],
+        tipo_atendimento: params[6],
+        profissional: params[7],
+        condicoes_especiais: params[8],
+        etapa_fluxo: params[9],
+        idade: params[10],
+        nivel_prioridade: params[11],
+        equipe_paciente: params[12],
+        motivo_primeira_escuta: params[13],
+        queixa: params[14],
+        setor_destino: params[15],
+        profissional_destino: params[16],
+        horario_marcado: params[17],
+        ordem_prioridade_odonto: params[18],
+        exames_coleta: params[19],
+        client_request_id: clientReqId,
+        medico: null,
+        consultorio: null,
+        ausente_temporario: false,
+        chamado_em_ms: null,
+        created_at: new Date(nowClockMs),
+        created_at_ms: nowClockMs,
+        sort_order: null
+      };
+      dbPatients.push(row);
+      return { rows: [row] };
+    }
+    if (s.includes("chamado_em >= NOW() - INTERVAL '2500 milliseconds'")) {
+      const setor = params[0];
+      let matches = dbPatients.filter(p =>
+        p.setor === setor &&
+        p.status === 'chamado' &&
+        p.chamado_em_ms !== null &&
+        (nowClockMs - p.chamado_em_ms) <= 2500
+      );
+      if (s.includes('profissional = $2')) {
+        matches = matches.filter(p => p.profissional === params[1] || !p.profissional);
+      } else if (s.includes('consultorio = $2')) {
+        matches = matches.filter(p => p.consultorio === params[1] || !p.consultorio);
+      } else if (s.includes('etapa_fluxo = $2')) {
+        matches = matches.filter(p => p.etapa_fluxo === params[1] || !p.etapa_fluxo);
+      }
+      return { rows: matches.slice(-1) };
+    }
+    if (s.includes('FROM patients WHERE') && s.includes('FOR UPDATE SKIP LOCKED')) {
+      await waitTick(10);
+      const setor = params[0];
+      let idxP = 1;
+      let filtroProf = null;
+      let filtroEtapa = null;
+      if (s.includes('profissional = $')) {
+        filtroProf = params[idxP++];
+      }
+      if (s.includes('etapa_fluxo = $')) {
+        filtroEtapa = params[idxP++];
+      }
+      const candidates = dbPatients
+        .filter(p =>
+          p.setor === setor &&
+          p.status === 'aguardando' &&
+          !p.ausente_temporario &&
+          (!filtroProf || p.profissional === filtroProf || !p.profissional) &&
+          (!filtroEtapa || p.etapa_fluxo === filtroEtapa)
+        )
+        .map(p => ({ ...p, espera_calc_min: 1 }));
+      return { rows: candidates.slice(0, 1) };
+    }
+    if (s.startsWith("UPDATE patients SET status = 'chamado'")) {
+      const [id, medico, consultorio, prof] = params;
+      const p = dbPatients.find(x => x.id === Number(id));
+      if (p) {
+        p.status = 'chamado';
+        p.medico = medico;
+        p.consultorio = consultorio;
+        p.profissional = prof;
+        p.chamado_em_ms = nowClockMs;
+        p.sort_order = null;
+      }
+      return { rows: p ? [p] : [] };
+    }
+    if (s.startsWith("UPDATE patients SET status = 'atendido'")) {
+      const setor = params[0];
+      const excludeId = Number(params[1]);
+      const third = params[2];
+      const closed = [];
+      for (const p of dbPatients) {
+        if (p.setor !== setor || p.status !== 'chamado' || p.id === excludeId) continue;
+        if (s.includes('AND (profissional = $3') && p.profissional && p.profissional !== third) continue;
+        if (s.includes('AND (consultorio = $3') && p.consultorio && p.consultorio !== third) continue;
+        if (s.includes('AND (etapa_fluxo = $3') && p.etapa_fluxo && p.etapa_fluxo !== third) continue;
+        p.status = 'atendido';
+        closed.push({ id: p.id });
+      }
+      return { rows: closed };
+    }
+    if (s.startsWith('SELECT * FROM patients WHERE id = $1')) {
+      const p = dbPatients.find(x => x.id === Number(params[0]));
+      return { rows: p ? [{ ...p }] : [] };
+    }
+    if (s.includes("SELECT id FROM call_history WHERE patient_id = $1 AND created_at >= NOW() - INTERVAL '2 seconds'")) {
+      const pid = Number(params[0]);
+      const found = dbHistory.filter(h => h.patient_id === pid && (nowClockMs - h.created_at_ms) <= 2000);
+      return { rows: found.slice(0, 1) };
+    }
+    if (s.startsWith('UPDATE patients SET status = CASE WHEN')) {
+      const p = dbPatients.find(x => x.id === Number(params[0]));
+      return { rows: p ? [p] : [] };
+    }
+    if (s.startsWith('INSERT INTO call_history')) {
+      const h = { id: nextHistoryId++, patient_id: Number(params[0]), nome: params[1], setor: params[2], created_at_ms: nowClockMs };
+      dbHistory.push(h);
+      return { rows: [h] };
+    }
+    if (s.startsWith('INSERT INTO log_prioridade')) {
+      dbPriorityLog.push({ paciente_id: params[0], setor: params[1] });
+      return { rows: [] };
+    }
+    return { rows: [] };
+  }
+
+  const fakePool = {
+    query: (sql, params) => execSql(sql, params, null),
+    connect: async () => {
+      const txLocks = new Set();
+      return {
+        query: (sql, params) => execSql(sql, params, txLocks),
+        release: () => releaseTxLocks(txLocks)
+      };
+    }
+  };
+
+  const routes = {};
+  const fakeApp = {
+    post: (routePath, handler) => { routes[routePath] = handler; }
+  };
+
+  const routeCtx = {
+    app: fakeApp,
+    pool: fakePool,
+    io: { emit: () => {} },
+    SETORES: ['Acolhimento', 'Farmácia', 'Regulação', 'Médico', 'Enfermagem', 'Odontologia', 'Téc. Enfermagem'],
+    SETORES_HORARIO_MARCADO: ['Médico', 'Odontologia', 'Enfermagem'],
+    CONFIG_PRIORIDADE: { PROPORCAO_PRIORITARIOS: 99, LIMITE_ESPERA_NORMAL_MIN: 999 },
+    SQL_ORDEM_FILA: 'created_at ASC',
+    SQL_NIVEL_EFETIVO: '3',
+    garantirColunasEscuta: async () => {},
+    normalizarPayloadExamesColeta: () => null,
+    calcularNivelPrioridade: () => ({ prioridade: 'geral', tipo_prioridade: null, nivel: 3, idade: 30 }),
+    calcularOrdemPrioridadeOdonto: () => ({ prioridade: 'geral', tipo_prioridade: null, nivel: 3, ordem_prioridade_odonto: 99 }),
+    normalizarHorarioMarcado: () => null,
+    reordenarFilaSetor: async () => {},
+    salvarPreviaReceita: async () => null,
+    anexarBuscaAtivaDetalhes: async rows => rows,
+    fecharAtendimentoAnteriorNoHistorico: async () => {},
+    obterUsuarioDispositivo: async () => 'PC Teste',
+    sanitizarPacientePublico: p => p,
+    Map,
+    Set,
+    Date,
+    Number,
+    String,
+    Boolean,
+    JSON,
+    Promise,
+    Error,
+    setTimeout,
+    console
+  };
+
+  vm.createContext(routeCtx);
+  vm.runInContext(`${patientsRouteCode}\n${callNextRouteCode}\n${rechamarRouteCode}`, routeCtx);
+
+  function invokeRoute(routeKey, { params = {}, body = {} }) {
+    return new Promise((resolve, reject) => {
+      let statusCode = 200;
+      const req = { params, body, headers: {} };
+      const res = {
+        status(code) { statusCode = code; return this; },
+        json(payload) { resolve({ status: statusCode, body: payload }); }
+      };
+      Promise.resolve(routes[routeKey](req, res)).catch(reject);
+    });
+  }
+
+  // 1. Duplo cadastro simultâneo (Promise.all) mesmo com client_request_id diferentes -> cria só 1 registro!
+  const [cad1, cad2] = await Promise.all([
+    invokeRoute('/api/patients', {
+      body: { nome: 'Maria Oliveira', setor: 'Médico', profissional: 'Dr. Israel Christian', client_request_id: 'req_a' }
+    }),
+    invokeRoute('/api/patients', {
+      body: { nome: 'Maria Oliveira', setor: 'Médico', profissional: 'Dr. Israel Christian', client_request_id: 'req_b' }
+    })
+  ]);
+  const cadStatuses = [cad1.status, cad2.status].sort((a, b) => a - b);
+  assert.deepEqual(cadStatuses, [200, 201]);
+  assert.equal(dbPatients.filter(p => p.nome === 'Maria Oliveira').length, 1);
+
+  // Adiciona João na fila do mesmo médico
+  await invokeRoute('/api/patients', {
+    body: { nome: 'João Santos', setor: 'Médico', profissional: 'Dr. Israel Christian', client_request_id: 'req_joao' }
+  });
+
+  // 2. Duplo clique simultâneo no Chamar Próximo do mesmo médico -> chama SÓ Maria e NÃO fecha Maria em 0s!
+  const [call1, call2] = await Promise.all([
+    invokeRoute('/api/call-next/:setor', {
+      params: { setor: 'Médico' },
+      body: {
+        medico: 'Consultório 1 - Dr. Israel Christian',
+        consultorio: '1',
+        profissional: 'Dr. Israel Christian',
+        filtro_profissional: 'Dr. Israel Christian',
+        client_call_id: 'call_1'
+      }
+    }),
+    invokeRoute('/api/call-next/:setor', {
+      params: { setor: 'Médico' },
+      body: {
+        medico: 'Consultório 1 - Dr. Israel Christian',
+        consultorio: '1',
+        profissional: 'Dr. Israel Christian',
+        filtro_profissional: 'Dr. Israel Christian',
+        client_call_id: 'call_2'
+      }
+    })
+  ]);
+  assert.equal(call1.body.nome, 'Maria Oliveira');
+  assert.equal(call2.body.nome, 'Maria Oliveira');
+  assert.equal(Boolean(call1.body.idempotent || call2.body.idempotent), true);
+  assert.equal(dbPatients.find(p => p.nome === 'Maria Oliveira').status, 'chamado');
+  assert.equal(dbPatients.find(p => p.nome === 'João Santos').status, 'aguardando');
+
+  // 3. Téc. Enfermagem multi-profissional: Viviane já está chamando P0; Vilma chama P1 e P0 NÃO é encerrado!
+  nowClockMs += 5000;
+  await invokeRoute('/api/patients', {
+    body: { nome: 'Tec Pac 0', setor: 'Téc. Enfermagem', profissional: 'Viviane', client_request_id: 'req_tec0' }
+  });
+  await invokeRoute('/api/patients', {
+    body: { nome: 'Tec Pac 1', setor: 'Téc. Enfermagem', profissional: 'Vilma', client_request_id: 'req_tec1' }
+  });
+  const callViviane = await invokeRoute('/api/call-next/:setor', {
+    params: { setor: 'Téc. Enfermagem' },
+    body: { medico: 'Sala de Procedimentos - Viviane', consultorio: 'Sala de Procedimentos', profissional: 'Viviane', filtro_profissional: 'Viviane' }
+  });
+  const callVilma = await invokeRoute('/api/call-next/:setor', {
+    params: { setor: 'Téc. Enfermagem' },
+    body: { medico: 'Sala de Procedimentos - Vilma', consultorio: 'Sala de Procedimentos', profissional: 'Vilma', filtro_profissional: 'Vilma' }
+  });
+  assert.equal(callViviane.body.nome, 'Tec Pac 0');
+  assert.equal(callVilma.body.nome, 'Tec Pac 1');
+  assert.equal(dbPatients.find(p => p.nome === 'Tec Pac 0').status, 'chamado');
+  assert.equal(dbPatients.find(p => p.nome === 'Tec Pac 1').status, 'chamado');
+
+  // 4. Acolhimento (profissional=null, consultorio=null): não deixa chamado preso e respeita filtro_etapa
+  nowClockMs += 5000;
+  await invokeRoute('/api/patients', {
+    body: { nome: 'Acol 1A', setor: 'Acolhimento', etapa_fluxo: 'primeira_escuta', client_request_id: 'req_a1a' }
+  });
+  await invokeRoute('/api/patients', {
+    body: { nome: 'Acol 1B', setor: 'Acolhimento', etapa_fluxo: 'primeira_escuta', client_request_id: 'req_a1b' }
+  });
+  await invokeRoute('/api/patients', {
+    body: { nome: 'Acol 2A', setor: 'Acolhimento', etapa_fluxo: 'segunda_escuta', client_request_id: 'req_a2a' }
+  });
+  await invokeRoute('/api/call-next/:setor', {
+    params: { setor: 'Acolhimento' },
+    body: { medico: '1ª Escuta', consultorio: null, profissional: null, filtro_etapa: 'primeira_escuta' }
+  });
+  await invokeRoute('/api/call-next/:setor', {
+    params: { setor: 'Acolhimento' },
+    body: { medico: '2ª Escuta', consultorio: null, profissional: null, filtro_etapa: 'segunda_escuta' }
+  });
+  nowClockMs += 5000;
+  await invokeRoute('/api/call-next/:setor', {
+    params: { setor: 'Acolhimento' },
+    body: { medico: '1ª Escuta', consultorio: null, profissional: null, filtro_etapa: 'primeira_escuta' }
+  });
+  // Acol 1A foi fechado para atendido; Acol 1B está chamado; Acol 2A (2ª Escuta) segue chamado sem ser atropelado
+  assert.equal(dbPatients.find(p => p.nome === 'Acol 1A').status, 'atendido');
+  assert.equal(dbPatients.find(p => p.nome === 'Acol 1B').status, 'chamado');
+  assert.equal(dbPatients.find(p => p.nome === 'Acol 2A').status, 'chamado');
+
+  // 5. Farmácia multi_batch=true ("Chamar 3 Próximos") chama os 3 dentro de < 2.5s
+  nowClockMs += 5000;
+  for (let i = 1; i <= 3; i++) {
+    await invokeRoute('/api/patients', {
+      body: { nome: `Farm ${i}`, setor: 'Farmácia', client_request_id: `req_farm_${i}` }
+    });
+  }
+  const f1 = await invokeRoute('/api/call-next/:setor', { params: { setor: 'Farmácia' }, body: { multi_batch: true } });
+  const f2 = await invokeRoute('/api/call-next/:setor', { params: { setor: 'Farmácia' }, body: { multi_batch: true } });
+  const f3 = await invokeRoute('/api/call-next/:setor', { params: { setor: 'Farmácia' }, body: { multi_batch: true } });
+  assert.equal(f1.body.nome, 'Farm 1');
+  assert.equal(f2.body.nome, 'Farm 2');
+  assert.equal(f3.body.nome, 'Farm 3');
+
+  // 6. Rechamar duplicado em < 2s gera apenas 1 registro novo em call_history
+  const mariaId = dbPatients.find(p => p.nome === 'Maria Oliveira').id;
+  nowClockMs += 5000;
+  const histAntesRechamar = dbHistory.length;
+  const rec1 = await invokeRoute('/api/patients/:id/rechamar', { params: { id: String(mariaId) } });
+  const rec2 = await invokeRoute('/api/patients/:id/rechamar', { params: { id: String(mariaId) } });
+  assert.equal(rec1.status, 200);
+  assert.equal(rec2.body.idempotent, true);
+  assert.equal(dbHistory.length, histAntesRechamar + 1);
+});

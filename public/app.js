@@ -2529,7 +2529,12 @@ function toggleChatSidebar() {
 }
 
 // ====== ADD PATIENT ======
+let _addPatientInFlight = false;
+let _pendingAddPatientDraftKey = '';
+let _pendingAddPatientReqId = '';
+
 async function addPatient(btn) {
+  if (_addPatientInFlight) return;
   const nome = document.getElementById('input-nome').value.trim();
   const idadeInput = document.getElementById('input-idade');
   const idadeRaw = idadeInput ? idadeInput.value.trim() : '';
@@ -2579,6 +2584,19 @@ async function addPatient(btn) {
     etapa_fluxo = 'segunda_escuta';
   }
 
+  const draftKey = [
+    nome.toLowerCase(),
+    setor,
+    profissional || '',
+    etapa_fluxo,
+    horario_marcado || '',
+    idade === null ? '' : String(idade)
+  ].join('|');
+  if (_pendingAddPatientDraftKey !== draftKey || !_pendingAddPatientReqId) {
+    _pendingAddPatientDraftKey = draftKey;
+    _pendingAddPatientReqId = typeof gerarClientRequestId === 'function' ? gerarClientRequestId() : `req_${Date.now()}`;
+  }
+
   const patientPayload = {
     nome,
     setor,
@@ -2595,10 +2613,12 @@ async function addPatient(btn) {
     horario_marcado,
     exames_coleta: (nomeSetorOriginal === 'Téc. Enfermagem' && _examesColetaRecepcao) ? _examesColetaRecepcao : null,
     previa_receita: window._previaReceitaPendente || null,
-    client_request_id: typeof gerarClientRequestId === 'function' ? gerarClientRequestId() : `req_${Date.now()}`
+    client_request_id: _pendingAddPatientReqId
   };
 
   function limparFormularioRecepcaoPosEnvio() {
+    _pendingAddPatientDraftKey = '';
+    _pendingAddPatientReqId = '';
     document.getElementById('input-nome').value = '';
     if (idadeInput) idadeInput.value = '';
     if (horarioMarcadoInput) horarioMarcadoInput.value = '';
@@ -2614,7 +2634,20 @@ async function addPatient(btn) {
     togglePrioridadeDetalhes(); toggleTipoAtendimento();
   }
 
-  if (btn) btn.disabled = true;
+  _addPatientInFlight = true;
+  const lockedAddBtns = [];
+  const seenBtns = new Set();
+  const extraBtns = typeof document.querySelectorAll === 'function'
+    ? Array.from(document.querySelectorAll('#screen-recepcao button[onclick*="addPatient"]') || [])
+    : [];
+  [btn, ...extraBtns].forEach(b => {
+    if (!b || seenBtns.has(b)) return;
+    seenBtns.add(b);
+    lockedAddBtns.push({ el: b, html: b.innerHTML });
+    b.disabled = true;
+    b.innerHTML = '⏳ Cadastrando...';
+  });
+
   try {
     if (navigator.onLine === false) {
       throw new Error('Failed to fetch (offline)');
@@ -2654,8 +2687,13 @@ async function addPatient(btn) {
     } else {
       showToast(e.message || 'Erro ao adicionar paciente!', true);
     }
+  } finally {
+    _addPatientInFlight = false;
+    lockedAddBtns.forEach(({ el, html }) => {
+      el.disabled = false;
+      if (html !== undefined) el.innerHTML = html;
+    });
   }
-  if (btn) btn.disabled = false;
 }
 
 let qrCodeInstance = null;
@@ -2685,7 +2723,12 @@ function showQrModal(p) {
 }
 
 // ====== CALL NEXT ======
-async function callNext(setor, btnElement) {
+const _callNextInFlight = new Set();
+const _callNextMultiInFlight = new Set();
+
+async function callNext(setor, btnElement, opts = {}) {
+  if (_callNextInFlight.has(setor)) return false;
+
   // O clique em "Chamar Próximo" já destrava o áudio do navegador caso ainda estivesse bloqueado
   if (typeof unlockAudio === 'function' && !audioUnlocked) {
     unlockAudio(true);
@@ -2695,18 +2738,29 @@ async function callNext(setor, btnElement) {
     _pendingUserCallSpeakUntil = Date.now() + 8000;
   }
 
+  _callNextInFlight.add(setor);
+  const cfg = SECTOR_CONFIG[setor];
+  const lockedBtns = [];
+  const seenBtns = new Set();
   if (btnElement) {
+    seenBtns.add(btnElement);
+    lockedBtns.push({ el: btnElement, html: btnElement.innerHTML });
     btnElement.disabled = true;
-    const originalText = btnElement.innerHTML;
     btnElement.innerHTML = '⏳ Chamando...';
-    setTimeout(() => {
-      btnElement.disabled = false;
-      btnElement.innerHTML = originalText;
-    }, 2500);
+  }
+  if (!opts?.multiBatch && cfg?.key && typeof document.querySelectorAll === 'function') {
+    const heroBtns = document.querySelectorAll(`#screen-${cfg.key} .btn-call-hero`);
+    if (heroBtns && typeof heroBtns.forEach === 'function') {
+      heroBtns.forEach(b => {
+        if (!b || seenBtns.has(b)) return;
+        seenBtns.add(b);
+        lockedBtns.push({ el: b, html: null });
+        b.disabled = true;
+      });
+    }
   }
 
   try {
-    const cfg = SECTOR_CONFIG[setor];
     let consultorio = null, profissional = null, medico = null;
     let filtro_profissional = null;
     if (cfg && cfg.key) {
@@ -2735,13 +2789,27 @@ async function callNext(setor, btnElement) {
     if (navigator.onLine === false) {
       atualizarStatusConexao('offline', 'Navegador sem internet');
       showToast('🔴 Sem internet! Verifique a conexão antes de chamar.', true);
-      return;
+      return false;
     }
-    const r = await fetch(`${API_URL}/call-next/${setor}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ medico, consultorio, profissional, filtro_profissional, filtro_etapa }) });
+    const clientCallId = opts?.clientCallId || (typeof gerarClientRequestId === 'function' ? gerarClientRequestId() : `call_${Date.now()}`);
+    const r = await fetch(`${API_URL}/call-next/${setor}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        medico,
+        consultorio,
+        profissional,
+        filtro_profissional,
+        filtro_etapa,
+        multi_batch: Boolean(opts && opts.multiBatch),
+        client_call_id: clientCallId
+      })
+    });
     if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.error || `HTTP ${r.status}`); }
     registrarSucessoRede();
     // Carrega imediatamente o histórico para disparar a fala na mesma hora!
     loadQueues(); loadCurrentCalling(); loadHistory();
+    return true;
   } catch (e) {
     if (isErroDeRede(e)) {
       registrarFalhaRede(e);
@@ -2749,28 +2817,61 @@ async function callNext(setor, btnElement) {
     } else {
       showToast(e.message || `Fila de ${setor} está vazia!`, true);
     }
+    return false;
+  } finally {
+    _callNextInFlight.delete(setor);
+    const cooldownMs = opts && typeof opts.cooldownMs === 'number' ? opts.cooldownMs : (opts && opts.multiBatch ? 0 : 400);
+    const restaurarBotoes = () => {
+      lockedBtns.forEach(({ el, html }) => {
+        el.disabled = false;
+        if (html !== null && html !== undefined) el.innerHTML = html;
+      });
+    };
+    if (cooldownMs > 0) setTimeout(restaurarBotoes, cooldownMs);
+    else restaurarBotoes();
   }
 }
 
 async function callNextMulti(setor, btnElement, count = 3) {
+  if (_callNextMultiInFlight.has(setor) || _callNextInFlight.has(setor)) return;
+  _callNextMultiInFlight.add(setor);
+
+  const cfg = SECTOR_CONFIG[setor];
+  const lockedBtns = [];
+  const seenBtns = new Set();
   if (btnElement) {
+    seenBtns.add(btnElement);
+    lockedBtns.push({ el: btnElement, html: btnElement.innerHTML });
     btnElement.disabled = true;
-    const originalText = btnElement.innerHTML;
     btnElement.innerHTML = '⏳ Chamando Múltiplos...';
-    setTimeout(() => {
-      btnElement.disabled = false;
-      btnElement.innerHTML = originalText;
-    }, 3500);
+  }
+  if (cfg?.key && typeof document.querySelectorAll === 'function') {
+    const heroBtns = document.querySelectorAll(`#screen-${cfg.key} .btn-call-hero`);
+    if (heroBtns && typeof heroBtns.forEach === 'function') {
+      heroBtns.forEach(b => {
+        if (!b || seenBtns.has(b)) return;
+        seenBtns.add(b);
+        lockedBtns.push({ el: b, html: null });
+        b.disabled = true;
+      });
+    }
   }
 
   try {
     for (let i = 0; i < count; i++) {
       // Pequeno atraso para dar tempo de enviar e o painel renderizar em ordem
       if (i > 0) await new Promise(r => setTimeout(r, 800));
-      await callNext(setor, null);
+      const ok = await callNext(setor, null, { multiBatch: true, cooldownMs: 0 });
+      if (!ok) break;
     }
   } catch (e) {
     console.error('Erro na chamada múltipla:', e);
+  } finally {
+    _callNextMultiInFlight.delete(setor);
+    lockedBtns.forEach(({ el, html }) => {
+      el.disabled = false;
+      if (html !== null && html !== undefined) el.innerHTML = html;
+    });
   }
 }
 
@@ -3005,8 +3106,19 @@ function speakAgain(setor, btnElement) {
   if (currentCalling[setor]) { const p = currentCalling[setor]; speakViaSynthesis(p.nome, setor, p.medico); } else showToast('Nenhum paciente sendo chamado!', true);
 }
 
-async function rechamarPacienteNaFila(id, nome, setor, medico) {
+const _rechamarInFlight = new Set();
+
+async function rechamarPacienteNaFila(id, nome, setor, medico, btnElement) {
+  const key = String(id);
+  if (_rechamarInFlight.has(key)) return;
+  _rechamarInFlight.add(key);
   unlockAudio(true);
+
+  const originalHtml = btnElement ? btnElement.innerHTML : null;
+  if (btnElement) {
+    btnElement.disabled = true;
+    btnElement.innerHTML = '⏳ Rechamando...';
+  }
   try {
     const res = await fetch(`${API_URL}/patients/${id}/rechamar`, {
       method: 'POST',
@@ -3022,6 +3134,12 @@ async function rechamarPacienteNaFila(id, nome, setor, medico) {
     await loadCurrentCalling();
   } catch (e) {
     showToast('Erro de conexão ao rechamar paciente.', true);
+  } finally {
+    _rechamarInFlight.delete(key);
+    if (btnElement) {
+      btnElement.disabled = false;
+      if (originalHtml !== null && originalHtml !== undefined) btnElement.innerHTML = originalHtml;
+    }
   }
 }
 
@@ -4296,7 +4414,7 @@ function renderBlocoAusentesFixados(ausentesFixados, setor, { compacto = false }
     const tempoTxt = formatarTempoAusente(p);
     const desistirBtn = `<button type="button" class="btn-danger btn-icon-compact" onclick="event.stopPropagation();removePatient(${p.id},'${safeNome}')" title="Marcar como Desistência" aria-label="Marcar desistência para ${escapeText(p.nome)}">🚶</button>`;
     const chamarBtn = !compacto
-      ? `<button type="button" class="btn-ausente-chamar" onclick="event.stopPropagation();rechamarPacienteNaFila(${p.id},'${safeNome}','${setor}','${safeMed}')" title="Paciente retornou — chamar imediatamente no Painel">✅ Voltou (Chamar)</button>`
+      ? `<button type="button" class="btn-ausente-chamar" onclick="event.stopPropagation();rechamarPacienteNaFila(${p.id},'${safeNome}','${setor}','${safeMed}',this)" title="Paciente retornou — chamar imediatamente no Painel">✅ Voltou (Chamar)</button>`
       : '';
     return `<div class="fila-ausente-item" data-id="${p.id}">
       <div class="fila-ausente-info">
@@ -4412,7 +4530,7 @@ function renderQueueItems(containerId, setor, filterProfissional) {
 
     const ausenteBtn = `<button type="button" class="btn-marcar-ausente" title="${p.status === 'chamado' ? 'Não respondeu à chamada — fixar em Ausentes até voltar' : 'Paciente precisou sair — fixar em Ausentes até voltar'}" onclick="event.stopPropagation();marcarAusenteTemporarioFila(${p.id},'${safeNome}')">⏸️ Ausente</button>`;
     const rechamarBtn = p.status === 'chamado'
-      ? `<button class="btn-call-next" style="padding:5px 10px;font-size:11.5px;border-radius:8px;background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;border:none;font-weight:800;cursor:pointer;" title="Rechamar paciente no Painel e Voz" onclick="event.stopPropagation();rechamarPacienteNaFila(${p.id},'${safeNome}','${setor}','${escapeText(p.medico || '').replace(/'/g, "\\'")}')">🔊 Rechamar</button>`
+      ? `<button class="btn-call-next" style="padding:5px 10px;font-size:11.5px;border-radius:8px;background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;border:none;font-weight:800;cursor:pointer;" title="Rechamar paciente no Painel e Voz" onclick="event.stopPropagation();rechamarPacienteNaFila(${p.id},'${safeNome}','${setor}','${escapeText(p.medico || '').replace(/'/g, "\\'")}',this)">🔊 Rechamar</button>`
       : '';
     const encaminharBtn = isManagerOrAdmin()
       ? `<button type="button" class="btn-transfer-sector" title="Encaminhar para outro setor" onclick="event.stopPropagation();openTransferModal(${p.id},'${safeNome}','${setor}')">↗️ Encaminhar</button>`
@@ -9177,6 +9295,8 @@ function abrirModalEncaminhar(id, nome) {
   document.getElementById('acol-escuta-modal').classList.add('show');
 }
 
+const _chamarAcolhimentoInFlight = new Set();
+
 async function chamarNoPainel(source, btn) {
   if (typeof unlockAudio === 'function' && !audioUnlocked) {
     unlockAudio(true);
@@ -9195,6 +9315,14 @@ async function chamarNoPainel(source, btn) {
   }
   
   const id = inputId.value;
+  const flightKey = `modal:${id}`;
+  if (_chamarAcolhimentoInFlight.has(flightKey)) return;
+  if (navigator.onLine === false) {
+    atualizarStatusConexao('offline', 'Navegador sem internet');
+    showToast('🔴 Sem internet! Verifique a conexão antes de chamar.', true);
+    return;
+  }
+
   const nome = infoEl ? infoEl.textContent.replace('👤 ', '') : 'Paciente';
   
   // Determinar destino para a voz e para o painel
@@ -9210,7 +9338,7 @@ async function chamarNoPainel(source, btn) {
     destino = profName ? `2ª Escuta - ${profName}` : '2ª Escuta';
   }
   
-  // Atualiza visualmente o botão (três pontinhos)
+  _chamarAcolhimentoInFlight.add(flightKey);
   let originalHtml = '';
   if (btn) {
     originalHtml = btn.innerHTML;
@@ -9218,11 +9346,6 @@ async function chamarNoPainel(source, btn) {
     btn.disabled = true;
   }
   
-  if (navigator.onLine === false) {
-    atualizarStatusConexao('offline', 'Navegador sem internet');
-    showToast('🔴 Sem internet! Verifique a conexão antes de chamar.', true);
-    return;
-  }
   try {
     const r = await fetch(`${API_URL}/acolhimento/${id}/chamar`, { 
       method: 'POST',
@@ -9241,11 +9364,10 @@ async function chamarNoPainel(source, btn) {
       showToast('Erro ao chamar no painel', true); 
     }
   } finally {
+    _chamarAcolhimentoInFlight.delete(flightKey);
     if (btn) {
-      setTimeout(() => {
-        btn.innerHTML = originalHtml;
-        btn.disabled = false;
-      }, 3000);
+      btn.innerHTML = originalHtml;
+      btn.disabled = false;
     }
   }
 }
@@ -10028,9 +10150,12 @@ function renderAcsEscutaScreen() {
 }
 
 async function chamarProximoParaAcs(acs, btn) {
+  const flightKey = `acs_next:${acs}`;
+  if (_chamarAcolhimentoInFlight.has(flightKey)) return;
   const recepcao = acolhimentoFluxo.recepcao || [];
   if (!recepcao.length) { showToast('Nenhum paciente aguardando na recepção!', true); return; }
   const proximo = recepcao[0];
+  _chamarAcolhimentoInFlight.add(flightKey);
   if (btn) { btn.disabled = true; btn.innerHTML = '⏳ Chamando...'; }
   try {
     const r = await fetch(`${API_URL}/acolhimento/${proximo.id}/iniciar-escuta`, {
@@ -10047,16 +10172,20 @@ async function chamarProximoParaAcs(acs, btn) {
     loadAcolhimentoFluxo();
   } catch(e) { showToast(e.message || 'Erro ao chamar paciente!', true); }
   finally {
-    if (btn) { setTimeout(() => { btn.disabled = false; btn.innerHTML = '📢 Chamar Próximo'; }, 3000); }
+    _chamarAcolhimentoInFlight.delete(flightKey);
+    if (btn) { btn.disabled = false; btn.innerHTML = '📢 Chamar Próximo'; }
   }
 }
 
 async function chamarAcsPaciente(id, nome, acs, btn) {
+  const flightKey = `acs_p:${id}`;
+  if (_chamarAcolhimentoInFlight.has(flightKey)) return;
   if (navigator.onLine === false) {
     atualizarStatusConexao('offline', 'Navegador sem internet');
     showToast('🔴 Sem internet! Verifique a conexão antes de chamar.', true);
     return;
   }
+  _chamarAcolhimentoInFlight.add(flightKey);
   if (btn) { btn.disabled = true; btn.innerHTML = '⏳...'; }
   try {
     const r = await fetch(`${API_URL}/acolhimento/${id}/chamar`, {
@@ -10075,7 +10204,10 @@ async function chamarAcsPaciente(id, nome, acs, btn) {
       showToast('Erro ao chamar no painel', true);
     }
   }
-  finally { if (btn) setTimeout(() => { btn.disabled = false; btn.innerHTML = '🔊 Chamar'; }, 2500); }
+  finally {
+    _chamarAcolhimentoInFlight.delete(flightKey);
+    if (btn) { btn.disabled = false; btn.innerHTML = '🔊 Chamar'; }
+  }
 }
 
 function abrirModalEncaminharAcs(id, nome) {
@@ -10268,6 +10400,8 @@ function renderSegundaEscutaScreen() {
 }
 
 async function chamarSegundaEscutaPaciente(id, nome, prof, btn) {
+  const flightKey = `seg_p:${id}`;
+  if (_chamarAcolhimentoInFlight.has(flightKey)) return;
   if (navigator.onLine === false) {
     atualizarStatusConexao('offline', 'Navegador sem internet');
     showToast('🔴 Sem internet! Verifique a conexão antes de chamar.', true);
@@ -10279,6 +10413,7 @@ async function chamarSegundaEscutaPaciente(id, nome, prof, btn) {
   if (lastSpokenCallId === null) {
     _pendingUserCallSpeakUntil = Date.now() + 8000;
   }
+  _chamarAcolhimentoInFlight.add(flightKey);
   if (btn) { btn.disabled = true; btn.innerHTML = '⏳...'; }
   try {
     const profLimpo = (prof || '').trim();
@@ -10301,7 +10436,10 @@ async function chamarSegundaEscutaPaciente(id, nome, prof, btn) {
       showToast('Erro ao chamar no painel', true);
     }
   }
-  finally { if (btn) setTimeout(() => { btn.disabled = false; btn.innerHTML = '🔊 Chamar'; }, 2500); }
+  finally {
+    _chamarAcolhimentoInFlight.delete(flightKey);
+    if (btn) { btn.disabled = false; btn.innerHTML = '🔊 Chamar'; }
+  }
 }
 
 // ====== INIT ======
@@ -13025,7 +13163,12 @@ async function retornarAusenteParaFila(id, nome) {
 }
 
 // --- 5) CHECK-IN EM 1 CLIQUE DOS AGENDAMENTOS ---
+const _checkinAgendamentoInFlight = new Set();
+
 async function enviarAgendamentoParaFila(agendamentoId, nome, btn) {
+  const key = String(agendamentoId);
+  if (_checkinAgendamentoInFlight.has(key)) return;
+  _checkinAgendamentoInFlight.add(key);
   if (btn) { btn.disabled = true; btn.textContent = '⏳ Enviando...'; }
   try {
     const r = await fetch(`${API_URL}/agendamentos/${encodeURIComponent(agendamentoId)}/enviar-fila`, {
@@ -13045,6 +13188,8 @@ async function enviarAgendamentoParaFila(agendamentoId, nome, btn) {
   } catch (err) {
     showToast(err.message || 'Erro ao fazer check-in!', true);
     if (btn) { btn.disabled = false; btn.textContent = '🏥 Enviar p/ Fila'; }
+  } finally {
+    _checkinAgendamentoInFlight.delete(key);
   }
 }
 

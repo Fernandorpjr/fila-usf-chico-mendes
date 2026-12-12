@@ -2164,8 +2164,11 @@ app.get('/api/relatorio-diario', async (req, res) => {
 
 // Add patient
 app.post('/api/patients', async (req, res) => {
+  const client = await pool.connect();
+  let clientReleased = false;
+  let inTx = false;
   try {
-    await garantirColunasEscuta(pool);
+    await garantirColunasEscuta(client);
     const {
       nome,
       setor,
@@ -2196,16 +2199,6 @@ app.post('/api/patients', async (req, res) => {
     }
     const clientReqId = client_request_id ? String(client_request_id).trim().slice(0, 64) : null;
 
-    if (clientReqId) {
-      const dupRes = await pool.query(
-        'SELECT * FROM patients WHERE client_request_id = $1 LIMIT 1',
-        [clientReqId]
-      );
-      if (dupRes.rows.length > 0) {
-        return res.status(200).json({ ...dupRes.rows[0], idempotent: true });
-      }
-    }
-
     const examesColetaNorm = normalizarPayloadExamesColeta(exames_coleta);
 
     const calc = calcularNivelPrioridade(idade, prioridade, tipo_prioridade, condicoes_especiais);
@@ -2224,14 +2217,59 @@ app.post('/api/patients', async (req, res) => {
     let horarioMarcadoFinal = SETORES_HORARIO_MARCADO.includes(setor) ? normalizarHorarioMarcado(horario_marcado) : null;
 
     const horario = new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
+    const profFinal = profissional ? String(profissional).trim().slice(0, 80) : null;
+    const etapaFinal = etapa_fluxo || 'recepcao';
     const equipeFinal = equipe_paciente ? String(equipe_paciente).trim().slice(0, 80) : null;
     const motivoEscuta1Final = motivo_primeira_escuta
       ? String(motivo_primeira_escuta).trim().slice(0, 500)
       : (queixa ? String(queixa).trim().slice(0, 500) : null);
 
+    await client.query('BEGIN');
+    inTx = true;
+
+    const dedupLockKey = `${nomeLimpo.toLowerCase()}|${setor}|${(profFinal || '').toLowerCase()}|${etapaFinal}`;
+    await client.query(
+      `SELECT pg_advisory_xact_lock(hashtext('add_patient_dedup'), hashtext($1))`,
+      [dedupLockKey]
+    );
+
+    if (clientReqId) {
+      const dupRes = await client.query(
+        'SELECT * FROM patients WHERE client_request_id = $1 LIMIT 1',
+        [clientReqId]
+      );
+      if (dupRes.rows.length > 0) {
+        await client.query('ROLLBACK');
+        inTx = false;
+        return res.status(200).json({ ...dupRes.rows[0], idempotent: true });
+      }
+    }
+
+    const recentDupRes = await client.query(
+      `SELECT * FROM patients
+       WHERE setor = $1
+         AND LOWER(TRIM(nome)) = LOWER($2)
+         AND COALESCE(profissional, '') = COALESCE($3, '')
+         AND COALESCE(etapa_fluxo, 'recepcao') = $4
+         AND status IN ('aguardando', 'chamado')
+         AND created_at >= NOW() - INTERVAL '10 seconds'
+       ORDER BY id DESC
+       LIMIT 1`,
+      [setor, nomeLimpo, profFinal, etapaFinal]
+    );
+    if (recentDupRes.rows.length > 0) {
+      await client.query('ROLLBACK');
+      inTx = false;
+      return res.status(200).json({
+        ...recentDupRes.rows[0],
+        idempotent: true,
+        duplicate_prevented: true
+      });
+    }
+
     let result;
     try {
-      result = await pool.query(
+      result = await client.query(
         `INSERT INTO patients (
            nome, setor, horario, status, prioridade, tipo_prioridade, tipo_atendimento,
            profissional, condicoes_especiais, etapa_fluxo, idade, nivel_prioridade,
@@ -2248,16 +2286,16 @@ app.post('/api/patients', async (req, res) => {
           prioridadeFinal,
           tipoPrioridadeFinal,
           tipo_atendimento ? String(tipo_atendimento).trim().slice(0, 60) : null,
-          profissional ? String(profissional).trim().slice(0, 80) : null,
+          profFinal,
           condicoes_especiais ? String(condicoes_especiais).trim().slice(0, 200) : null,
-          etapa_fluxo || 'recepcao',
+          etapaFinal,
           calc.idade,
           nivelFinal,
           equipeFinal,
           motivoEscuta1Final,
           motivoEscuta1Final,
           setor,
-          profissional ? String(profissional).trim().slice(0, 80) : null,
+          profFinal,
           horarioMarcadoFinal,
           ordemPrioridadeOdontoFinal,
           examesColetaNorm ? JSON.stringify(examesColetaNorm) : null,
@@ -2266,6 +2304,8 @@ app.post('/api/patients', async (req, res) => {
       );
     } catch (insErr) {
       if (insErr && insErr.code === '23505' && clientReqId) {
+        await client.query('ROLLBACK');
+        inTx = false;
         const dupAfter = await pool.query('SELECT * FROM patients WHERE client_request_id = $1 LIMIT 1', [clientReqId]);
         if (dupAfter.rows.length > 0) {
           return res.status(200).json({ ...dupAfter.rows[0], idempotent: true });
@@ -2275,7 +2315,12 @@ app.post('/api/patients', async (req, res) => {
     }
 
     const novoPaciente = result.rows[0];
-    await reordenarFilaSetor(pool, setor);
+    await reordenarFilaSetor(client, setor);
+    await client.query('COMMIT');
+    inTx = false;
+    client.release();
+    clientReleased = true;
+
     novoPaciente.busca_ativa_detalhes = [];
     novoPaciente.previa_receita = null;
     if (req.body?.previa_receita && typeof req.body.previa_receita === 'object') {
@@ -2290,7 +2335,16 @@ app.post('/api/patients', async (req, res) => {
 
     res.status(201).json(novoPaciente);
   } catch (error) {
+    if (inTx) {
+      await client.query('ROLLBACK').catch(() => {});
+      inTx = false;
+    }
     res.status(500).json({ error: error.message });
+  } finally {
+    if (!clientReleased) {
+      client.release();
+      clientReleased = true;
+    }
   }
 });
 
@@ -2342,15 +2396,90 @@ app.get('/api/patients/:id/status', async (req, res) => {
   }
 });
 
+const _recentCallNextByReqId = new Map();
+function limparCacheCallNextReqId() {
+  const agora = Date.now();
+  for (const [k, v] of _recentCallNextByReqId.entries()) {
+    if (!v || (agora - v.ts) > 60000) _recentCallNextByReqId.delete(k);
+  }
+  while (_recentCallNextByReqId.size > 300) {
+    const firstKey = _recentCallNextByReqId.keys().next().value;
+    if (!firstKey) break;
+    _recentCallNextByReqId.delete(firstKey);
+  }
+}
+
 // Call next patient (Algoritmo Parte A: Regras a, b, c, d com anti-starvation e alternância)
 app.post('/api/call-next/:setor', async (req, res) => {
   const client = await pool.connect();
   try {
     await garantirColunasEscuta(client);
     const { setor } = req.params;
-    const { medico, consultorio, profissional, filtro_profissional, filtro_etapa } = req.body || {};
+    const {
+      medico,
+      consultorio,
+      profissional,
+      filtro_profissional,
+      filtro_etapa,
+      multi_batch,
+      client_call_id
+    } = req.body || {};
+
+    const consultorioFinal = setor === 'Odontologia' ? 'Odontológico' : (consultorio || null);
+    let profissionalFinal = profissional || null;
+    if (!profissionalFinal) {
+      if (setor === 'Odontologia') profissionalFinal = 'Dra. Juliana Cavalcante';
+      else if (setor && setor.toLowerCase().includes('regula')) profissionalFinal = 'Vivi';
+      else if (setor && setor.toLowerCase().includes('farm')) profissionalFinal = 'Leandra';
+    }
+    const medicoFinal = setor === 'Odontologia'
+      ? `Consultório Odontológico - ${profissionalFinal}`
+      : (medico || null);
+    const etapaFiltroFinal = (setor === 'Acolhimento' && filtro_etapa) ? String(filtro_etapa).trim() : null;
+    const isMultiBatch = Boolean(multi_batch);
+    const clientCallIdLimpo = client_call_id ? String(client_call_id).trim().slice(0, 80) : '';
 
     await client.query('BEGIN');
+
+    // Serializa chamadas concorrentes do mesmo profissional/chamador sem bloquear colegas do mesmo setor
+    const callerIdentity = profissionalFinal || consultorioFinal || etapaFiltroFinal || medicoFinal || 'geral';
+    const callerLockKey = `${setor}::${callerIdentity}`;
+    await client.query(
+      `SELECT pg_advisory_xact_lock(hashtext('call_next_caller'), hashtext($1))`,
+      [callerLockKey]
+    );
+
+    limparCacheCallNextReqId();
+    if (clientCallIdLimpo && _recentCallNextByReqId.has(clientCallIdLimpo)) {
+      const cachedCall = _recentCallNextByReqId.get(clientCallIdLimpo);
+      await client.query('ROLLBACK');
+      return res.json({ ...cachedCall.patient, idempotent: true, duplicate_call_prevented: true });
+    }
+
+    if (!isMultiBatch) {
+      let recentCallWhere = `setor = $1 AND status = 'chamado' AND chamado_em >= NOW() - INTERVAL '2500 milliseconds'`;
+      const recentCallParams = [setor];
+      if (profissionalFinal) {
+        recentCallParams.push(profissionalFinal);
+        recentCallWhere += ` AND (profissional = $2 OR profissional IS NULL OR profissional = '')`;
+      } else if (consultorioFinal) {
+        recentCallParams.push(consultorioFinal);
+        recentCallWhere += ` AND (consultorio = $2 OR consultorio IS NULL OR consultorio = '')`;
+      } else if (etapaFiltroFinal) {
+        recentCallParams.push(etapaFiltroFinal);
+        recentCallWhere += ` AND (etapa_fluxo = $2 OR etapa_fluxo IS NULL OR etapa_fluxo = '')`;
+      }
+      const recentCallRes = await client.query(
+        `SELECT * FROM patients WHERE ${recentCallWhere} ORDER BY chamado_em DESC, id DESC LIMIT 1`,
+        recentCallParams
+      );
+      if (recentCallRes.rows.length > 0) {
+        const jaChamado = recentCallRes.rows[0];
+        await client.query('ROLLBACK');
+        await anexarBuscaAtivaDetalhes([jaChamado], pool);
+        return res.json({ ...jaChamado, idempotent: true, duplicate_call_prevented: true });
+      }
+    }
 
     let baseWhere = `setor = $1 AND status = 'aguardando' AND COALESCE(ausente_temporario, false) = false`;
     const baseParams = [setor];
@@ -2498,17 +2627,6 @@ app.post('/api/call-next/:setor', async (req, res) => {
 
     const next = chosenPatient;
 
-    let consultorioFinal = setor === 'Odontologia' ? 'Odontológico' : (consultorio || null);
-    let profissionalFinal = profissional || null;
-    if (!profissionalFinal) {
-      if (setor === 'Odontologia') profissionalFinal = 'Dra. Juliana Cavalcante';
-      else if (setor && setor.toLowerCase().includes('regula')) profissionalFinal = 'Vivi';
-      else if (setor && setor.toLowerCase().includes('farm')) profissionalFinal = 'Leandra';
-    }
-    const medicoFinal = setor === 'Odontologia'
-      ? `Consultório Odontológico - ${profissionalFinal}`
-      : (medico || null);
-
     // Update patient status and assign medico/consultorio/profissional (limpa sort_order e ausente_temporario ao ser chamado)
     await client.query(
       `UPDATE patients
@@ -2526,9 +2644,9 @@ app.post('/api/call-next/:setor', async (req, res) => {
       [next.id, medicoFinal, consultorioFinal, profissionalFinal]
     );
 
-    // Encerra o paciente em atendimento anterior (mesmo profissional quando informado) e calcula a duração real do atendimento
+    // Encerra o paciente em atendimento anterior apenas do mesmo profissional/consultório/etapa (nunca atropela colega do mesmo setor e não deixa Acolhimento preso)
     let closedRes;
-    if (profissionalFinal && SETORES_HORARIO_MARCADO.includes(setor)) {
+    if (profissionalFinal) {
       closedRes = await client.query(
         `UPDATE patients
          SET status = 'atendido',
@@ -2538,6 +2656,28 @@ app.post('/api/call-next/:setor', async (req, res) => {
            AND (profissional = $3 OR profissional IS NULL OR profissional = '')
          RETURNING id`,
         [setor, next.id, profissionalFinal]
+      );
+    } else if (consultorioFinal) {
+      closedRes = await client.query(
+        `UPDATE patients
+         SET status = 'atendido',
+             finalizado_em = CURRENT_TIMESTAMP,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE setor = $1 AND status = 'chamado' AND id != $2
+           AND (consultorio = $3 OR consultorio IS NULL OR consultorio = '')
+         RETURNING id`,
+        [setor, next.id, consultorioFinal]
+      );
+    } else if (etapaFiltroFinal) {
+      closedRes = await client.query(
+        `UPDATE patients
+         SET status = 'atendido',
+             finalizado_em = CURRENT_TIMESTAMP,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE setor = $1 AND status = 'chamado' AND id != $2
+           AND (etapa_fluxo = $3 OR etapa_fluxo IS NULL OR etapa_fluxo = '')
+         RETURNING id`,
+        [setor, next.id, etapaFiltroFinal]
       );
     } else {
       closedRes = await client.query(
@@ -2592,6 +2732,10 @@ app.post('/api/call-next/:setor', async (req, res) => {
     const nextPatient = updatedResult.rows[0];
     nextPatient.regra_aplicada = regraAplicada;
 
+    if (clientCallIdLimpo) {
+      _recentCallNextByReqId.set(clientCallIdLimpo, { ts: Date.now(), patient: nextPatient });
+    }
+
     // Emite atualização imediata
     io.emit('queueUpdate');
 
@@ -2620,6 +2764,13 @@ app.post('/api/patients/:id/rechamar', async (req, res) => {
       return res.status(404).json({ error: 'Paciente não encontrado' });
     }
     const p = pRes.rows[0];
+    const recentDup = await pool.query(
+      `SELECT id FROM call_history WHERE patient_id = $1 AND created_at >= NOW() - INTERVAL '2 seconds' LIMIT 1`,
+      [id]
+    );
+    if (recentDup.rows.length > 0) {
+      return res.json({ success: true, patient: p, idempotent: true });
+    }
     await pool.query(
       `UPDATE patients
        SET status = CASE WHEN status = 'aguardando' AND COALESCE(ausente_temporario, false) = true THEN 'chamado' ELSE status END,
@@ -6976,6 +7127,13 @@ app.post('/api/acolhimento/:id/chamar', async (req, res) => {
     const result = await pool.query('SELECT * FROM patients WHERE id = $1', [id]);
     if (result.rows.length === 0) return res.status(404).json({ error: 'Paciente não encontrado' });
     const patient = result.rows[0];
+    const recentDup = await pool.query(
+      `SELECT id FROM call_history WHERE patient_id = $1 AND setor = 'Acolhimento' AND created_at >= NOW() - INTERVAL '2 seconds' LIMIT 1`,
+      [id]
+    );
+    if (recentDup.rows.length > 0) {
+      return res.json({ message: 'Chamado disparado', idempotent: true });
+    }
     
     let destinoLimpo = (destino || '2ª Escuta').trim();
     if (/sem designa|se dirija/i.test(destinoLimpo)) {
