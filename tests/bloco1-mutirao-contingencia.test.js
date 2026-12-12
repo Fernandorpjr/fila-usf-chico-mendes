@@ -320,3 +320,144 @@ test('Contingência Offline: ofusca espelho local, remove dados clínicos (LGPD)
   assert.equal(indexHtml.includes('imprimirFolhaContingenciaFila()'), true);
   assert.equal(indexHtml.includes('id="contingencia-offline-badge"'), true);
 });
+
+test('Fase 1 (#11): sincronizarFilaOfflinePendente preserva cadastro offline em HTTP 400, evita loop automático e restaura na Recepção', async () => {
+  const slice = extractSlice(
+    appSrc,
+    '// --- Contingência Offline LGPD',
+    'function limparEspelhoContingenciaLogout('
+  ) + '\n' + extractSlice(
+    appSrc,
+    'function encontrarIndiceOutbox(',
+    'function removerItemOutboxOffline('
+  );
+
+  const localStore = new Map();
+  const sessStore = new Map();
+  const elements = {
+    'input-nome': { value: '', focus() {} },
+    'input-idade': { value: '' },
+    'input-setor': { value: '' },
+    'input-tipo-atendimento': { value: '' },
+    'input-profissional': { value: '' },
+    'input-prioridade': { value: 'geral' },
+    'input-tipo-prioridade': { value: '' },
+    'input-equipe-paciente': { value: '' },
+    'input-motivo-primeira-escuta': { value: '' },
+    'input-horario-marcado': { value: '' },
+    'contingencia-offline-badge': { textContent: '', style: { display: 'none', background: '' }, title: '' }
+  };
+  const toasts = [];
+  const fetchCalls = [];
+  let loadQueuesCount = 0;
+
+  const ctx = {
+    API_URL: '/api',
+    navigator: { onLine: true },
+    document: { getElementById: (id) => elements[id] || null },
+    SETORES: ['Médico', 'Enfermagem'],
+    queues: { 'Médico': [], 'Enfermagem': [] },
+    acolhimentoFluxo: { recepcao: [], primeira_escuta: [], segunda_escuta: [] },
+    currentCalling: {},
+    localStorage: {
+      getItem: k => (localStore.has(k) ? localStore.get(k) : null),
+      setItem: (k, v) => localStore.set(k, String(v)),
+      removeItem: k => localStore.delete(k)
+    },
+    sessionStorage: {
+      getItem: k => (sessStore.has(k) ? sessStore.get(k) : null),
+      setItem: (k, v) => sessStore.set(k, String(v)),
+      removeItem: k => sessStore.delete(k)
+    },
+    getDataHojeRecife: () => '2026-12-12',
+    escapeText: (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'),
+    updateAll: () => {},
+    renderAcolhimentoFluxo: () => {},
+    toggleTipoAtendimento: () => {},
+    togglePrioridadeDetalhes: () => {},
+    setCondicoesCheckboxes: () => {},
+    fecharModalContingenciaOffline: () => {},
+    showScreen: () => {},
+    loadQueues: async () => { loadQueuesCount++; },
+    showToast: (msg, err) => toasts.push({ msg, err: Boolean(err) }),
+    fetch: async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      fetchCalls.push(body);
+      if (body.client_request_id === 'req_invalido_400') {
+        return {
+          ok: false,
+          status: 400,
+          json: async () => ({ error: 'Idade inválida no servidor' })
+        };
+      }
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({ id: 99, ...body })
+      };
+    },
+    TextEncoder,
+    TextDecoder,
+    btoa: (str) => Buffer.from(str, 'binary').toString('base64'),
+    atob: (b64) => Buffer.from(b64, 'base64').toString('binary'),
+    Date,
+    Math
+  };
+  vm.runInNewContext(slice, ctx);
+
+  ctx.enfileirarPacienteOffline({
+    nome: 'Paciente Com Erro 400',
+    setor: 'Médico',
+    profissional: 'Dr. Israel Christian',
+    prioridade: 'geral',
+    idade: 150,
+    motivo_primeira_escuta: 'Dor lombar',
+    client_request_id: 'req_invalido_400'
+  }, 'Médico');
+  ctx.enfileirarPacienteOffline({
+    nome: 'Paciente Válido Offline',
+    setor: 'Enfermagem',
+    profissional: 'Mariana Vaz',
+    prioridade: 'geral',
+    client_request_id: 'req_valido_201'
+  }, 'Enfermagem');
+
+  // 1. Primeira sincronização automática: válido sobe e inválido fica salvo com erroValidacao (nunca descartado!)
+  const res1 = await ctx.sincronizarFilaOfflinePendente(false);
+  assert.equal(res1.synced, 1);
+  assert.equal(res1.rejected, 1);
+  assert.equal(res1.remaining, 1);
+  assert.equal(loadQueuesCount, 1);
+
+  const restantes1 = ctx.lerOutboxOffline();
+  assert.equal(restantes1.length, 1);
+  assert.equal(restantes1[0].payload.client_request_id, 'req_invalido_400');
+  assert.equal(restantes1[0].erroValidacao, true);
+  assert.equal(restantes1[0].ultimoStatusHttp, 400);
+  assert.equal(restantes1[0].ultimoErro, 'Idade inválida no servidor');
+  assert.equal(elements['contingencia-offline-badge'].textContent, '1!');
+  assert.equal(elements['contingencia-offline-badge'].style.background, '#dc2626');
+  assert.equal(toasts.some(t => t.err && t.msg.includes('recusado(s)')), true);
+
+  // 2. Segunda sincronização automática NÃO reenvia item já recusado (evita loop contra o servidor)
+  const callsBeforeAuto = fetchCalls.length;
+  const res2 = await ctx.sincronizarFilaOfflinePendente(false);
+  assert.equal(fetchCalls.length, callsBeforeAuto);
+  assert.equal(res2.skippedValidation, 1);
+  assert.equal(res2.remaining, 1);
+
+  // 3. Sincronização manual tenta novamente quando o operador clicar no botão
+  const res3 = await ctx.sincronizarFilaOfflinePendente(true);
+  assert.equal(fetchCalls.length, callsBeforeAuto + 1);
+  assert.equal(res3.rejected, 1);
+  assert.equal(ctx.lerOutboxOffline().length, 1);
+
+  // 4. Restaurar na Recepção carrega os campos para correção e só então remove da fila offline
+  const okRestore = ctx.restaurarItemOutboxNaRecepcao('req_invalido_400', 0);
+  assert.equal(okRestore, true);
+  assert.equal(elements['input-nome'].value, 'Paciente Com Erro 400');
+  assert.equal(elements['input-setor'].value, 'Médico');
+  assert.equal(elements['input-idade'].value, '150');
+  assert.equal(elements['input-motivo-primeira-escuta'].value, 'Dor lombar');
+  assert.equal(ctx.lerOutboxOffline().length, 0);
+});
