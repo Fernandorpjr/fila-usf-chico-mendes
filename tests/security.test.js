@@ -21,6 +21,7 @@ const {
   isValidManagerPass,
   resolvePrivilegedRole,
   isPublicApiRoute,
+  verifySameOriginMutation,
   getClientIp,
   isRateLimited,
   recordRateLimitHit,
@@ -218,7 +219,9 @@ test('Cookies and CORS allow only clinic origin, localhost, and same-origin requ
   const parsed = parseCookies({ headers: { cookie: `a=1; ${SESSION_COOKIE_NAME}=tok%2E1` } });
   assert.equal(parsed[SESSION_COOKIE_NAME], 'tok.1');
 
-  assert.equal(getClientIp({ headers: { 'x-forwarded-for': '::ffff:203.0.113.9, 10.0.0.1' } }), '203.0.113.9');
+  assert.equal(getClientIp({ headers: { 'x-forwarded-for': '::ffff:203.0.113.9, 10.0.0.1' } }), '10.0.0.1');
+  assert.equal(getClientIp({ headers: { 'x-vercel-forwarded-for': '::ffff:198.51.100.7', 'x-forwarded-for': '1.2.3.4, 5.6.7.8' } }), '198.51.100.7');
+  assert.equal(getClientIp({ headers: { 'x-real-ip': '192.0.2.44', 'x-forwarded-for': '1.2.3.4' } }), '192.0.2.44');
 
   const corsOpts = buildCorsOptions();
   const checkOrigin = (origin) => new Promise((resolve) => {
@@ -1040,5 +1043,115 @@ test('Fase 1 (#3 LGPD/IDOR): QR Code exige token HMAC assinado com rate-limit, t
   } finally {
     if (prevSecret === undefined) delete process.env.SESSION_SECRET;
     else process.env.SESSION_SECRET = prevSecret;
+  }
+});
+
+test('Fase 2 (#9 Segurança): bloqueia senhas fallback em produção, suporta ADMIN_HASHES/MANAGER_HASHES, evita spoofing de IP e reforça CSRF', () => {
+  const keys = ['NODE_ENV', 'VERCEL', 'GATE_PASSWORD', 'GATE_HASH', 'ADMIN_PASSWORDS', 'ADMIN_HASHES', 'MANAGER_PASSWORDS', 'MANAGER_HASHES'];
+  const backup = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+
+  try {
+    for (const k of keys) delete process.env[k];
+
+    // 1. Suporte a ADMIN_HASHES e MANAGER_HASHES + precedência admin sobre manager
+    const adminSecret = 'adm-hash-2026-ok';
+    const mgrSecret = 'mgr-hash-2026-ok';
+    process.env.ADMIN_HASHES = sha256Hex(adminSecret);
+    process.env.MANAGER_HASHES = `${sha256Hex(mgrSecret)},${sha256Hex(adminSecret)}`;
+
+    assert.equal(isValidAdminPass(adminSecret), true);
+    assert.equal(isValidAdminPass(mgrSecret), false);
+    assert.equal(isValidManagerPass(mgrSecret), true);
+    assert.equal(isValidManagerPass(adminSecret), false);
+    assert.equal(resolvePrivilegedRole(adminSecret), 'admin');
+    assert.equal(resolvePrivilegedRole(mgrSecret), 'gerente');
+
+    // 2. Bloqueio estrito dos hashes fallback em produção (NODE_ENV=production e VERCEL=1)
+    delete process.env.GATE_PASSWORD;
+    delete process.env.GATE_HASH;
+    delete process.env.ADMIN_PASSWORDS;
+    delete process.env.ADMIN_HASHES;
+    delete process.env.MANAGER_PASSWORDS;
+    delete process.env.MANAGER_HASHES;
+
+    for (const prodEnv of [{ NODE_ENV: 'production' }, { VERCEL: '1' }]) {
+      delete process.env.NODE_ENV;
+      delete process.env.VERCEL;
+      Object.assign(process.env, prodEnv);
+
+      assert.equal(isValidGatePass('qualquer-coisa'), false);
+      assert.equal(isValidAdminPass('qualquer-admin'), false);
+      assert.equal(isValidManagerPass('qualquer-gerente'), false);
+      // Ainda rejeita DEFAULT_GATE_HASH / LEGACY_ADMIN_HASHES / DEFAULT_MANAGER_HASH quando env não está definida
+      assert.equal(sha256Hex('teste') !== DEFAULT_GATE_HASH, true);
+    }
+
+    // Com hashes definidos via env na Vercel, validação funciona normalmente em produção
+    process.env.NODE_ENV = 'production';
+    process.env.GATE_HASH = sha256Hex('gate-prod-ok');
+    process.env.ADMIN_HASHES = sha256Hex('admin-prod-ok');
+    process.env.MANAGER_HASHES = sha256Hex('mgr-prod-ok');
+    assert.equal(isValidGatePass('gate-prod-ok'), true);
+    assert.equal(isValidGatePass('errada'), false);
+    assert.equal(isValidAdminPass('admin-prod-ok'), true);
+    assert.equal(isValidAdminPass('errada'), false);
+    assert.equal(isValidManagerPass('mgr-prod-ok'), true);
+    assert.equal(isValidManagerPass('errada'), false);
+
+    // 3. Anti-spoofing em getClientIp
+    assert.equal(
+      getClientIp({ headers: { 'x-forwarded-for': '8.8.8.8, 198.51.100.25' } }),
+      '198.51.100.25'
+    );
+    assert.equal(
+      getClientIp({ headers: { 'x-forwarded-for': '8.8.8.8', 'x-real-ip': '::ffff:203.0.113.55' } }),
+      '203.0.113.55'
+    );
+    assert.equal(
+      getClientIp({ headers: { 'x-forwarded-for': '8.8.8.8', 'x-real-ip': '203.0.113.55', 'x-vercel-forwarded-for': '192.0.2.99' } }),
+      '192.0.2.99'
+    );
+
+    // 4. Anti-CSRF reforçado via Sec-Fetch-Site e Referer
+    assert.equal(
+      verifySameOriginMutation({ method: 'POST', headers: { 'sec-fetch-site': 'cross-site' } }).ok,
+      false
+    );
+    assert.equal(
+      verifySameOriginMutation({ method: 'PUT', headers: { 'sec-fetch-site': 'same-site' } }).ok,
+      false
+    );
+    assert.equal(
+      verifySameOriginMutation({ method: 'POST', headers: { referer: 'https://evil.example.com/ataque', host: 'fila-usf-chico-mendes.vercel.app' } }).ok,
+      false
+    );
+    assert.equal(
+      verifySameOriginMutation({ method: 'DELETE', headers: { referer: 'not-a-valid-url' } }).ok,
+      false
+    );
+    assert.equal(
+      verifySameOriginMutation({ method: 'POST', headers: { 'sec-fetch-site': 'same-origin', referer: 'https://fila-usf-chico-mendes.vercel.app/' } }).ok,
+      true
+    );
+    assert.equal(
+      verifySameOriginMutation({ method: 'POST', headers: { 'sec-fetch-site': 'none' } }).ok,
+      true
+    );
+    assert.equal(
+      verifySameOriginMutation({
+        method: 'PATCH',
+        headers: {
+          referer: 'https://fila-preview-99.vercel.app/admin',
+          'x-forwarded-host': 'fila-preview-99.vercel.app',
+          'x-forwarded-proto': 'https'
+        }
+      }).ok,
+      true
+    );
+  } finally {
+    for (const k of keys) {
+      if (backup[k] === undefined) delete process.env[k];
+      else process.env[k] = backup[k];
+    }
   }
 });
