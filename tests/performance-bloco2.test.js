@@ -486,3 +486,17 @@ test('Fase 3 (#13 Multi-Consultório na TV): backend retorna chamandoAtivos por 
   assert.equal(indexHtml.includes('.painel-sim-card'), true);
   assert.equal(indexHtml.includes('.painel-screen.painel-alto-contraste .painel-sim-card'), true);
 });
+
+test('Fase 4 (Item 1 Limpeza): ws declarado explicitamente no package.json, socket.io removido e voz/WebSocket preservados', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.ok(pkg.dependencies && typeof pkg.dependencies.ws === 'string' && pkg.dependencies.ws.length > 0);
+  assert.equal(Object.prototype.hasOwnProperty.call(pkg.dependencies, 'socket.io'), false);
+
+  const wsLib = require('ws');
+  const gttsLib = require('google-tts-api');
+  assert.equal(typeof wsLib, 'function');
+  assert.equal(typeof gttsLib.getAudioBase64, 'function');
+
+  assert.equal(serverSrc.includes("require('ws')"), true);
+  assert.equal(serverSrc.includes("require('socket.io')"), false);
+});
