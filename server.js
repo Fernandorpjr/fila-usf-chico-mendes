@@ -75,6 +75,25 @@ warnIfWeakSessionSecret();
 
 const SQL_HOJE_RECIFE_RANGE = `(created_at >= (date_trunc('day', NOW() AT TIME ZONE 'America/Recife') AT TIME ZONE 'America/Recife') AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'America/Recife') + INTERVAL '1 day') AT TIME ZONE 'America/Recife'))`;
 
+function sqlHojeRecifeRange(col = 'created_at') {
+  return `(${col} >= (date_trunc('day', NOW() AT TIME ZONE 'America/Recife') AT TIME ZONE 'America/Recife') AND ${col} < ((date_trunc('day', NOW() AT TIME ZONE 'America/Recife') + INTERVAL '1 day') AT TIME ZONE 'America/Recife'))`;
+}
+
+function sqlDiaRecifeRange(col = 'created_at', dateExpr = '$1::date') {
+  return `(${col} >= ((${dateExpr})::timestamp AT TIME ZONE 'America/Recife') AND ${col} < (((${dateExpr}) + INTERVAL '1 day')::timestamp AT TIME ZONE 'America/Recife'))`;
+}
+
+function sqlTurnoDiaRecifeRange(col = 'created_at', turno = 'manha', dateExpr = '$1::date') {
+  if (turno === 'tarde') {
+    return `(${col} >= (((${dateExpr}) + INTERVAL '12 hours')::timestamp AT TIME ZONE 'America/Recife') AND ${col} < (((${dateExpr}) + INTERVAL '1 day')::timestamp AT TIME ZONE 'America/Recife'))`;
+  }
+  return `(${col} >= ((${dateExpr})::timestamp AT TIME ZONE 'America/Recife') AND ${col} < (((${dateExpr}) + INTERVAL '12 hours')::timestamp AT TIME ZONE 'America/Recife'))`;
+}
+
+function sqlPeriodoRecifeRange(col = 'data_hora', startExpr = '$1::date', endExpr = '$2::date') {
+  return `(${col} >= ((${startExpr})::timestamp AT TIME ZONE 'America/Recife') AND ${col} < (((${endExpr}) + INTERVAL '1 day')::timestamp AT TIME ZONE 'America/Recife'))`;
+}
+
 function responderErroInterno(res, contexto, error, fallbackMsg = 'Erro interno no servidor. Tente novamente em instantes.') {
   console.error(`❌ [${contexto}]`, error?.message || error);
   return res.status(500).json({ error: fallbackMsg });
@@ -2027,7 +2046,7 @@ app.get('/api/relatorio-diario', async (req, res) => {
   try {
     let dataFiltro = req.query.data ? String(req.query.data).trim() : '';
     if (!dataFiltro || dataFiltro === 'undefined' || dataFiltro === 'null') {
-      dataFiltro = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+      dataFiltro = getDataHojeRecife();
     } else if (dataFiltro.includes('/')) {
       const parts = dataFiltro.split('/');
       if (parts.length === 3) {
@@ -2041,7 +2060,7 @@ app.get('/api/relatorio-diario', async (req, res) => {
       const porSetor = await pool.query(
         `SELECT setor, COUNT(DISTINCT ${SQL_PATIENT_KEY}) as total
          FROM call_history
-         WHERE DATE(created_at AT TIME ZONE 'America/Sao_Paulo') = $1::date
+         WHERE ${sqlDiaRecifeRange('created_at', '$1::date')}
            AND ${SQL_ONLY_REAL_ATTEND}
          GROUP BY setor
          ORDER BY total DESC`,
@@ -2069,7 +2088,7 @@ app.get('/api/relatorio-diario', async (req, res) => {
            c.setor,
            COUNT(DISTINCT ${SQL_PATIENT_KEY_C}) as total
          FROM call_history c
-         WHERE DATE(c.created_at AT TIME ZONE 'America/Sao_Paulo') = $1::date
+         WHERE ${sqlDiaRecifeRange('c.created_at', '$1::date')}
            AND ${SQL_ONLY_REAL_ATTEND_C}
          GROUP BY 
            CASE 
@@ -2095,7 +2114,7 @@ app.get('/api/relatorio-diario', async (req, res) => {
       const porTipo = await pool.query(
         `SELECT tipo_atendimento, COUNT(DISTINCT ${SQL_PATIENT_KEY} || '|' || setor) as total
          FROM call_history
-         WHERE DATE(created_at AT TIME ZONE 'America/Sao_Paulo') = $1::date
+         WHERE ${sqlDiaRecifeRange('created_at', '$1::date')}
            AND tipo_atendimento IS NOT NULL
            AND ${SQL_ONLY_REAL_ATTEND}
          GROUP BY tipo_atendimento
@@ -2113,7 +2132,7 @@ app.get('/api/relatorio-diario', async (req, res) => {
       const desistencias = await pool.query(
         `SELECT COUNT(*) as total
          FROM patients
-         WHERE status = 'desistencia' AND DATE(created_at AT TIME ZONE 'America/Sao_Paulo') = $1::date`,
+         WHERE status = 'desistencia' AND ${sqlDiaRecifeRange('created_at', '$1::date')}`,
         [dataFiltro]
       );
       totalDesistencias = parseInt(desistencias.rows[0]?.total || 0, 10);
@@ -2127,7 +2146,7 @@ app.get('/api/relatorio-diario', async (req, res) => {
       const agendamentos = await pool.query(
         `SELECT status, COUNT(*) as total
          FROM ctrl_agendamentos
-         WHERE DATE(criado_em AT TIME ZONE 'America/Sao_Paulo') = $1::date
+         WHERE ${sqlDiaRecifeRange('criado_em', '$1::date')}
          GROUP BY status`,
         [dataFiltro]
       );
@@ -2145,8 +2164,7 @@ app.get('/api/relatorio-diario', async (req, res) => {
     try {
       const turnoManha = await pool.query(
         `SELECT COUNT(DISTINCT ${SQL_PATIENT_KEY} || '|' || setor) as total FROM call_history
-         WHERE DATE(created_at AT TIME ZONE 'America/Sao_Paulo') = $1::date
-         AND EXTRACT(HOUR FROM created_at AT TIME ZONE 'America/Sao_Paulo') < 12
+         WHERE ${sqlTurnoDiaRecifeRange('created_at', 'manha', '$1::date')}
          AND ${SQL_ONLY_REAL_ATTEND}`,
         [dataFiltro]
       );
@@ -2158,8 +2176,7 @@ app.get('/api/relatorio-diario', async (req, res) => {
     try {
       const turnoTarde = await pool.query(
         `SELECT COUNT(DISTINCT ${SQL_PATIENT_KEY} || '|' || setor) as total FROM call_history
-         WHERE DATE(created_at AT TIME ZONE 'America/Sao_Paulo') = $1::date
-         AND EXTRACT(HOUR FROM created_at AT TIME ZONE 'America/Sao_Paulo') >= 12
+         WHERE ${sqlTurnoDiaRecifeRange('created_at', 'tarde', '$1::date')}
          AND ${SQL_ONLY_REAL_ATTEND}`,
         [dataFiltro]
       );
@@ -2261,7 +2278,7 @@ app.post('/api/patients', async (req, res) => {
     let ordemPrioridadeOdontoFinal = calcOdonto.ordem_prioridade_odonto;
     let horarioMarcadoFinal = SETORES_HORARIO_MARCADO.includes(setor) ? normalizarHorarioMarcado(horario_marcado) : null;
 
-    const horario = new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
+    const horario = new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Recife', hour: '2-digit', minute: '2-digit' });
     const profFinal = profissional ? String(profissional).trim().slice(0, 80) : null;
     const etapaFinal = etapa_fluxo || 'recepcao';
     const equipeFinal = equipe_paciente ? String(equipe_paciente).trim().slice(0, 80) : null;
@@ -3069,7 +3086,7 @@ app.put('/api/patients/:id/rename', async (req, res) => {
         `UPDATE call_history
          SET nome = $2
          WHERE patient_id = $1
-           AND DATE(created_at AT TIME ZONE 'America/Recife') = (NOW() AT TIME ZONE 'America/Recife')::date`,
+           AND ${SQL_HOJE_RECIFE_RANGE}`,
         [id, nomeLimpo]
       );
       await client.query(
@@ -3185,7 +3202,7 @@ app.put('/api/patients/:id/prioridade', async (req, res) => {
         `UPDATE call_history
          SET prioridade = $2, tipo_prioridade = $3
          WHERE patient_id = $1
-           AND DATE(created_at AT TIME ZONE 'America/Recife') = (NOW() AT TIME ZONE 'America/Recife')::date`,
+           AND ${SQL_HOJE_RECIFE_RANGE}`,
         [id, updated.prioridade, updated.tipo_prioridade]
       );
     } catch (_) {
@@ -3507,7 +3524,7 @@ app.put('/api/patients/:id/transfer', async (req, res) => {
     }
 
     const novoHorario = new Date().toLocaleTimeString('pt-BR', {
-      timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit'
+      timeZone: 'America/Recife', hour: '2-digit', minute: '2-digit'
     });
     const estadoAcol = resolverEstadoTransferenciaAcolhimento(
       patientAntes,
@@ -3650,7 +3667,7 @@ app.put('/api/patients/:id/transfer', async (req, res) => {
 
     // Registrar no histórico de chamadas (log de transferência)
     const horarioLog = new Date().toLocaleTimeString('pt-BR', {
-      timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit'
+      timeZone: 'America/Recife', hour: '2-digit', minute: '2-digit'
     });
 
     await client.query('SAVEPOINT sp_transfer_hist');
@@ -4036,13 +4053,13 @@ app.get('/api/dashboard/metrics', requireManagerOrAdmin, async (req, res) => {
 
     // Attended today by sector (sem duplicar rechamada nem transferência)
     const attendedResult = await pool.query(
-      `SELECT COUNT(DISTINCT ${SQL_PATIENT_KEY}) as total, setor FROM call_history WHERE DATE(created_at AT TIME ZONE 'America/Recife') = ${dateQuery} AND ${SQL_ONLY_REAL_ATTEND} GROUP BY setor`,
+      `SELECT COUNT(DISTINCT ${SQL_PATIENT_KEY}) as total, setor FROM call_history WHERE ${sqlDiaRecifeRange('created_at', dateQuery)} AND ${SQL_ONLY_REAL_ATTEND} GROUP BY setor`,
       params
     );
 
     // Desistencias today
     const desistResult = await pool.query(
-      `SELECT COUNT(*) as total FROM patients WHERE status = 'desistencia' AND DATE(updated_at AT TIME ZONE 'America/Recife') = ${dateQuery}`,
+      `SELECT COUNT(*) as total FROM patients WHERE status = 'desistencia' AND ${sqlDiaRecifeRange('updated_at', dateQuery)}`,
       params
     );
 
@@ -4057,7 +4074,7 @@ app.get('/api/dashboard/metrics', requireManagerOrAdmin, async (req, res) => {
               AVG(EXTRACT(EPOCH FROM (ch.created_at - p.created_at)) / 60) as avg_minutes
        FROM call_history ch
        JOIN patients p ON ch.patient_id = p.id
-       WHERE DATE(ch.created_at AT TIME ZONE 'America/Recife') = ${dateQuery}
+       WHERE ${sqlDiaRecifeRange('ch.created_at', dateQuery)}
          AND ${SQL_ONLY_REAL_ATTEND_CH}
        GROUP BY ch.setor`,
       params
@@ -4068,7 +4085,7 @@ app.get('/api/dashboard/metrics', requireManagerOrAdmin, async (req, res) => {
       ? await pool.query(
           `SELECT COUNT(*) as total, setor FROM patients
            WHERE status = 'aguardando'
-           AND created_at < (NOW() AT TIME ZONE 'America/Recife' - INTERVAL '30 minutes')
+           AND created_at < (NOW() - INTERVAL '30 minutes')
            GROUP BY setor`
         )
       : { rows: [] };
@@ -4076,15 +4093,13 @@ app.get('/api/dashboard/metrics', requireManagerOrAdmin, async (req, res) => {
     // Atendidos por turno (manhã < 12h, tarde >= 12h)
     const turnoManhaResult = await pool.query(
       `SELECT COUNT(DISTINCT ${SQL_PATIENT_KEY} || '|' || setor) as total FROM call_history
-       WHERE DATE(created_at AT TIME ZONE 'America/Recife') = ${dateQuery}
-       AND EXTRACT(HOUR FROM created_at AT TIME ZONE 'America/Recife') < 12
+       WHERE ${sqlTurnoDiaRecifeRange('created_at', 'manha', dateQuery)}
        AND ${SQL_ONLY_REAL_ATTEND}`,
       params
     );
     const turnoTardeResult = await pool.query(
       `SELECT COUNT(DISTINCT ${SQL_PATIENT_KEY} || '|' || setor) as total FROM call_history
-       WHERE DATE(created_at AT TIME ZONE 'America/Recife') = ${dateQuery}
-       AND EXTRACT(HOUR FROM created_at AT TIME ZONE 'America/Recife') >= 12
+       WHERE ${sqlTurnoDiaRecifeRange('created_at', 'tarde', dateQuery)}
        AND ${SQL_ONLY_REAL_ATTEND}`,
       params
     );
@@ -4133,7 +4148,7 @@ app.get('/api/dashboard/metrics', requireManagerOrAdmin, async (req, res) => {
            c.setor,
            COUNT(DISTINCT ${SQL_PATIENT_KEY_C}) as total
          FROM call_history c
-         WHERE DATE(c.created_at AT TIME ZONE 'America/Recife') = ${dateQuery}
+         WHERE ${sqlDiaRecifeRange('c.created_at', dateQuery)}
            AND ${SQL_ONLY_REAL_ATTEND_C}
          GROUP BY 
            CASE 
@@ -4189,7 +4204,7 @@ app.get('/api/dashboard/hourly', requireManagerOrAdmin, async (req, res) => {
 
     const entriesResult = await pool.query(
       `SELECT EXTRACT(HOUR FROM created_at AT TIME ZONE 'America/Recife') as hour, COUNT(*) as total
-       FROM patients WHERE DATE(created_at AT TIME ZONE 'America/Recife') = ${dateQuery}
+       FROM patients WHERE ${sqlDiaRecifeRange('created_at', dateQuery)}
        GROUP BY hour
        ORDER BY hour`,
       params
@@ -4197,7 +4212,7 @@ app.get('/api/dashboard/hourly', requireManagerOrAdmin, async (req, res) => {
 
     const callsResult = await pool.query(
       `SELECT EXTRACT(HOUR FROM created_at AT TIME ZONE 'America/Recife') as hour, COUNT(DISTINCT ${SQL_PATIENT_KEY} || '|' || setor) as total
-       FROM call_history WHERE DATE(created_at AT TIME ZONE 'America/Recife') = ${dateQuery} AND ${SQL_ONLY_REAL_ATTEND}
+       FROM call_history WHERE ${sqlDiaRecifeRange('created_at', dateQuery)} AND ${SQL_ONLY_REAL_ATTEND}
        GROUP BY hour
        ORDER BY hour`,
       params
@@ -4205,7 +4220,7 @@ app.get('/api/dashboard/hourly', requireManagerOrAdmin, async (req, res) => {
 
     const desistResult = await pool.query(
       `SELECT EXTRACT(HOUR FROM updated_at AT TIME ZONE 'America/Recife') as hour, COUNT(*) as total
-       FROM patients WHERE status = 'desistencia' AND DATE(updated_at AT TIME ZONE 'America/Recife') = ${dateQuery}
+       FROM patients WHERE status = 'desistencia' AND ${sqlDiaRecifeRange('updated_at', dateQuery)}
        GROUP BY hour
        ORDER BY hour`,
       params
@@ -4281,7 +4296,7 @@ app.get('/api/dashboard/resumo-operacional', requireManagerOrAdmin, async (req, 
            COUNT(*) FILTER (WHERE COALESCE(motivo, '') ILIKE '%consulta%')::int AS consultas,
            COUNT(*) FILTER (WHERE COALESCE(motivo, '') ILIKE '%coleta%')::int AS coletas
          FROM ctrl_agendamentos
-         WHERE DATE(criado_em AT TIME ZONE 'America/Recife') = $1::date`,
+         WHERE ${sqlDiaRecifeRange('criado_em', '$1::date')}`,
         [dataFiltro]
       );
       if (agRes.rows[0]) agendamento = agRes.rows[0];
@@ -4849,10 +4864,10 @@ app.get('/api/ctrl-agendamentos', async (req, res) => {
     if (data === 'todos') {
       dateFilter = '1=1';
     } else if (data) {
-      dateFilter = `DATE(criado_em AT TIME ZONE 'America/Sao_Paulo') = $1`;
+      dateFilter = sqlDiaRecifeRange('criado_em', '$1::date');
       params = [data];
     } else {
-      dateFilter = `DATE(criado_em AT TIME ZONE 'America/Sao_Paulo') = (NOW() AT TIME ZONE 'America/Sao_Paulo')::date`;
+      dateFilter = sqlHojeRecifeRange('criado_em');
     }
     const result = await pool.query(
       `SELECT * FROM ctrl_agendamentos
@@ -5023,7 +5038,7 @@ app.post('/api/patients/:id/encaminhar-agendamento', async (req, res) => {
       });
     }
     const horarioAtual = new Date().toLocaleTimeString('pt-BR', {
-      timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit'
+      timeZone: 'America/Recife', hour: '2-digit', minute: '2-digit'
     });
 
     const now = new Date();
@@ -5119,8 +5134,8 @@ app.get('/api/vagas-medicos/primeiro-disponivel', async (req, res) => {
              COUNT(*) AS usados
            FROM ctrl_agendamentos
            WHERE status = 'agendado'
-             AND COALESCE(mes_agendamento, EXTRACT(MONTH FROM criado_em AT TIME ZONE 'America/Sao_Paulo')) = $1
-             AND COALESCE(ano_agendamento, EXTRACT(YEAR FROM criado_em AT TIME ZONE 'America/Sao_Paulo')) = $2
+             AND COALESCE(mes_agendamento, EXTRACT(MONTH FROM criado_em AT TIME ZONE 'America/Recife')) = $1
+             AND COALESCE(ano_agendamento, EXTRACT(YEAR FROM criado_em AT TIME ZONE 'America/Recife')) = $2
            GROUP BY 
              CASE 
                WHEN equipe IN ('Eq 1 Chico Mendes', 'Equipe 1 Chico Mendes', 'Chico Mendes') THEN 'Dr. Israel Christian'
@@ -5173,8 +5188,8 @@ app.get('/api/vagas-medicos', async (req, res) => {
          COUNT(*) AS usados
        FROM ctrl_agendamentos
        WHERE status = 'agendado'
-         AND COALESCE(mes_agendamento, EXTRACT(MONTH FROM criado_em AT TIME ZONE 'America/Sao_Paulo')) = $1
-         AND COALESCE(ano_agendamento, EXTRACT(YEAR FROM criado_em AT TIME ZONE 'America/Sao_Paulo')) = $2
+         AND COALESCE(mes_agendamento, EXTRACT(MONTH FROM criado_em AT TIME ZONE 'America/Recife')) = $1
+         AND COALESCE(ano_agendamento, EXTRACT(YEAR FROM criado_em AT TIME ZONE 'America/Recife')) = $2
        GROUP BY 
          CASE 
            WHEN equipe IN ('Eq 1 Chico Mendes', 'Equipe 1 Chico Mendes', 'Chico Mendes') THEN 'Dr. Israel Christian'
@@ -6828,7 +6843,7 @@ app.get('/api/acolhimento/fluxo', async (req, res) => {
          CASE WHEN risco_clinico = 'vermelho' THEN 0 WHEN risco_clinico = 'amarelo' THEN 1 WHEN risco_clinico = 'verde' THEN 2 WHEN risco_clinico = 'azul' THEN 3 ELSE 2 END ASC,
          COALESCE(nivel_prioridade, 3) ASC,
          CASE WHEN prioridade = 'prioritario' THEN 0 ELSE 1 END ASC,
-         created_at AT TIME ZONE 'America/Sao_Paulo' ASC`
+         created_at ASC`
     );
     await anexarBuscaAtivaDetalhes(result.rows, pool);
     await anexarResumoPrevias(result.rows, pool);
@@ -6850,7 +6865,7 @@ app.get('/api/acolhimento/relatorio', async (req, res) => {
     const dataParam = typeof req.query?.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.data)
       ? req.query.data
       : null;
-    const sqlDataAlvo = dataParam ? `$1::date` : `(NOW() AT TIME ZONE 'America/Sao_Paulo')::date`;
+    const filtroDia = (col) => (dataParam ? sqlDiaRecifeRange(col, '$1::date') : sqlHojeRecifeRange(col));
     const queryParams = dataParam ? [dataParam] : [];
 
     // Registros de Acolhimento do dia com junção em patients para preservar sempre 1ª e 2ª Escuta
@@ -6872,8 +6887,8 @@ app.get('/api/acolhimento/relatorio', async (req, res) => {
        FROM call_history ch
        LEFT JOIN patients p ON p.id = ch.patient_id
        WHERE ch.setor = 'Acolhimento'
-         AND DATE(ch.created_at AT TIME ZONE 'America/Sao_Paulo') = ${sqlDataAlvo}
-       ORDER BY ch.created_at AT TIME ZONE 'America/Sao_Paulo' DESC, ch.id DESC`,
+         AND ${filtroDia('ch.created_at')}
+       ORDER BY ch.created_at DESC, ch.id DESC`,
       queryParams
     );
 
@@ -6920,7 +6935,7 @@ app.get('/api/acolhimento/relatorio', async (req, res) => {
       `SELECT acs_responsavel, COUNT(*) as total
        FROM patients
        WHERE setor = 'Acolhimento' AND acs_responsavel IS NOT NULL
-       AND DATE(created_at AT TIME ZONE 'America/Sao_Paulo') = ${sqlDataAlvo}
+       AND ${filtroDia('created_at')}
        GROUP BY acs_responsavel`,
       queryParams
     );
@@ -6929,7 +6944,7 @@ app.get('/api/acolhimento/relatorio', async (req, res) => {
       `SELECT profissional_destino, tipo_profissional_destino, COUNT(*) as total
        FROM patients
        WHERE setor = 'Acolhimento' AND profissional_destino IS NOT NULL
-       AND DATE(created_at AT TIME ZONE 'America/Sao_Paulo') = ${sqlDataAlvo}
+       AND ${filtroDia('created_at')}
        GROUP BY profissional_destino, tipo_profissional_destino`,
       queryParams
     );
@@ -6940,7 +6955,7 @@ app.get('/api/acolhimento/relatorio', async (req, res) => {
          AVG(CASE WHEN etapa_fluxo = 'segunda_escuta' OR etapa_fluxo = 'finalizado' THEN EXTRACT(EPOCH FROM (updated_at - inicio_etapa))/60 END) as avg_escuta_min
        FROM patients
        WHERE setor = 'Acolhimento'
-       AND DATE(created_at AT TIME ZONE 'America/Sao_Paulo') = ${sqlDataAlvo}`,
+       AND ${filtroDia('created_at')}`,
       queryParams
     );
     // Risco por cor (include all non-green/non-null)
@@ -6948,7 +6963,7 @@ app.get('/api/acolhimento/relatorio', async (req, res) => {
       `SELECT risco_clinico, COUNT(*) as total
        FROM patients
        WHERE setor = 'Acolhimento' AND risco_clinico IS NOT NULL
-       AND DATE(created_at AT TIME ZONE 'America/Sao_Paulo') = ${sqlDataAlvo}
+       AND ${filtroDia('created_at')}
        GROUP BY risco_clinico`,
       queryParams
     );
@@ -7196,7 +7211,7 @@ async function handleEncaminharIntercorrenciaAcolhimento(req, res) {
     }
 
     const horarioAtual = new Date().toLocaleTimeString('pt-BR', {
-      timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit'
+      timeZone: 'America/Recife', hour: '2-digit', minute: '2-digit'
     });
 
     const motivo1Preservado =
@@ -7478,7 +7493,7 @@ app.put('/api/acolhimento/:id/finalizar-escuta1', async (req, res) => {
         ]
       );
     } else {
-      const horarioChamada = new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
+      const horarioChamada = new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Recife', hour: '2-digit', minute: '2-digit' });
       await client.query(
         `INSERT INTO call_history (
            patient_id, nome, setor, horario_chamada, prioridade, tipo_prioridade, profissional, cpf, cartao_sus,
@@ -7600,7 +7615,7 @@ app.put('/api/acolhimento/:id/finalizar', async (req, res) => {
         ]
       );
     } else {
-      const horarioChamada = new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
+      const horarioChamada = new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Recife', hour: '2-digit', minute: '2-digit' });
       await client.query(
         `INSERT INTO call_history (
            patient_id, nome, setor, horario_chamada, prioridade, tipo_prioridade, profissional, cpf, cartao_sus,
@@ -7886,7 +7901,7 @@ app.get('/api/mensagens-enviadas/relatorio', async (req, res) => {
     const porProfissional = await pool.query(
       `SELECT COALESCE(NULLIF(TRIM(profissional), ''), 'Sem profissional') as profissional, COUNT(*) as total
        FROM mensagens_enviadas
-       WHERE DATE(created_at AT TIME ZONE 'America/Sao_Paulo') = $1::date
+       WHERE ${sqlDiaRecifeRange('created_at', '$1::date')}
        GROUP BY COALESCE(NULLIF(TRIM(profissional), ''), 'Sem profissional')
        ORDER BY total DESC`,
       [targetDate]
@@ -7894,7 +7909,7 @@ app.get('/api/mensagens-enviadas/relatorio', async (req, res) => {
     const totalResult = await pool.query(
       `SELECT COUNT(*) as total
        FROM mensagens_enviadas
-       WHERE DATE(created_at AT TIME ZONE 'America/Sao_Paulo') = $1::date`,
+       WHERE ${sqlDiaRecifeRange('created_at', '$1::date')}`,
       [targetDate]
     );
     res.json({
@@ -8349,7 +8364,7 @@ app.get('/api/admin/relatorio-prioridade-busca', async (req, res) => {
          ROUND(AVG(COALESCE(espera_min, 0)), 1) AS media_espera_min,
          ROUND(MAX(COALESCE(espera_min, 0)), 1) AS max_espera_min
        FROM log_prioridade
-       WHERE DATE(data_hora AT TIME ZONE 'America/Recife') BETWEEN $1::date AND $2::date
+       WHERE ${sqlPeriodoRecifeRange('data_hora', '$1::date', '$2::date')}
        ${turnoFilterPrioridade}
        GROUP BY nivel_calculado
        ORDER BY nivel_calculado ASC`,
@@ -8361,7 +8376,7 @@ app.get('/api/admin/relatorio-prioridade-busca', async (req, res) => {
          regra_aplicada,
          COUNT(*) AS total
        FROM log_prioridade
-       WHERE DATE(data_hora AT TIME ZONE 'America/Recife') BETWEEN $1::date AND $2::date
+       WHERE ${sqlPeriodoRecifeRange('data_hora', '$1::date', '$2::date')}
        ${turnoFilterPrioridade}
        GROUP BY regra_aplicada`,
       [dataInicio, dataFim]
@@ -8405,7 +8420,7 @@ app.get('/api/admin/relatorio-prioridade-busca', async (req, res) => {
          FROM log_busca_ativa l
          WHERE l.entrada_fila_id IS NOT NULL
            AND l.motivo_id IS NOT NULL
-           AND DATE(l.data_hora AT TIME ZONE 'America/Recife') BETWEEN $1::date AND $2::date
+           AND ${sqlPeriodoRecifeRange('l.data_hora', '$1::date', '$2::date')}
            ${turnoFilterBusca}
          GROUP BY DATE(l.data_hora AT TIME ZONE 'America/Recife'), l.entrada_fila_id, l.motivo_id
        ),
@@ -8439,7 +8454,7 @@ app.get('/api/admin/relatorio-prioridade-busca', async (req, res) => {
          FROM log_busca_ativa l
          WHERE l.entrada_fila_id IS NOT NULL
            AND l.motivo_id IS NOT NULL
-           AND DATE(l.data_hora AT TIME ZONE 'America/Recife') BETWEEN $1::date AND $2::date
+           AND ${sqlPeriodoRecifeRange('l.data_hora', '$1::date', '$2::date')}
            ${turnoFilterBusca}
          GROUP BY DATE(l.data_hora AT TIME ZONE 'America/Recife'), l.entrada_fila_id, l.motivo_id
        ),

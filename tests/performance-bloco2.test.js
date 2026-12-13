@@ -260,3 +260,59 @@ test('Sincronização unificada (/api/sync e /api/tv/sync), TTS paralelo ao sino
   // 5. Limpeza de pending_voice_calls expiradas (> 2h) mesmo sem ack
   assert.equal(histLib.includes("INTERVAL '2 hours'"), true);
 });
+
+test('Fase 3 (#8A SQL Indexável & Fuso Recife): zero America/Sao_Paulo no backend e zero WHERE DATE(... AT TIME ZONE) não-indexável', () => {
+  const vm = require('node:vm');
+  const libDir = path.join(ROOT, 'lib');
+  const libFiles = fs.readdirSync(libDir).filter(f => f.endsWith('.js'));
+
+  const allBackend = [
+    { name: 'server.js', src: serverSrc },
+    ...libFiles.map(f => ({ name: `lib/${f}`, src: fs.readFileSync(path.join(libDir, f), 'utf8') }))
+  ];
+
+  for (const file of allBackend) {
+    assert.equal(
+      file.src.includes('America/Sao_Paulo'),
+      false,
+      `${file.name} não deve mais usar fuso America/Sao_Paulo`
+    );
+    assert.equal(
+      /\b(?:WHERE|AND)\s+DATE\([^)]*AT TIME ZONE/i.test(file.src),
+      false,
+      `${file.name} não deve filtrar usando WHERE/AND DATE(... AT TIME ZONE ...)`
+    );
+  }
+
+  // Extrai e valida a saída SQL dos helpers sargables em America/Recife
+  const idxHelpersStart = serverSrc.indexOf('function sqlHojeRecifeRange(');
+  const idxHelpersEnd = serverSrc.indexOf('function responderErroInterno(');
+  assert.ok(idxHelpersStart > 0 && idxHelpersEnd > idxHelpersStart);
+  const helpersCode = serverSrc.slice(idxHelpersStart, idxHelpersEnd);
+
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(helpersCode, ctx);
+
+  const hojeSql = ctx.sqlHojeRecifeRange('criado_em');
+  assert.equal(hojeSql.includes('criado_em >='), true);
+  assert.equal(hojeSql.includes('criado_em <'), true);
+  assert.equal(hojeSql.includes("AT TIME ZONE 'America/Recife'"), true);
+
+  const diaSql = ctx.sqlDiaRecifeRange('created_at', '$1::date');
+  assert.equal(diaSql.includes('created_at >= (($1::date)::timestamp'), true);
+  assert.equal(diaSql.includes("created_at < ((($1::date) + INTERVAL '1 day')::timestamp"), true);
+
+  const manhaSql = ctx.sqlTurnoDiaRecifeRange('created_at', 'manha', '$1::date');
+  const tardeSql = ctx.sqlTurnoDiaRecifeRange('created_at', 'tarde', '$1::date');
+  assert.equal(manhaSql.includes("INTERVAL '12 hours'"), true);
+  assert.equal(tardeSql.includes("INTERVAL '12 hours'"), true);
+
+  const periodoSql = ctx.sqlPeriodoRecifeRange('data_hora', '$1::date', '$2::date');
+  assert.equal(periodoSql.includes('data_hora >= (($1::date)::timestamp'), true);
+  assert.equal(periodoSql.includes("data_hora < ((($2::date) + INTERVAL '1 day')::timestamp"), true);
+
+  // Corrige bug de cálculo de gargalo > 30 min sem deslocamento duplo de timezone
+  assert.equal(serverSrc.includes("AND created_at < (NOW() - INTERVAL '30 minutes')"), true);
+  assert.equal(serverSrc.includes("NOW() AT TIME ZONE 'America/Recife' - INTERVAL '30 minutes'"), false);
+});
