@@ -93,8 +93,9 @@ function getDataHojeRecife() {
 
 // ====== CONFIGURAÇÃO ÚNICA: PRIORIDADE POR IDADE (PARTE A) ======
 const CONFIG_PRIORIDADE = {
-  PROPORCAO_PRIORITARIOS: 1,
-  LIMITE_ESPERA_NORMAL_MIN: 60
+  PROPORCAO_PRIORITARIOS: 2,
+  LIMITE_ESPERA_NORMAL_MIN: 60,
+  SUPERPRIORIDADE_MAX_RANK: 4 // 1=80+, 2=PCD, 3=TEA, 4=Gestante (sempre na frente)
 };
 
 function calcularNivelPrioridade(idadeVal, prioridadeManual, tipoPrioridade, condicoesEspeciais) {
@@ -2577,41 +2578,43 @@ app.post('/api/call-next/:setor', async (req, res) => {
     let chosenPatient = null;
     let regraAplicada = 'd';
 
-    // === REGRA ÚNICA DE PRIORIDADE (Lei nº 10.048/2000 — 1 a 10 + Horário Marcado + Chegada) ===
-    const odontoNextRes = await client.query(
+    // 1. Posição manual do especialista / fixação manual (sort_order IS NOT NULL):
+    // respeita EXATAMENTE a ordem fixada na tela antes da alternância automática.
+    const manualTopRes = await client.query(
       `SELECT *, EXTRACT(EPOCH FROM (NOW() - created_at)) / 60.0 AS espera_calc_min
        FROM patients
        WHERE ${baseWhere}
-       ORDER BY ${SQL_ORDEM_FILA}
+         AND sort_order IS NOT NULL
+       ORDER BY sort_order ASC, created_at ASC
        LIMIT 1
        FOR UPDATE SKIP LOCKED`,
       baseParams
     );
-    if (odontoNextRes.rows.length > 0) {
-      chosenPatient = odontoNextRes.rows[0];
-      regraAplicada = chosenPatient.prioridade === 'prioritario' ? 'c' : 'd';
+    if (manualTopRes.rows.length > 0) {
+      chosenPatient = manualTopRes.rows[0];
+      regraAplicada = 'd';
     }
 
-    // Prioridade manual do especialista / exceção de 3ª posição: se existe paciente com posição fixada (sort_order),
-    // respeitar EXATAMENTE a ordem exibida na tela (menor sort_order primeiro).
+    // 2. Superprioridade absoluta (80+, PCD, TEA e Gestante — ranks 1..4 sempre na frente)
     if (!chosenPatient) {
-      const manualTopRes = await client.query(
+      const superPrioMaxRank = Number(CONFIG_PRIORIDADE.SUPERPRIORIDADE_MAX_RANK || 4);
+      const superPrioRes = await client.query(
         `SELECT *, EXTRACT(EPOCH FROM (NOW() - created_at)) / 60.0 AS espera_calc_min
          FROM patients
          WHERE ${baseWhere}
-           AND sort_order IS NOT NULL
-         ORDER BY sort_order ASC, created_at ASC
+           AND ${SQL_ODONTO_PRIO_RANK} <= $${baseParams.length + 1}
+         ORDER BY ${SQL_ORDEM_FILA}
          LIMIT 1
          FOR UPDATE SKIP LOCKED`,
-        baseParams
+        [...baseParams, superPrioMaxRank]
       );
-      if (manualTopRes.rows.length > 0) {
-        chosenPatient = manualTopRes.rows[0];
-        regraAplicada = 'd';
+      if (superPrioRes.rows.length > 0) {
+        chosenPatient = superPrioRes.rows[0];
+        regraAplicada = 'c';
       }
     }
 
-    // Regra (a): Há paciente normal (nivel_prioridade = 3) esperando no setor há mais de LIMITE_ESPERA_NORMAL_MIN minutos -> chamar o normal mais antigo (created_at ASC estrito)
+    // 3. Regra (a): Há paciente normal (nivel_prioridade = 3) esperando no setor há >= LIMITE_ESPERA_NORMAL_MIN minutos
     if (!chosenPatient) {
       const paramsRegraA = [...baseParams, CONFIG_PRIORIDADE.LIMITE_ESPERA_NORMAL_MIN];
       const regraARes = await client.query(
@@ -2632,14 +2635,15 @@ app.post('/api/call-next/:setor', async (req, res) => {
       }
     }
 
-    // Regra (b): Os últimos PROPORCAO_PRIORITARIOS chamados daquele setor (+ filtro_profissional via COALESCE) foram prioritários (1 ou 2) E há normal esperando -> chamar o normal mais antigo
+    // 4. Regra (b): Alternância 2 Prioritários : 1 Normal — se os últimos PROPORCAO_PRIORITARIOS chamados hoje forem prioritários e houver normal aguardando
     if (!chosenPatient) {
       const filtroProfNorm = filtro_profissional ? String(filtro_profissional).trim() : '';
       const ultimosRes = await client.query(
         `SELECT nivel_calculado FROM log_prioridade
          WHERE setor = $1
            AND COALESCE(filtro_profissional, '') = COALESCE($2, '')
-           AND DATE(data_hora AT TIME ZONE 'America/Recife') = (NOW() AT TIME ZONE 'America/Recife')::date
+           AND data_hora >= (date_trunc('day', NOW() AT TIME ZONE 'America/Recife') AT TIME ZONE 'America/Recife')
+           AND data_hora < ((date_trunc('day', NOW() AT TIME ZONE 'America/Recife') + INTERVAL '1 day') AT TIME ZONE 'America/Recife')
          ORDER BY data_hora DESC, id DESC
          LIMIT $3`,
         [setor, filtroProfNorm, CONFIG_PRIORIDADE.PROPORCAO_PRIORITARIOS]
@@ -2667,7 +2671,7 @@ app.post('/api/call-next/:setor', async (req, res) => {
       }
     }
 
-    // Regra (c): Há prioritário (1 ou 2) esperando no setor (intercorrência sem reposicionamento manual conta como normal) -> chamar o de menor nível primeiro
+    // 5. Regra (c): Demais prioritários legais (60+, Lactante, Colo, Mobilidade, Obesidade, Doador)
     if (!chosenPatient) {
       const regraCRes = await client.query(
         `SELECT *, EXTRACT(EPOCH FROM (NOW() - created_at)) / 60.0 AS espera_calc_min
@@ -2685,7 +2689,7 @@ app.post('/api/call-next/:setor', async (req, res) => {
       }
     }
 
-    // Regra (d): Caso contrário -> chamar o próximo da fila na mesma ordem exibida na tela
+    // 6. Regra (d): Caso contrário -> chamar o próximo da fila restante na ordem exibida na tela
     if (!chosenPatient) {
       const regraDRes = await client.query(
         `SELECT *, EXTRACT(EPOCH FROM (NOW() - created_at)) / 60.0 AS espera_calc_min

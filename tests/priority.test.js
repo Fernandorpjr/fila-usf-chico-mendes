@@ -124,3 +124,240 @@ test('deduplicarAtendimentosPorDiaSetor keeps distinct attendance days separated
   assert.equal(dedup.length, 2, 'must preserve one attendance per (day, patient, sector)');
   assert.deepEqual(dedup.map(r => r.id), [10, 5]);
 });
+
+test('Fase 3 (#5 Alternância 2:1, anti-espera 60min e superprioridade 80+/PCD/TEA/Gestante)', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+
+  const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  assert.equal(serverSrc.includes('PROPORCAO_PRIORITARIOS: 2'), true);
+  assert.equal(serverSrc.includes('LIMITE_ESPERA_NORMAL_MIN: 60'), true);
+  assert.equal(serverSrc.includes('SUPERPRIORIDADE_MAX_RANK: 4'), true);
+
+  const idxCallNext = serverSrc.indexOf("app.post('/api/call-next/:setor'");
+  const idxMulti = serverSrc.indexOf('// POST /api/patients/:id/rechamar');
+  assert.ok(idxCallNext > 0 && idxMulti > idxCallNext);
+  const callNextCode = serverSrc.slice(idxCallNext, idxMulti);
+
+  let dbPatients = [];
+  let dbPriorityLog = [];
+  let nowFakeMs = Date.now();
+
+  function getRank(p) {
+    if (Number.isInteger(p.ordem_prioridade_odonto)) return p.ordem_prioridade_odonto;
+    return Number(p.nivel_prioridade) === 1 ? 1 : Number(p.nivel_prioridade) === 2 ? 9 : 99;
+  }
+
+  function getNivel(p) {
+    if ([1, 2].includes(Number(p.nivel_prioridade))) return Number(p.nivel_prioridade);
+    return p.prioridade === 'prioritario' ? 2 : 3;
+  }
+
+  function sortCandidates(list) {
+    return [...list].sort((a, b) => {
+      const sa = a.sort_order != null ? 0 : 1;
+      const sb = b.sort_order != null ? 0 : 1;
+      if (sa !== sb) return sa - sb;
+      if (sa === 0 && a.sort_order !== b.sort_order) return a.sort_order - b.sort_order;
+      const ra = getRank(a);
+      const rb = getRank(b);
+      if (ra !== rb) return ra - rb;
+      const na = getNivel(a);
+      const nb = getNivel(b);
+      if (na !== nb) return na - nb;
+      return a.created_at_ms - b.created_at_ms || a.id - b.id;
+    });
+  }
+
+  async function execMockSql(sql, params = []) {
+    const s = String(sql).replace(/\s+/g, ' ').trim();
+    if (s === 'BEGIN' || s === 'COMMIT' || s === 'ROLLBACK') return { rows: [] };
+    if (s.startsWith('SELECT pg_advisory_xact_lock')) return { rows: [] };
+    if (s.includes("chamado_em >= NOW() - INTERVAL '2500 milliseconds'")) return { rows: [] };
+
+    if (s.startsWith('SELECT nivel_calculado FROM log_prioridade')) {
+      const [setor, filtroProf, lim] = params;
+      const matching = dbPriorityLog
+        .filter(r => r.setor === setor && (r.filtro_profissional || '') === (filtroProf || ''))
+        .slice(-Number(lim))
+        .reverse();
+      return { rows: matching };
+    }
+
+    if (s.includes('FROM patients WHERE') && s.includes('FOR UPDATE SKIP LOCKED')) {
+      const setor = params[0];
+      let poolList = dbPatients.filter(p => p.setor === setor && p.status === 'aguardando' && !p.ausente_temporario);
+
+      if (s.includes('AND sort_order IS NOT NULL')) {
+        poolList = poolList.filter(p => p.sort_order != null);
+        poolList.sort((a, b) => a.sort_order - b.sort_order || a.created_at_ms - b.created_at_ms);
+      } else if (s.includes('SQL_RANK_MARKER <=')) {
+        const maxRank = Number(params[params.length - 1]);
+        poolList = sortCandidates(poolList.filter(p => getRank(p) <= maxRank));
+      } else if (s.includes('SQL_NIVEL_MARKER = 3') && s.includes('>= $')) {
+        const minWait = Number(params[params.length - 1]);
+        poolList = poolList
+          .filter(p => getNivel(p) === 3 && ((nowFakeMs - p.created_at_ms) / 60000) >= minWait)
+          .sort((a, b) => a.created_at_ms - b.created_at_ms);
+      } else if (s.includes('SQL_NIVEL_MARKER = 3')) {
+        poolList = sortCandidates(poolList.filter(p => getNivel(p) === 3));
+      } else if (s.includes('SQL_NIVEL_MARKER IN (1, 2)')) {
+        poolList = sortCandidates(poolList.filter(p => [1, 2].includes(getNivel(p))));
+      } else {
+        poolList = sortCandidates(poolList);
+      }
+
+      return {
+        rows: poolList.slice(0, 1).map(p => ({
+          ...p,
+          espera_calc_min: (nowFakeMs - p.created_at_ms) / 60000
+        }))
+      };
+    }
+
+    if (s.startsWith("UPDATE patients SET status = 'chamado'")) {
+      const idNum = Number(params[0]);
+      const p = dbPatients.find(x => x.id === idNum);
+      if (p) {
+        p.status = 'chamado';
+        p.sort_order = null;
+      }
+      return { rows: p ? [p] : [] };
+    }
+    if (s.startsWith("UPDATE patients SET status = 'atendido'")) return { rows: [] };
+    if (s.startsWith('SELECT * FROM patients WHERE id = $1')) {
+      const p = dbPatients.find(x => x.id === Number(params[0]));
+      return { rows: p ? [{ ...p }] : [] };
+    }
+    if (s.includes("SELECT id FROM call_history WHERE patient_id = $1")) return { rows: [] };
+    if (s.startsWith('INSERT INTO log_prioridade')) {
+      dbPriorityLog.push({
+        id: dbPriorityLog.length + 1,
+        paciente_id: params[0],
+        setor: params[1],
+        filtro_profissional: params[2] || '',
+        nivel_calculado: params[4],
+        regra_aplicada: params[5]
+      });
+      return { rows: [] };
+    }
+    return { rows: [] };
+  }
+
+  const routes = {};
+  const routeCtx = {
+    app: { post: (p, h) => { routes[p] = h; } },
+    pool: {
+      query: execMockSql,
+      connect: async () => ({ query: execMockSql, release() {} })
+    },
+    io: { emit: () => {} },
+    CONFIG_PRIORIDADE: {
+      PROPORCAO_PRIORITARIOS: 2,
+      LIMITE_ESPERA_NORMAL_MIN: 60,
+      SUPERPRIORIDADE_MAX_RANK: 4
+    },
+    SETORES_HORARIO_MARCADO: ['Médico', 'Odontologia', 'Enfermagem'],
+    SQL_ORDEM_FILA: 'SQL_ORDEM_FILA',
+    SQL_NIVEL_EFETIVO: 'SQL_NIVEL_MARKER',
+    SQL_ODONTO_PRIO_RANK: 'SQL_RANK_MARKER',
+    garantirColunasEscuta: async () => {},
+    limparCacheCallNextReqId: () => {},
+    _recentCallNextByReqId: new Map(),
+    fecharAtendimentoAnteriorNoHistorico: async () => {},
+    obterUsuarioDispositivo: async () => 'PC Teste',
+    anexarBuscaAtivaDetalhes: async rows => rows,
+    sanitizarPacientePublico: p => p,
+    Map,
+    Set,
+    Date,
+    Number,
+    String,
+    Boolean,
+    Promise,
+    Error,
+    setTimeout,
+    console
+  };
+
+  vm.createContext(routeCtx);
+  vm.runInContext(callNextCode, routeCtx);
+
+  const chamar = () => new Promise((resolve, reject) => {
+    let sc = 200;
+    const req = { params: { setor: 'Recepção' }, body: { profissional: 'Atendente 1' }, headers: {} };
+    const res = {
+      status(c) { sc = c; return this; },
+      json(b) { resolve({ status: sc, body: b }); }
+    };
+    Promise.resolve(routes['/api/call-next/:setor'](req, res)).catch(reject);
+  });
+
+  // Cenário 1: Alternância 2 prioritários : 1 normal (3 Idosos 60+ e 2 Normais com 10 min de espera)
+  dbPriorityLog = [];
+  dbPatients = [
+    { id: 1, nome: 'Idoso 1', setor: 'Recepção', status: 'aguardando', prioridade: 'prioritario', nivel_prioridade: 2, ordem_prioridade_odonto: 9, created_at_ms: nowFakeMs - 5 * 60000 },
+    { id: 2, nome: 'Idoso 2', setor: 'Recepção', status: 'aguardando', prioridade: 'prioritario', nivel_prioridade: 2, ordem_prioridade_odonto: 9, created_at_ms: nowFakeMs - 4 * 60000 },
+    { id: 3, nome: 'Idoso 3', setor: 'Recepção', status: 'aguardando', prioridade: 'prioritario', nivel_prioridade: 2, ordem_prioridade_odonto: 9, created_at_ms: nowFakeMs - 3 * 60000 },
+    { id: 4, nome: 'Normal 1', setor: 'Recepção', status: 'aguardando', prioridade: 'geral', nivel_prioridade: 3, ordem_prioridade_odonto: 99, created_at_ms: nowFakeMs - 10 * 60000 },
+    { id: 5, nome: 'Normal 2', setor: 'Recepção', status: 'aguardando', prioridade: 'geral', nivel_prioridade: 3, ordem_prioridade_odonto: 99, created_at_ms: nowFakeMs - 9 * 60000 }
+  ];
+  const seq1 = [];
+  for (let i = 0; i < 5; i++) {
+    const r = await chamar();
+    assert.equal(r.status, 200);
+    seq1.push(`${r.body.nome}:${r.body.regra_aplicada}`);
+  }
+  assert.deepEqual(seq1, ['Idoso 1:c', 'Idoso 2:c', 'Normal 1:b', 'Idoso 3:c', 'Normal 2:d']);
+
+  // Cenário 2: Superprioridade absoluta (80+, PCD, TEA, Gestante) fura até 2:1 e normal >= 60min
+  dbPriorityLog = [
+    { id: 1, setor: 'Recepção', filtro_profissional: '', nivel_calculado: 2 },
+    { id: 2, setor: 'Recepção', filtro_profissional: '', nivel_calculado: 2 }
+  ];
+  dbPatients = [
+    { id: 10, nome: 'Normal 75m', setor: 'Recepção', status: 'aguardando', prioridade: 'geral', nivel_prioridade: 3, ordem_prioridade_odonto: 99, created_at_ms: nowFakeMs - 75 * 60000 },
+    { id: 11, nome: 'Idoso 80+', setor: 'Recepção', status: 'aguardando', prioridade: 'prioritario', nivel_prioridade: 1, ordem_prioridade_odonto: 1, created_at_ms: nowFakeMs - 2 * 60000 },
+    { id: 12, nome: 'PCD', setor: 'Recepção', status: 'aguardando', prioridade: 'prioritario', nivel_prioridade: 2, ordem_prioridade_odonto: 2, created_at_ms: nowFakeMs - 2 * 60000 },
+    { id: 13, nome: 'TEA', setor: 'Recepção', status: 'aguardando', prioridade: 'prioritario', nivel_prioridade: 2, ordem_prioridade_odonto: 3, created_at_ms: nowFakeMs - 2 * 60000 },
+    { id: 14, nome: 'Gestante', setor: 'Recepção', status: 'aguardando', prioridade: 'prioritario', nivel_prioridade: 2, ordem_prioridade_odonto: 4, created_at_ms: nowFakeMs - 2 * 60000 }
+  ];
+  const seq2 = [];
+  for (let i = 0; i < 5; i++) {
+    const r = await chamar();
+    seq2.push(`${r.body.nome}:${r.body.regra_aplicada}`);
+  }
+  assert.deepEqual(seq2, ['Idoso 80+:c', 'PCD:c', 'TEA:c', 'Gestante:c', 'Normal 75m:a']);
+
+  // Cenário 3: Limite anti-espera (60 min) com 0 chamadas anteriores garante Normal antes de Idoso 60+
+  dbPriorityLog = [];
+  dbPatients = [
+    { id: 20, nome: 'Idoso 60+ Novo', setor: 'Recepção', status: 'aguardando', prioridade: 'prioritario', nivel_prioridade: 2, ordem_prioridade_odonto: 9, created_at_ms: nowFakeMs - 5 * 60000 },
+    { id: 21, nome: 'Normal 65m', setor: 'Recepção', status: 'aguardando', prioridade: 'geral', nivel_prioridade: 3, ordem_prioridade_odonto: 99, created_at_ms: nowFakeMs - 65 * 60000 }
+  ];
+  const s3a = await chamar();
+  const s3b = await chamar();
+  assert.equal(`${s3a.body.nome}:${s3a.body.regra_aplicada}`, 'Normal 65m:a');
+  assert.equal(`${s3b.body.nome}:${s3b.body.regra_aplicada}`, 'Idoso 60+ Novo:c');
+
+  // Cenário 4: Posição manual fixada (sort_order) tem precedência máxima
+  dbPriorityLog = [];
+  dbPatients = [
+    { id: 30, nome: 'Idoso 80+', setor: 'Recepção', status: 'aguardando', prioridade: 'prioritario', nivel_prioridade: 1, ordem_prioridade_odonto: 1, sort_order: null, created_at_ms: nowFakeMs - 20 * 60000 },
+    { id: 31, nome: 'Fixado Manual', setor: 'Recepção', status: 'aguardando', prioridade: 'geral', nivel_prioridade: 3, ordem_prioridade_odonto: 99, sort_order: 1, created_at_ms: nowFakeMs - 1 * 60000 }
+  ];
+  const s4 = await chamar();
+  assert.equal(`${s4.body.nome}:${s4.body.regra_aplicada}`, 'Fixado Manual:d');
+
+  // Cenário 5: Somente prioritários na fila nunca trava após 2 chamadas consecutivas
+  dbPriorityLog = [
+    { id: 1, setor: 'Recepção', filtro_profissional: '', nivel_calculado: 2 },
+    { id: 2, setor: 'Recepção', filtro_profissional: '', nivel_calculado: 2 }
+  ];
+  dbPatients = [
+    { id: 40, nome: 'Idoso 60+ Unico', setor: 'Recepção', status: 'aguardando', prioridade: 'prioritario', nivel_prioridade: 2, ordem_prioridade_odonto: 9, created_at_ms: nowFakeMs - 5 * 60000 }
+  ];
+  const s5 = await chamar();
+  assert.equal(`${s5.body.nome}:${s5.body.regra_aplicada}`, 'Idoso 60+ Unico:c');
+});

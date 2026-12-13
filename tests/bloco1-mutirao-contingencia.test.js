@@ -797,13 +797,16 @@ test('Fase 1 (#1 Backend Concorrência & 7 Setores): POST /api/call-next e POST 
         filtroEtapa = params[idxP++];
       }
       const candidates = dbPatients
-        .filter(p =>
-          p.setor === setor &&
-          p.status === 'aguardando' &&
-          !p.ausente_temporario &&
-          (!filtroProf || p.profissional === filtroProf || !p.profissional) &&
-          (!filtroEtapa || p.etapa_fluxo === filtroEtapa)
-        )
+        .filter(p => {
+          if (p.setor !== setor || p.status !== 'aguardando' || p.ausente_temporario) return false;
+          if (filtroProf && p.profissional && p.profissional !== filtroProf) return false;
+          if (filtroEtapa && p.etapa_fluxo !== filtroEtapa) return false;
+          if (s.includes('sort_order IS NOT NULL') && p.sort_order == null) return false;
+          if (s.includes('99 <= $') && (p.ordem_prioridade_odonto || 99) > Number(params[params.length - 1])) return false;
+          if (s.includes('>= $') && 1 < Number(params[params.length - 1])) return false;
+          if (s.includes('IN (1, 2)') && !['1', '2'].includes(String(p.nivel_prioridade || 3))) return false;
+          return true;
+        })
         .map(p => ({ ...p, espera_calc_min: 1 }));
       return { rows: candidates.slice(0, 1) };
     }
@@ -882,9 +885,10 @@ test('Fase 1 (#1 Backend Concorrência & 7 Setores): POST /api/call-next e POST 
     io: { emit: () => {} },
     SETORES: ['Acolhimento', 'Farmácia', 'Regulação', 'Médico', 'Enfermagem', 'Odontologia', 'Téc. Enfermagem'],
     SETORES_HORARIO_MARCADO: ['Médico', 'Odontologia', 'Enfermagem'],
-    CONFIG_PRIORIDADE: { PROPORCAO_PRIORITARIOS: 99, LIMITE_ESPERA_NORMAL_MIN: 999 },
+    CONFIG_PRIORIDADE: { PROPORCAO_PRIORITARIOS: 99, LIMITE_ESPERA_NORMAL_MIN: 999, SUPERPRIORIDADE_MAX_RANK: 4 },
     SQL_ORDEM_FILA: 'created_at ASC',
     SQL_NIVEL_EFETIVO: '3',
+    SQL_ODONTO_PRIO_RANK: '99',
     garantirColunasEscuta: async () => {},
     normalizarPayloadExamesColeta: () => null,
     calcularNivelPrioridade: () => ({ prioridade: 'geral', tipo_prioridade: null, nivel: 3, idade: 30 }),
