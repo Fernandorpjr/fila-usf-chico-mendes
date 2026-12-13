@@ -3181,9 +3181,24 @@ async function rechamarPacienteNaFila(id, nome, setor, medico, btnElement) {
 
 function updatePainelFullscreenBtn() {
   const btn = document.getElementById('btn-painel-fullscreen');
-  if (!btn) return;
   const isFs = Boolean(document.fullscreenElement);
+  const painel = document.querySelector('#screen-painel .painel-screen');
+  if (painel) {
+    painel.classList.toggle('is-fullscreen', isFs);
+    painel.classList.remove('fs-controls-open');
+  }
+  const btnFsCtrl = document.getElementById('btn-tv-fs-controls');
+  if (btnFsCtrl) btnFsCtrl.textContent = '⚙️ Controles';
+  if (!btn) return;
   btn.textContent = isFs ? '✕ Sair Tela Cheia' : '⛶ Tela Cheia';
+}
+
+function togglePainelControlesFullscreen() {
+  const painel = document.querySelector('#screen-painel .painel-screen');
+  if (!painel) return;
+  const open = painel.classList.toggle('fs-controls-open');
+  const btn = document.getElementById('btn-tv-fs-controls');
+  if (btn) btn.textContent = open ? '✕ Ocultar Controles' : '⚙️ Controles';
 }
 
 function togglePainelFullscreen() {

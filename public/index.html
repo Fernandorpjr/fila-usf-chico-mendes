@@ -608,6 +608,79 @@
     .painel-fids-head, .painel-fids-row { grid-template-columns: 64px 1fr 1fr 40px; padding: 10px 12px; }
   }
 
+  /* === MOLDURA INSTITUCIONAL USF CHICO MENDES NA ABA TV (OPÇÃO A) === */
+  .painel-screen.painel-moldura-ativa { background: #06143b; padding: 10px 18px 14px; gap: 10px; align-items: center; }
+  .painel-screen.painel-moldura-ativa .painel-tv-stage { position: relative; width: min(100%, calc((100vh - 175px) * 16 / 9)); aspect-ratio: 16 / 9; margin: 0 auto; border-radius: 18px; overflow: hidden; background: #ffffff url('tv-moldura-usf.jpg?v=1.0') center / 100% 100% no-repeat; box-shadow: 0 18px 46px rgba(0, 0, 0, 0.48); }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-brand-fallback { display: none; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-topbar { position: absolute; top: 1.4%; left: 0; right: 2.2%; height: 15.5%; padding: 0; border-bottom: none; justify-content: flex-end; align-items: center; z-index: 4; pointer-events: none; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-topbar-right { pointer-events: auto; gap: 10px; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-clock-box { padding: 5px 14px; background: rgba(4, 18, 64, 0.72); border: 1px solid rgba(191, 219, 254, 0.45); backdrop-filter: blur(4px); }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-clock-time { font-size: clamp(18px, 1.9vw, 26px); }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-clock-date { font-size: 10px; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-tv-content { position: absolute; top: 24%; bottom: 23.5%; left: 2.6%; right: 2.6%; display: flex; flex-direction: column; gap: 8px; min-height: 0; z-index: 3; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .tv-silencio-banner { margin-bottom: 0; padding: 7px 16px; font-size: clamp(13px, 1.35vw, 19px); border-radius: 10px; flex-shrink: 0; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-board-grid { flex: 1; min-height: 0; gap: 16px; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-main-call { min-height: 0; height: 100%; padding: clamp(12px, 1.8vh, 22px) clamp(14px, 1.8vw, 24px); background: linear-gradient(145deg, #072060 0%, #0d3287 100%); box-shadow: 0 10px 28px rgba(7, 22, 69, 0.28); }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-call-pill { margin-bottom: 10px; padding: 5px 14px; font-size: 12.5px; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-call-name { font-size: clamp(28px, 3.2vw, 52px); margin-bottom: 12px; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-gate-box { padding: 9px 22px; margin-bottom: 8px; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-gate-value { font-size: clamp(18px, 1.85vw, 28px); }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-prof-line { font-size: clamp(15px, 1.35vw, 19px); margin-top: 4px; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .priority-badge-tv { margin-top: 8px; padding: 5px 14px; font-size: 13px; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-main-call.has-simultaneos { padding: clamp(10px, 1.3vh, 16px) clamp(12px, 1.5vw, 18px); }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-main-call.has-simultaneos .painel-call-pill { margin-bottom: 4px; padding: 4px 12px; font-size: 11px; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-main-call.has-simultaneos .painel-call-name { font-size: clamp(22px, 2.35vw, 38px); margin-bottom: 6px; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-main-call.has-simultaneos .painel-gate-box { padding: 6px 16px; margin-bottom: 4px; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-main-call.has-simultaneos .painel-gate-value { font-size: clamp(16px, 1.55vw, 22px); }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-simultaneos-wrap { margin-top: 8px; padding-top: 8px; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-sim-card { padding: 7px 10px; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-sim-name { font-size: clamp(13px, 1.1vw, 15.5px); }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-history-board { min-height: 0; height: 100%; background: rgba(7, 24, 72, 0.96); box-shadow: 0 10px 28px rgba(7, 22, 69, 0.25); }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-history-title { padding: 10px 16px; font-size: 13.5px; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-fids-head { padding: 8px 14px; font-size: 11px; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-history-grid { max-height: none; flex: 1; min-height: 0; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-fids-row { padding: 9px 14px; }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-fids-name { font-size: clamp(15px, 1.3vw, 18.5px); }
+  .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-fids-dest { font-size: clamp(13px, 1.05vw, 15px); }
+
+  /* Barra de Controles fora da moldura (aba normal) + Tela Cheia 100% limpa (Opção A) */
+  .painel-screen.painel-moldura-ativa .painel-footer-bar { width: min(100%, calc((100vh - 175px) * 16 / 9)); margin: 0 auto; }
+  .tv-fs-controls-toggle { display: none; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 999px; border: 1.5px solid rgba(147, 197, 253, 0.6); background: rgba(6, 20, 59, 0.86); color: #f8fafc; font-family: 'Nunito', sans-serif; font-size: 12px; font-weight: 800; cursor: pointer; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); transition: opacity 0.2s ease, transform 0.2s ease; }
+  #screen-painel:fullscreen .painel-screen.painel-moldura-ativa,
+  .painel-screen.painel-moldura-ativa.is-fullscreen { width: 100vw; height: 100vh; min-height: 100vh; padding: 0; gap: 0; justify-content: center; background: #041133; overflow: hidden; }
+  #screen-painel:fullscreen .painel-screen.painel-moldura-ativa .painel-tv-stage,
+  .painel-screen.painel-moldura-ativa.is-fullscreen .painel-tv-stage { width: min(100vw, calc(100vh * 16 / 9)); height: min(100vh, calc(100vw * 9 / 16)); max-width: none; aspect-ratio: auto; border-radius: 0; box-shadow: none; }
+  #screen-painel:fullscreen .painel-screen.painel-moldura-ativa .tv-fs-controls-toggle,
+  .painel-screen.painel-moldura-ativa.is-fullscreen .tv-fs-controls-toggle { display: inline-flex; position: absolute; bottom: 1.8%; left: 50%; transform: translateX(-50%); z-index: 40; opacity: 0.28; }
+  #screen-painel:fullscreen .painel-screen.painel-moldura-ativa .tv-fs-controls-toggle:hover,
+  #screen-painel:fullscreen .painel-screen.painel-moldura-ativa.fs-controls-open .tv-fs-controls-toggle,
+  .painel-screen.painel-moldura-ativa.is-fullscreen .tv-fs-controls-toggle:hover,
+  .painel-screen.painel-moldura-ativa.is-fullscreen.fs-controls-open .tv-fs-controls-toggle { opacity: 1; }
+  #screen-painel:fullscreen .painel-screen.painel-moldura-ativa .painel-footer-bar,
+  .painel-screen.painel-moldura-ativa.is-fullscreen .painel-footer-bar { position: fixed; left: 16px; right: 16px; bottom: 52px; width: auto; max-width: none; z-index: 45; opacity: 0; pointer-events: none; transform: translateY(16px); transition: opacity 0.22s ease, transform 0.22s ease; background: rgba(5, 16, 52, 0.94); backdrop-filter: blur(8px); }
+  #screen-painel:fullscreen .painel-screen.painel-moldura-ativa.fs-controls-open .painel-footer-bar,
+  #screen-painel:fullscreen .painel-screen.painel-moldura-ativa .painel-footer-bar:hover,
+  #screen-painel:fullscreen .painel-screen.painel-moldura-ativa .painel-tv-stage:has(.tv-fs-controls-toggle:hover) ~ .painel-footer-bar,
+  .painel-screen.painel-moldura-ativa.is-fullscreen.fs-controls-open .painel-footer-bar,
+  .painel-screen.painel-moldura-ativa.is-fullscreen .painel-footer-bar:hover { opacity: 1; pointer-events: auto; transform: translateY(0); }
+
+  /* Preserva Modo Alto Contraste sem interferência da moldura (normal e fullscreen) */
+  #screen-painel:fullscreen .painel-screen.painel-moldura-ativa.painel-alto-contraste,
+  .painel-screen.painel-moldura-ativa.painel-alto-contraste { padding: 24px 28px; align-items: stretch; gap: 20px; overflow-y: auto; }
+  #screen-painel:fullscreen .painel-screen.painel-moldura-ativa.painel-alto-contraste .painel-tv-stage,
+  .painel-screen.painel-moldura-ativa.painel-alto-contraste .painel-tv-stage { width: 100%; height: auto; max-width: none; aspect-ratio: auto; background: transparent !important; border-radius: 0; box-shadow: none; overflow: visible; display: flex; flex-direction: column; gap: 20px; flex: 1; }
+  .painel-screen.painel-moldura-ativa.painel-alto-contraste .painel-tv-content { display: flex; flex-direction: column; gap: 16px; flex: 1; }
+  .painel-screen.painel-moldura-ativa.painel-alto-contraste .painel-footer-bar { width: 100%; }
+
+  @media (max-width: 960px) {
+    .painel-screen.painel-moldura-ativa { padding: 14px; align-items: stretch; }
+    .painel-screen.painel-moldura-ativa .painel-tv-stage { width: 100%; aspect-ratio: auto; background: linear-gradient(160deg, var(--blue-bg) 0%, #091d57 55%, #071645 100%); display: flex; flex-direction: column; gap: 16px; padding: 16px; }
+    .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-brand-fallback { display: flex; }
+    .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-topbar { position: static; height: auto; justify-content: space-between; padding-bottom: 12px; border-bottom: 2px solid rgba(255, 255, 255, 0.16); pointer-events: auto; }
+    .painel-screen.painel-moldura-ativa:not(.painel-alto-contraste) .painel-tv-content { position: static; display: flex; flex-direction: column; gap: 14px; }
+    .painel-screen.painel-moldura-ativa .painel-footer-bar { width: 100%; }
+  }
+
   /* === CARDS KANBAN LIMPOS DO ACOLHIMENTO (FLUXO INTEGRADO) === */
   .acol-toolbar-box { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); border-radius: 14px; padding: 14px 16px; margin-bottom: 18px; backdrop-filter: blur(8px); }
   .acol-stages-grid.single-col { grid-template-columns: 1fr !important; }
@@ -5506,60 +5579,67 @@
   <!-- ============ TÉC. ENFERMAGEM ============ -->
   <div class="screen" id="screen-tec_enfermagem"></div>
 
-  <!-- ============ PAINEL PÚBLICO (ESTILO AEROPORTO) ============ -->
+  <!-- ============ PAINEL PÚBLICO (ESTILO AEROPORTO COM MOLDURA INSTITUCIONAL) ============ -->
   <div class="screen" id="screen-painel">
-    <div class="painel-screen">
-      <!-- Faixa Superior estilo Aeroporto -->
-      <div class="painel-topbar">
-        <div class="painel-brand-wrap">
-          <div>
-            <div class="painel-logo-text"><span style="color:#fff;">U</span><span style="color:var(--green);">S</span><span style="color:var(--orange);">F</span><span style="color:#fff;margin-left:8px;">Chico Mendes</span></div>
-            <div class="painel-title">📺 Painel de Chamadas ao Vivo</div>
+    <div class="painel-screen painel-moldura-ativa">
+      <div class="painel-tv-stage">
+        <!-- Faixa Superior (Canto direito: Rede + Relógio sobre a barra da moldura) -->
+        <div class="painel-topbar">
+          <div class="painel-brand-wrap painel-brand-fallback">
+            <div>
+              <div class="painel-logo-text"><span style="color:#fff;">U</span><span style="color:var(--green);">S</span><span style="color:var(--orange);">F</span><span style="color:#fff;margin-left:8px;">Chico Mendes</span></div>
+              <div class="painel-title">📺 Painel de Chamadas ao Vivo</div>
+            </div>
+          </div>
+          <div class="painel-topbar-right">
+            <button type="button" id="painel-net-status" class="net-status-pill" onclick="verificarConexaoAgora(true)" title="Status da internet no Painel TV" aria-label="Status da internet no Painel TV">
+              <span class="net-dot"></span>
+              <span id="painel-net-status-text">Conectado</span>
+            </button>
+            <div class="painel-clock-box">
+              <div class="painel-clock-time" id="painel-clock-time">--:--:--</div>
+              <div class="painel-clock-date" id="painel-clock-date">--/--/----</div>
+            </div>
           </div>
         </div>
-        <div class="painel-topbar-right">
-          <button type="button" id="painel-net-status" class="net-status-pill" onclick="verificarConexaoAgora(true)" title="Status da internet no Painel TV" aria-label="Status da internet no Painel TV">
-            <span class="net-dot"></span>
-            <span id="painel-net-status-text">Conectado</span>
-          </button>
-          <div class="painel-clock-box">
-            <div class="painel-clock-time" id="painel-clock-time">--:--:--</div>
-            <div class="painel-clock-date" id="painel-clock-date">--/--/----</div>
+
+        <!-- Miolo Central Seguro (entre logotipo superior e logotipos inferiores da moldura) -->
+        <div class="painel-tv-content">
+          <div id="tv-silencio-banner" class="tv-silencio-banner" role="alert" aria-live="assertive">
+            <span>🤫 Atenção: pedimos silêncio na sala de espera para que todos possam ouvir as chamadas com clareza.</span>
+          </div>
+
+          <!-- Grade Principal 2 Colunas -->
+          <div class="painel-board-grid">
+            <!-- Esquerda: Chamada Atual -->
+            <div class="painel-main-call" id="painel-main">
+              <div class="painel-empty">⏳ Aguardando chamadas...</div>
+            </div>
+
+            <!-- Direita: Tabela estilo Painel de Embarque -->
+            <div class="painel-history-board">
+              <div class="painel-history-title">
+                <span>🕐 Últimas Chamadas</span>
+                <span style="font-size:11px;color:#94a3b8;font-weight:700;" id="painel-history-count">0 chamadas</span>
+              </div>
+              <div class="painel-fids-head">
+                <span>HORA</span>
+                <span>PACIENTE</span>
+                <span>DESTINO / SETOR</span>
+                <span style="text-align:center;">VOZ</span>
+              </div>
+              <div class="painel-history-grid" id="painel-history">
+                <div style="text-align:center;color:rgba(255,255,255,0.35);padding:32px;font-size:14px;font-weight:600;">Nenhuma chamada registrada</div>
+              </div>
+            </div>
           </div>
         </div>
+
+        <button type="button" id="btn-tv-fs-controls" class="tv-fs-controls-toggle" onclick="togglePainelControlesFullscreen()" title="Mostrar ou ocultar controles da TV em Tela Cheia">⚙️ Controles</button>
       </div>
 
-      <div id="tv-silencio-banner" class="tv-silencio-banner" role="alert" aria-live="assertive">
-        <span>🤫 Atenção: pedimos silêncio na sala de espera para que todos possam ouvir as chamadas com clareza.</span>
-      </div>
-
-      <!-- Grade Principal 2 Colunas -->
-      <div class="painel-board-grid">
-        <!-- Esquerda: Chamada Atual -->
-        <div class="painel-main-call" id="painel-main">
-          <div class="painel-empty">⏳ Aguardando chamadas...</div>
-        </div>
-
-        <!-- Direita: Tabela estilo Painel de Embarque -->
-        <div class="painel-history-board">
-          <div class="painel-history-title">
-            <span>🕐 Últimas Chamadas</span>
-            <span style="font-size:11px;color:#94a3b8;font-weight:700;" id="painel-history-count">0 chamadas</span>
-          </div>
-          <div class="painel-fids-head">
-            <span>HORA</span>
-            <span>PACIENTE</span>
-            <span>DESTINO / SETOR</span>
-            <span style="text-align:center;">VOZ</span>
-          </div>
-          <div class="painel-history-grid" id="painel-history">
-            <div style="text-align:center;color:rgba(255,255,255,0.35);padding:32px;font-size:14px;font-weight:600;">Nenhuma chamada registrada</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Rodapé discreto com Ticker e Controles -->
-      <div class="painel-footer-bar">
+      <!-- Rodapé discreto fora da moldura (oculto em Tela Cheia até passar o mouse/clicar em Controles) -->
+      <div class="painel-footer-bar" id="painel-footer-bar">
         <div class="painel-ticker-msg">🏥 USF Chico Mendes • Acompanhe seu nome e destino no painel • Em caso de dúvida, procure a Recepção</div>
         <div class="painel-controls-row">
           <button class="btn-3d" onclick="speakPatientName(this)" style="background:linear-gradient(135deg,var(--green),var(--green-dark));color:var(--white);border:none;border-radius:10px;padding:10px 18px;font-family:'Nunito',sans-serif;font-size:14px;font-weight:800;cursor:pointer;box-shadow:0 4px 12px rgba(74,171,60,0.35);display:flex;align-items:center;gap:6px;">🔊 Chamar pelo Nome</button>
@@ -7869,6 +7949,6 @@
 <script src="receitas-previa.js?v=3.2"></script>
 <script src="formularios-pec.js?v=2.8"></script>
 <script src="regulacao-sisreg.js?v=2.8"></script>
-<script src="app.js?v=9.10"></script>
+<script src="app.js?v=9.11"></script>
 </body>
 </html>

@@ -136,3 +136,22 @@ test('Bloco 4 Voz da TV: suporta modos Paciente/Usuário/Por Setor/Atenção e a
   assert.equal(appSrc.includes('executarAvisoSilencioLocal'), true);
   assert.equal(appSrc.includes('__AVISO_SILENCIO__'), true);
 });
+
+test('Moldura Institucional na TV (Opção A): imagem tv-moldura-usf.jpg, palco 16:9, Tela Cheia limpa e Alto Contraste preservado', () => {
+  const molduraPath = path.join(ROOT, 'public', 'tv-moldura-usf.jpg');
+  assert.equal(fs.existsSync(molduraPath), true, 'public/tv-moldura-usf.jpg deve existir');
+  assert.ok(fs.statSync(molduraPath).size > 10000, 'Imagem da moldura deve ter tamanho válido');
+
+  const freshHtml = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  const freshApp = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+
+  assert.equal(freshHtml.includes('painel-screen painel-moldura-ativa'), true);
+  assert.equal(freshHtml.includes('class="painel-tv-stage"'), true);
+  assert.equal(freshHtml.includes('class="painel-tv-content"'), true);
+  assert.equal(freshHtml.includes('tv-moldura-usf.jpg'), true);
+  assert.equal(freshHtml.includes('id="btn-tv-fs-controls"'), true);
+  assert.equal(freshHtml.includes('.painel-screen.painel-moldura-ativa.painel-alto-contraste'), true);
+
+  assert.equal(freshApp.includes('function togglePainelControlesFullscreen()'), true);
+  assert.equal(freshApp.includes("painel.classList.toggle('is-fullscreen', isFs)"), true);
+});
