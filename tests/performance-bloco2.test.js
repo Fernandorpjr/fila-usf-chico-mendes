@@ -316,3 +316,91 @@ test('Fase 3 (#8A SQL Indexável & Fuso Recife): zero America/Sao_Paulo no backe
   assert.equal(serverSrc.includes("AND created_at < (NOW() - INTERVAL '30 minutes')"), true);
   assert.equal(serverSrc.includes("NOW() AT TIME ZONE 'America/Recife' - INTERVAL '30 minutes'"), false);
 });
+
+test('Fase 3 (#8B Receitas Leves): anexarResumoPrevias lê tem_imagem/qtd_anexos/anexos_meta sem descompactar TOAST e salvarPreviaReceita grava metadados leves', async () => {
+  const receitasPath = path.join(ROOT, 'lib', 'receitas.js');
+  const receitasSrc = fs.readFileSync(receitasPath, 'utf8');
+  const { salvarPreviaReceita, anexarResumoPrevias } = require('../lib/receitas');
+
+  const idxAnexar = receitasSrc.indexOf('async function anexarResumoPrevias(');
+  const idxEndAnexar = receitasSrc.indexOf('const PROMPT_OCR_RECEITA');
+  assert.ok(idxAnexar > 0 && idxEndAnexar > idxAnexar);
+  const anexarSlice = receitasSrc.slice(idxAnexar, idxEndAnexar);
+
+  assert.equal(anexarSlice.includes('tem_imagem'), true);
+  assert.equal(anexarSlice.includes('qtd_anexos'), true);
+  assert.equal(anexarSlice.includes('anexos_meta'), true);
+  assert.equal(anexarSlice.includes('imagem_base64'), false);
+  assert.equal(anexarSlice.includes('LENGTH('), false);
+  assert.equal(anexarSlice.includes('jsonb_array_elements'), false);
+
+  const queries = [];
+  let storedRow = null;
+  const mockDb = {
+    async query(sql, params = []) {
+      const s = String(sql).replace(/\s+/g, ' ').trim();
+      queries.push({ sql: s, params });
+      if (s.startsWith('INSERT INTO receitas_previas')) {
+        const metaParsed = params[19] ? JSON.parse(params[19]) : null;
+        storedRow = {
+          id: 10,
+          patient_id: params[0],
+          tipo_receita: params[1],
+          medicamentos: params[2],
+          data_emissao: params[3],
+          data_vencimento: params[4],
+          dias_restantes: params[5],
+          urgencia: params[6],
+          paciente_nome_ocr: params[7],
+          paciente_cns: params[8],
+          medico_emitente: params[9],
+          confianca: params[10],
+          fila_sugerida: params[11],
+          observacoes: params[12],
+          dados_extras: params[14] ? JSON.parse(params[14]) : null,
+          itens_medicamentos: params[16] ? JSON.parse(params[16]) : null,
+          status_revisao: 'pendente',
+          revisado_por: null,
+          tem_imagem: params[17],
+          qtd_anexos: params[18],
+          anexos_meta: metaParsed
+        };
+        return { rows: [storedRow] };
+      }
+      if (s.includes('FROM receitas_previas WHERE patient_id = ANY(')) {
+        assert.equal(s.includes('imagem_base64'), false);
+        assert.equal(s.includes('jsonb_array_elements'), false);
+        return { rows: storedRow ? [storedRow] : [] };
+      }
+      return { rows: [] };
+    }
+  };
+
+  const saved = await salvarPreviaReceita(mockDb, 77, {
+    tipo_receita: 'comum',
+    medicamentos: 'Losartana 50mg',
+    anexos: [
+      { id: 'a1', categoria: 'receita_branca', rotulo: 'Frente', imagem_base64: 'data:image/jpeg;base64,' + 'A'.repeat(40) },
+      { id: 'a2', categoria: 'receita_branca', rotulo: 'Verso', imagem_base64: 'data:image/jpeg;base64,' + 'B'.repeat(40) }
+    ]
+  });
+
+  const insCall = queries.find(q => q.sql.startsWith('INSERT INTO receitas_previas'));
+  assert.ok(insCall);
+  assert.equal(insCall.params[17], true);
+  assert.equal(insCall.params[18], 2);
+  const parsedMeta = JSON.parse(insCall.params[19]);
+  assert.equal(parsedMeta.length, 2);
+  assert.equal(parsedMeta[0].id, 'a1');
+  assert.equal(parsedMeta[0].rotulo, 'Frente');
+  assert.equal(parsedMeta[0].imagem_base64, undefined);
+  assert.equal(saved.tem_imagem, true);
+  assert.equal(saved.qtd_anexos, 2);
+
+  const queueRows = [{ id: 77 }];
+  await anexarResumoPrevias(queueRows, mockDb);
+  assert.ok(queueRows[0].previa_receita);
+  assert.equal(queueRows[0].previa_receita.tem_imagem, true);
+  assert.equal(queueRows[0].previa_receita.qtd_anexos, 2);
+  assert.equal(queueRows[0].previa_receita.anexos_meta.length, 2);
+});
