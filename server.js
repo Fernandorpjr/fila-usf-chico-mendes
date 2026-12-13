@@ -3966,14 +3966,18 @@ app.get('/api/current-calling', async (req, res) => {
     SETORES.forEach(s => { current[s] = null; });
 
     const r = await pool.query(
-      `WITH chamando AS (
-         SELECT DISTINCT ON (setor)
-           id, nome, setor, horario, status, medico, consultorio, profissional,
-           (prioridade = 'prioritario' OR COALESCE(nivel_prioridade, 3) IN (1, 2)) AS eh_prioritario,
-           etapa_fluxo, created_at, updated_at
+      `WITH chamando_salas AS (
+         SELECT DISTINCT ON (setor, COALESCE(NULLIF(TRIM(consultorio), ''), NULLIF(TRIM(profissional), ''), NULLIF(TRIM(medico), ''), id::text))
+           id, nome, setor, (prioridade = 'prioritario' OR COALESCE(nivel_prioridade, 3) IN (1, 2)) AS eh_prioritario,
+           horario, status, medico, consultorio, profissional, etapa_fluxo, created_at, updated_at
          FROM patients
          WHERE setor = ANY($1::text[]) AND status = 'chamado'
-         ORDER BY setor, updated_at DESC NULLS LAST, id DESC
+         ORDER BY setor, COALESCE(NULLIF(TRIM(consultorio), ''), NULLIF(TRIM(profissional), ''), NULLIF(TRIM(medico), ''), id::text), updated_at DESC NULLS LAST, id DESC
+       ),
+       chamando AS (
+         SELECT * FROM chamando_salas
+         ORDER BY updated_at DESC NULLS LAST, id DESC
+         LIMIT 12
        ),
        atend AS (
          SELECT COUNT(DISTINCT ${SQL_PATIENT_KEY} || '|' || setor)::int AS cnt
@@ -4005,7 +4009,7 @@ app.get('/api/current-calling', async (req, res) => {
     const row = r.rows[0] || {};
     const chamandoRows = Array.isArray(row.chamando_rows) ? row.chamando_rows : [];
     for (const p of chamandoRows) {
-      if (p && p.setor && Object.prototype.hasOwnProperty.call(current, p.setor)) {
+      if (p && p.setor && Object.prototype.hasOwnProperty.call(current, p.setor) && !current[p.setor]) {
         current[p.setor] = p;
       }
     }
@@ -4030,6 +4034,7 @@ app.get('/api/current-calling', async (req, res) => {
 
     responderJsonComEtag(req, res, {
       current,
+      chamandoAtivos: chamandoRows,
       totalAtendidos: parseInt(row.total_atendidos, 10) || 0,
       totalDesistencias: parseInt(row.total_desistencias, 10) || 0,
       sistemaPausado: pausaStatus.pausado,
@@ -5382,14 +5387,18 @@ async function consultarCurrentCallingPayload() {
   SETORES.forEach(s => { current[s] = null; });
 
   const r = await pool.query(
-    `WITH chamando AS (
-       SELECT DISTINCT ON (setor)
-         id, nome, setor, horario, status, medico, consultorio, profissional,
-         (prioridade = 'prioritario' OR COALESCE(nivel_prioridade, 3) IN (1, 2)) AS eh_prioritario,
-         etapa_fluxo, created_at, updated_at
+    `WITH chamando_salas AS (
+       SELECT DISTINCT ON (setor, COALESCE(NULLIF(TRIM(consultorio), ''), NULLIF(TRIM(profissional), ''), NULLIF(TRIM(medico), ''), id::text))
+         id, nome, setor, (prioridade = 'prioritario' OR COALESCE(nivel_prioridade, 3) IN (1, 2)) AS eh_prioritario,
+         horario, status, medico, consultorio, profissional, etapa_fluxo, created_at, updated_at
        FROM patients
        WHERE setor = ANY($1::text[]) AND status = 'chamado'
-       ORDER BY setor, updated_at DESC NULLS LAST, id DESC
+       ORDER BY setor, COALESCE(NULLIF(TRIM(consultorio), ''), NULLIF(TRIM(profissional), ''), NULLIF(TRIM(medico), ''), id::text), updated_at DESC NULLS LAST, id DESC
+     ),
+     chamando AS (
+       SELECT * FROM chamando_salas
+       ORDER BY updated_at DESC NULLS LAST, id DESC
+       LIMIT 12
      ),
      atend AS (
        SELECT COUNT(DISTINCT ${SQL_PATIENT_KEY} || '|' || setor)::int AS cnt
@@ -5421,7 +5430,7 @@ async function consultarCurrentCallingPayload() {
   const row = r.rows[0] || {};
   const chamandoRows = Array.isArray(row.chamando_rows) ? row.chamando_rows : [];
   for (const p of chamandoRows) {
-    if (p && p.setor && Object.prototype.hasOwnProperty.call(current, p.setor)) {
+    if (p && p.setor && Object.prototype.hasOwnProperty.call(current, p.setor) && !current[p.setor]) {
       current[p.setor] = p;
     }
   }
@@ -5446,6 +5455,7 @@ async function consultarCurrentCallingPayload() {
 
   return {
     current,
+    chamandoAtivos: chamandoRows,
     totalAtendidos: parseInt(row.total_atendidos, 10) || 0,
     totalDesistencias: parseInt(row.total_desistencias, 10) || 0,
     sistemaPausado: pausaStatus.pausado,

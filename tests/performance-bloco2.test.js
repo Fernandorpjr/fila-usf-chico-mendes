@@ -148,7 +148,7 @@ test('Bloco 2 SQL & Vercel/Neon: elimina loops N+1, protege initDB por versão e
   const idxDashMetrics = serverSrc.indexOf("app.get('/api/dashboard/metrics'", idxCurr);
   const currSlice = serverSrc.slice(idxCurr, idxDashMetrics);
   assert.equal(currSlice.includes('for (const setor of SETORES)'), false);
-  assert.equal(currSlice.includes('DISTINCT ON (setor)'), true);
+  assert.equal(currSlice.includes('DISTINCT ON (setor'), true);
   assert.equal(currSlice.includes('responderJsonComEtag(req, res,'), true);
   assert.equal(currSlice.includes('exames_coleta'), false);
   assert.equal(currSlice.includes('cartao_sus'), false);
@@ -403,4 +403,86 @@ test('Fase 3 (#8B Receitas Leves): anexarResumoPrevias lê tem_imagem/qtd_anexos
   assert.equal(queueRows[0].previa_receita.tem_imagem, true);
   assert.equal(queueRows[0].previa_receita.qtd_anexos, 2);
   assert.equal(queueRows[0].previa_receita.anexos_meta.length, 2);
+});
+
+test('Fase 3 (#13 Multi-Consultório na TV): backend retorna chamandoAtivos por sala sem vazar dados clínicos e TV limita cards simultâneos', () => {
+  const vm = require('node:vm');
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+
+  // 1. Backend (/api/current-calling e consultarCurrentCallingPayload) retorna chamandoAtivos por sala sem vazar LGPD/categoria clínica
+  const idxCurr = serverSrc.indexOf("app.get('/api/current-calling'");
+  const currEnd = serverSrc.indexOf('// ====== DASHBOARD METRICS ======');
+  assert.ok(idxCurr > 0 && currEnd > idxCurr);
+  const currRouteSlice = serverSrc.slice(idxCurr, currEnd);
+  assert.equal(currRouteSlice.includes('chamando_salas'), true);
+  assert.equal(currRouteSlice.includes('chamandoAtivos: chamandoRows'), true);
+  assert.equal(currRouteSlice.includes('eh_prioritario'), true);
+  assert.equal(currRouteSlice.includes('tipo_prioridade'), false);
+  assert.equal(currRouteSlice.includes('cartao_sus'), false);
+
+  const idxConsult = serverSrc.indexOf('async function consultarCurrentCallingPayload()');
+  const consultEnd = serverSrc.indexOf('async function consultarTvHistoryRows()');
+  assert.ok(idxConsult > 0 && consultEnd > idxConsult);
+  const consultSlice = serverSrc.slice(idxConsult, consultEnd);
+  assert.equal(consultSlice.includes('chamando_salas'), true);
+  assert.equal(consultSlice.includes('chamandoAtivos: chamandoRows'), true);
+  assert.equal(consultSlice.includes('eh_prioritario'), true);
+  assert.equal(consultSlice.includes('tipo_prioridade'), false);
+  assert.equal(consultSlice.includes('cartao_sus'), false);
+
+  // 2. Frontend: aplicarDadosCurrentCalling popula chamandoAtivos e obterChamadasSimultaneasPainel controla deduplicação e limite
+  assert.equal(appSrc.includes('let chamandoAtivos = [];'), true);
+  assert.equal(appSrc.includes('const MAX_CARDS_SIMULTANEOS_TV = 3;'), true);
+  assert.equal(appSrc.includes('chamandoAtivos = Array.isArray(d.chamandoAtivos)'), true);
+
+  const idxStartHelpers = appSrc.indexOf('function normalizarTextoPainelKey(val)');
+  const idxUpdatePainel = appSrc.indexOf('function updatePainel()');
+  assert.ok(idxStartHelpers > 0 && idxUpdatePainel > idxStartHelpers);
+  const helpersSrc = appSrc.slice(idxStartHelpers, idxUpdatePainel);
+
+  const ctx = { MAX_CARDS_SIMULTANEOS_TV: 3 };
+  vm.createContext(ctx);
+  vm.runInContext(helpersSrc, ctx);
+
+  // Cenário A: 2 médicos chamando simultaneamente no mesmo setor (call_history.id != patients.id)
+  const heroMedico2 = { id: 999, nome: 'João Silva', setor: 'Médico', consultorio: '2', profissional: 'Dr. Carlos' };
+  const ativosDoisMedicos = [
+    { id: 12, nome: 'João Silva', setor: 'Médico', consultorio: '2', profissional: 'Dr. Carlos', eh_prioritario: false },
+    { id: 15, nome: 'Maria Souza', setor: 'Médico', consultorio: '1', profissional: 'Dra. Ana', eh_prioritario: true }
+  ];
+  const resDoisMedicos = ctx.obterChamadasSimultaneasPainel(heroMedico2, ativosDoisMedicos, 3);
+  assert.equal(resDoisMedicos.visiveis.length, 1);
+  assert.equal(resDoisMedicos.visiveis[0].nome, 'Maria Souza');
+  assert.equal(resDoisMedicos.visiveis[0].consultorio, '1');
+  assert.equal(resDoisMedicos.excedentes, 0);
+
+  // Cenário B: 6 salas chamando simultaneamente -> exibe no máximo 3 extras e sinaliza +2 salas
+  const ativosSeisSalas = [
+    { id: 12, nome: 'João Silva', setor: 'Médico', consultorio: '2', profissional: 'Dr. Carlos' },
+    { id: 15, nome: 'Maria Souza', setor: 'Médico', consultorio: '1', profissional: 'Dra. Ana', eh_prioritario: true },
+    { id: 18, nome: 'Pedro Santos', setor: 'Enfermagem', consultorio: '3', profissional: 'Enf. Paula' },
+    { id: 21, nome: 'Clara Lima', setor: 'Odontologia', consultorio: 'Odontológico', profissional: 'Dr. Lucas' },
+    { id: 24, nome: 'José Costa', setor: 'Farmácia', profissional: 'Farmacêutico' },
+    { id: 27, nome: 'Rita Alves', setor: 'Acolhimento', profissional: '2ª Escuta' },
+    // Encaminhamento ou sala duplicada não pode entrar
+    { id: 28, nome: 'Duplicado Cons 1', setor: 'Médico', consultorio: '1', profissional: 'Dra. Ana' },
+    { id: 29, nome: 'Encaminhado Teste', setor: 'Regulação', profissional: '➡️ Encaminhado pela Recepção' }
+  ];
+  const resSeis = ctx.obterChamadasSimultaneasPainel(heroMedico2, ativosSeisSalas, 3);
+  assert.equal(resSeis.visiveis.length, 3);
+  assert.equal(resSeis.excedentes, 2);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(resSeis.visiveis.map(x => x.nome))),
+    ['Maria Souza', 'Pedro Santos', 'Clara Lima']
+  );
+
+  // Cenário C: Apenas 1 sala chamando -> zero cards simultâneos extras
+  const resUnico = ctx.obterChamadasSimultaneasPainel(heroMedico2, [ativosDoisMedicos[0]], 3);
+  assert.equal(resUnico.visiveis.length, 0);
+  assert.equal(resUnico.excedentes, 0);
+
+  // 3. CSS responsivo + alto contraste na TV
+  assert.equal(indexHtml.includes('.painel-simultaneos-grid'), true);
+  assert.equal(indexHtml.includes('.painel-sim-card'), true);
+  assert.equal(indexHtml.includes('.painel-screen.painel-alto-contraste .painel-sim-card'), true);
 });

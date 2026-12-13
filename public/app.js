@@ -1193,6 +1193,8 @@ const PERMISSOES_ENCAMINHAMENTO = {
 // ====== STATE ======
 let queues = {}; SETORES.forEach(s => queues[s] = []);
 let currentCalling = {}; SETORES.forEach(s => currentCalling[s] = null);
+let chamandoAtivos = [];
+const MAX_CARDS_SIMULTANEOS_TV = 3;
 let callHistory = [], attendedPatients = [], totalAtendidos = 0, totalDesistencias = 0;
 let lastSpokenCallId = null, chatMessages = [], unreadChatCount = 0;
 let _historySeq = 0;
@@ -4037,7 +4039,10 @@ function aplicarDadosCurrentCalling(d) {
   if (typeof processarAvisoSilencioRemoto === 'function') {
     processarAvisoSilencioRemoto(d.avisoSilencio);
   }
-  currentCalling = d.current;
+  currentCalling = d.current || {};
+  chamandoAtivos = Array.isArray(d.chamandoAtivos)
+    ? d.chamandoAtivos
+    : Object.values(currentCalling).filter(Boolean);
   totalAtendidos = d.totalAtendidos || 0;
   totalDesistencias = d.totalDesistencias || 0;
   updateBanners();
@@ -4968,6 +4973,57 @@ function formatarDestinoPainel(p) {
   return `${(SECTOR_CONFIG[p.setor] || {}).icon || '📋'} ${p.setor}`;
 }
 
+function normalizarTextoPainelKey(val) {
+  return String(val || '').replace(/\s*\(sem designa[çc][aã]o\)/gi, '').trim().toLowerCase();
+}
+
+function obterChaveSalaPainel(p) {
+  if (!p) return '';
+  const setor = normalizarTextoPainelKey(p.setor);
+  const cons = normalizarTextoPainelKey(p.setor === 'Odontologia' ? 'Odontológico' : p.consultorio);
+  const prof = normalizarTextoPainelKey(p.profissional);
+  const med = normalizarTextoPainelKey(p.medico);
+  const sala = cons || prof || med;
+  return sala ? `${setor}|${sala}` : '';
+}
+
+function obterChamadasSimultaneasPainel(chamadaPrincipal, ativosLista, limite = MAX_CARDS_SIMULTANEOS_TV) {
+  const lista = Array.isArray(ativosLista) ? ativosLista : [];
+  const lim = Math.max(1, Number(limite) || MAX_CARDS_SIMULTANEOS_TV);
+
+  const mainNome = normalizarTextoPainelKey(chamadaPrincipal && chamadaPrincipal.nome);
+  const mainSetor = normalizarTextoPainelKey(chamadaPrincipal && chamadaPrincipal.setor);
+  const mainSala = obterChaveSalaPainel(chamadaPrincipal);
+
+  const salasVistas = new Set();
+  if (mainSala) salasVistas.add(mainSala);
+  const pacientesVistos = new Set();
+  if (mainNome && mainSetor) pacientesVistos.add(`${mainSetor}|${mainNome}`);
+
+  const filtradas = [];
+  for (const item of lista) {
+    if (!item || !item.nome) continue;
+    if (String(item.profissional || '').startsWith('➡️ Encaminhado')) continue;
+
+    const itemNome = normalizarTextoPainelKey(item.nome);
+    const itemSetor = normalizarTextoPainelKey(item.setor);
+    const itemPacienteKey = `${itemSetor}|${itemNome}`;
+    if (pacientesVistos.has(itemPacienteKey)) continue;
+
+    const itemSala = obterChaveSalaPainel(item);
+    if (itemSala && salasVistas.has(itemSala)) continue;
+
+    pacientesVistos.add(itemPacienteKey);
+    if (itemSala) salasVistas.add(itemSala);
+    filtradas.push(item);
+  }
+
+  return {
+    visiveis: filtradas.slice(0, lim),
+    excedentes: Math.max(0, filtradas.length - lim)
+  };
+}
+
 function updatePainel() {
   const main = document.getElementById('painel-main');
   const countEl = document.getElementById('painel-history-count');
@@ -4976,8 +5032,9 @@ function updatePainel() {
   const callsOnly = (callHistory || []).filter(h => !(h.profissional || '').startsWith('➡️ Encaminhado'));
   if (countEl) countEl.textContent = `${callsOnly.length} ${callsOnly.length === 1 ? 'chamada' : 'chamadas'}`;
 
-  if (callsOnly.length) {
-    const l = callsOnly[0];
+  const l = callsOnly[0] || (Array.isArray(chamandoAtivos) && chamandoAtivos[0]) || null;
+
+  if (l) {
     const cfg = SECTOR_CONFIG[l.setor] || {};
     const ehPrioTv = Boolean(l.eh_prioritario) || l.prioridade === 'prioritario';
     const prioBadge = ehPrioTv ? `<div class="priority-badge-tv">⭐ PRIORITÁRIO</div>` : '';
@@ -4992,6 +5049,43 @@ function updatePainel() {
       }
     }
 
+    const simultaneas = obterChamadasSimultaneasPainel(l, chamandoAtivos, MAX_CARDS_SIMULTANEOS_TV);
+    const temSimultaneas = simultaneas.visiveis.length > 0;
+    if (main) main.classList.toggle('has-simultaneos', temSimultaneas);
+
+    let simultaneasHtml = '';
+    if (temSimultaneas) {
+      const cardsHtml = simultaneas.visiveis.map(item => {
+        const destSim = formatarDestinoPainel(item);
+        const ehPrioSim = Boolean(item.eh_prioritario) || item.prioridade === 'prioritario';
+        const profSim = item.profissional
+          ? String(item.profissional).trim()
+          : (item.medico ? String(item.medico).replace(/\s*\(sem designa[çc][aã]o\)/gi, '').trim() : '');
+        const profSimLimpo = (profSim && profSim !== '2ª Escuta' && !/se dirija.*2ª escuta/i.test(profSim)) ? profSim : '';
+        return `
+          <div class="painel-sim-card">
+            <div class="painel-sim-dest">${escapeText(destSim)}</div>
+            <div class="painel-sim-name">${escapeText(item.nome)}${ehPrioSim ? ' <span class="painel-sim-prio" title="Atendimento Prioritário">⭐</span>' : ''}</div>
+            ${profSimLimpo ? `<div class="painel-sim-prof">👨‍⚕️ ${escapeText(profSimLimpo)}</div>` : ''}
+          </div>
+        `;
+      }).join('');
+      const badgeMais = simultaneas.excedentes > 0
+        ? `<span class="painel-simultaneos-more">+${simultaneas.excedentes} ${simultaneas.excedentes === 1 ? 'sala' : 'salas'}</span>`
+        : '';
+      simultaneasHtml = `
+        <div class="painel-simultaneos-wrap">
+          <div class="painel-simultaneos-header">
+            <span class="painel-simultaneos-title">🏥 TAMBÉM CHAMANDO AGORA</span>
+            ${badgeMais}
+          </div>
+          <div class="painel-simultaneos-grid cols-${simultaneas.visiveis.length}">
+            ${cardsHtml}
+          </div>
+        </div>
+      `;
+    }
+
     const callKey = `${l.id || ''}_${l.nome}_${l.horario_chamada || ''}`;
     if (_lastPainelCallKey && _lastPainelCallKey !== callKey && main) {
       main.classList.remove('painel-flash');
@@ -5000,7 +5094,6 @@ function updatePainel() {
     }
     _lastPainelCallKey = callKey;
 
-    main.classList && void 0;
     const mainHtml = `
       <div class="painel-call-pill"><span class="painel-call-dot"></span> CHAMANDO AGORA</div>
       <div class="painel-call-name">${escapeText(l.nome)}</div>
@@ -5010,9 +5103,11 @@ function updatePainel() {
       </div>
       ${profLine}
       ${prioBadge}
+      ${simultaneasHtml}
     `;
     setHtmlIfChanged(main, mainHtml);
   } else {
+    if (main) main.classList.remove('has-simultaneos');
     setHtmlIfChanged(main, '<div class="painel-empty">⏳ Aguardando chamadas...</div>');
   }
 
