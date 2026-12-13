@@ -420,7 +420,7 @@ function montarPayloadFormulario({ modo, setor, acsNome, paciente, previa, anexo
   const cid10 = ocrAtivo?.cid10 || ext.cid10 || '';
   const justificativaExtra = ocrAtivo?.justificativa || ext.justificativa || '';
 
-  const rawCns = previa?.paciente_cns || ocrAtivo?.paciente_cns || paciente?.cns || '';
+  const rawCns = previa?.paciente_cns || ocrAtivo?.paciente_cns || paciente?.cns || paciente?.cartao_sus || '';
   const rawCpf = ocrAtivo?.paciente_cpf || ext.paciente_cpf || previa?.paciente_cpf || paciente?.cpf || '';
   const docs = separarCnsCpfFront(rawCns, rawCpf);
   const endDecomp = decomporEnderecoFront({
@@ -668,7 +668,27 @@ function abrirFormularioOficial(tipoForm, contexto = {}) {
   }
 }
 
-function abrirFormularioDaPrevia(tipoForm) {
+async function enriquecerDocumentosPacienteFormulario(paciente) {
+  if (!paciente || !paciente.id || paciente.cpf || paciente.cartao_sus || paciente.cns) {
+    return paciente;
+  }
+  try {
+    const r = await fetch(`${API_URL}/patients/${encodeURIComponent(paciente.id)}/documentos`, {
+      cache: 'no-store'
+    });
+    if (!r.ok) return paciente;
+    const doc = await r.json();
+    return {
+      ...paciente,
+      cpf: doc.cpf || '',
+      cartao_sus: doc.cartao_sus || ''
+    };
+  } catch (_) {
+    return paciente;
+  }
+}
+
+async function abrirFormularioDaPrevia(tipoForm) {
   const ctx = window._previaModalDadosAtuais || {};
   const setor = ctx.setor || 'Médico';
   const pacMemoria = ctx.patientId ? buscarPacienteNaMemoria(ctx.patientId, setor) : null;
@@ -677,6 +697,7 @@ function abrirFormularioDaPrevia(tipoForm) {
   let pacienteFinal = (pacMemoria || pacCtx)
     ? { ...(pacCtx || {}), ...(pacMemoria || {}) }
     : (ctx.nomePaciente ? { id: ctx.patientId, nome: ctx.nomePaciente } : null);
+  pacienteFinal = await enriquecerDocumentosPacienteFormulario(pacienteFinal);
   if (pacienteFinal && ctx.profissionalDirecionado && !limparNomeProfissional(pacienteFinal.profissional_destino) && !limparNomeProfissional(pacienteFinal.profissional)) {
     pacienteFinal.profissional_destino = ctx.profissionalDirecionado;
   }
@@ -695,6 +716,7 @@ function abrirFormularioDaPrevia(tipoForm) {
 
 async function abrirFormularioPacienteFila(patientId, setor, tipoForm) {
   let paciente = buscarPacienteNaMemoria(patientId, setor);
+  paciente = await enriquecerDocumentosPacienteFormulario(paciente);
   let previa = paciente?.previa_receita || null;
   if (previa && (!Array.isArray(previa.anexos) || previa.anexos.length === 0) && !previa.imagem_base64) {
     try {

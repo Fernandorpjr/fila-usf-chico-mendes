@@ -227,6 +227,12 @@ function sanitizarPacientePublico(p) {
   return clone;
 }
 
+function omitirDocumentosPii(row) {
+  if (!row || typeof row !== 'object') return row;
+  const { cpf, cartao_sus, ...safe } = row;
+  return safe;
+}
+
 async function obterUsuarioDispositivo(req, dbClientOrPool, rotuloExtra) {
   try {
     const deviceId = getDeviceId(req);
@@ -1933,7 +1939,7 @@ app.get('/api/queues', async (req, res) => {
 
     result.rows.forEach(patient => {
       if (queues[patient.setor]) {
-        queues[patient.setor].push(patient);
+        queues[patient.setor].push(omitirDocumentosPii(patient));
       }
     });
 
@@ -1967,6 +1973,31 @@ app.get('/api/patients/autocomplete', async (req, res) => {
     res.json(result.rows);
   } catch (error) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+// Busca sob demanda de CPF/Cartão SUS apenas para sessão autenticada (evita trafegar PII no polling)
+app.get('/api/patients/:id/documentos', async (req, res) => {
+  try {
+    const idNum = parseInt(req.params?.id, 10);
+    if (!Number.isInteger(idNum) || idNum <= 0) {
+      return res.status(400).json({ error: 'Código do paciente inválido.' });
+    }
+    const docRes = await pool.query(
+      'SELECT id, cpf, cartao_sus FROM patients WHERE id = $1',
+      [idNum]
+    );
+    if (docRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Paciente não encontrado' });
+    }
+    const row = docRes.rows[0];
+    return res.json({
+      id: row.id,
+      cpf: row.cpf || null,
+      cartao_sus: row.cartao_sus || null
+    });
+  } catch (error) {
+    return responderErroInterno(res, 'GET /api/patients/:id/documentos', error);
   }
 });
 
@@ -3753,7 +3784,7 @@ app.get('/api/history', async (req, res) => {
        WHERE ${SQL_HOJE_RECIFE_RANGE}
        ORDER BY created_at DESC, id DESC`
     );
-    responderJsonComEtag(req, res, result.rows);
+    responderJsonComEtag(req, res, (result.rows || []).map(omitirDocumentosPii));
   } catch (error) {
     responderErroInterno(res, 'GET /api/history', error);
   }
@@ -3770,7 +3801,7 @@ app.get('/api/tv/history', async (req, res) => {
        ORDER BY created_at DESC, id DESC
        LIMIT 30`
     );
-    responderJsonComEtag(req, res, result.rows);
+    responderJsonComEtag(req, res, (result.rows || []).map(omitirDocumentosPii));
   } catch (error) {
     responderErroInterno(res, 'GET /api/tv/history', error);
   }
@@ -5607,25 +5638,30 @@ app.get('/api/sync', async (req, res) => {
     const activeRows = patientsRes.rows || [];
     await anexarBuscaAtivaDetalhes(activeRows, pool);
     await anexarResumoPrevias(activeRows, pool);
+    const safeActiveRows = activeRows.map(omitirDocumentosPii);
 
     const queues = {};
     SETORES.forEach(s => { queues[s] = []; });
-    activeRows.forEach(patient => {
+    safeActiveRows.forEach(patient => {
       if (queues[patient.setor]) {
         queues[patient.setor].push(patient);
       }
     });
 
-    const acolhimentoFluxo = ordenarEAgruparAcolhimento(activeRows);
+    const acolhimentoFluxo = ordenarEAgruparAcolhimento(safeActiveRows);
+    const podeVerDocsAtendidos = isManagerOrAdminAuthorized(req);
+    const attendedSafe = attendedRes
+      ? (podeVerDocsAtendidos ? (attendedRes.rows || []) : (attendedRes.rows || []).map(omitirDocumentosPii))
+      : null;
 
     responderJsonComEtag(req, res, {
       queues,
       acolhimentoFluxo,
       currentCalling,
-      history: historyRes.rows || [],
+      history: (historyRes.rows || []).map(omitirDocumentosPii),
       notificacoes: notifRes.rows || [],
       chatResumo,
-      attended: attendedRes ? (attendedRes.rows || []) : null,
+      attended: attendedSafe,
       pendingVoiceCalls,
       acolStatAtendidos: acolStatsRes ? (parseInt(acolStatsRes.rows?.[0]?.total, 10) || 0) : null
     });
@@ -6795,7 +6831,7 @@ app.get('/api/acolhimento/fluxo', async (req, res) => {
     const grouped = { recepcao: [], primeira_escuta: [], segunda_escuta: [] };
     result.rows.forEach(p => {
       const etapa = agruparEtapaAcolhimento(p.etapa_fluxo);
-      grouped[etapa].push(p);
+      grouped[etapa].push(omitirDocumentosPii(p));
     });
     responderJsonComEtag(req, res, grouped);
   } catch (error) {

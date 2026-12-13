@@ -720,11 +720,11 @@ test('Sala de Agendamento (Admin-only manual), Atendidos e SISREG invariants are
   assert.equal(indexHtml.includes("buscarAtalhoModalSisregMedico('EXAMES DE LABORATORIO')"), true);
   assert.equal(sisregFront.includes("buscarAtalhoSisreg('EXAMES DE LABORATORIO')"), true);
   assert.equal(indexHtml.includes('id="sm-busca-vaga"'), true);
-  assert.equal(indexHtml.includes('formularios-pec.js?v=2.7'), true);
+  assert.equal(indexHtml.includes('formularios-pec.js?v=2.8'), true);
   assert.equal(indexHtml.includes('dispositivos.js?v=5.5'), true);
   assert.equal(indexHtml.includes('receitas-calculo.js?v=1.2'), true);
   assert.equal(indexHtml.includes('receitas-previa.js?v=3.2'), true);
-  assert.equal(indexHtml.includes('app.js?v=9.8'), true);
+  assert.equal(indexHtml.includes('app.js?v=9.9'), true);
   const dispFront = fs.readFileSync(path.join(__dirname, '..', 'public', 'dispositivos.js'), 'utf8');
   assert.equal(dispFront.includes('bloqueio_total_emergencia'), true);
   assert.equal(dispFront.includes('BLOQUEIO TOTAL DO APARELHO'), true);
@@ -1154,4 +1154,187 @@ test('Fase 2 (#9 Segurança): bloqueia senhas fallback em produção, suporta AD
       else process.env[k] = backup[k];
     }
   }
+});
+
+test('Fase 2 (#12 LGPD/Dispositivos): polling omite cpf/cartao_sus, /api/patients/:id/documentos busca sob demanda e heartbeat sem sessão não cadastra Sem nome', async () => {
+  const vm = require('node:vm');
+  const root = path.join(__dirname, '..');
+  const serverSrc = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
+  const formPecSrc = fs.readFileSync(path.join(root, 'public', 'formularios-pec.js'), 'utf8');
+  const dispFrontSrc = fs.readFileSync(path.join(root, 'public', 'dispositivos.js'), 'utf8');
+
+  // 1. Checagem de omissão de PII nas rotas de polling e proteção da rota sob demanda
+  assert.equal(serverSrc.includes('function omitirDocumentosPii(row)'), true);
+  assert.equal(isPublicApiRoute('GET', '/patients/12/documentos'), false);
+
+  const idxQueues = serverSrc.indexOf("app.get('/api/queues'");
+  const queuesSlice = serverSrc.slice(idxQueues, idxQueues + 1400);
+  assert.equal(queuesSlice.includes('omitirDocumentosPii(patient)'), true);
+
+  const idxHist = serverSrc.indexOf("app.get('/api/history'");
+  const histSlice = serverSrc.slice(idxHist, idxHist + 400);
+  assert.equal(histSlice.includes('.map(omitirDocumentosPii)'), true);
+
+  const idxSync = serverSrc.indexOf("app.get('/api/sync'");
+  const syncSlice = serverSrc.slice(idxSync, idxSync + 3500);
+  assert.equal(syncSlice.includes('const safeActiveRows = activeRows.map(omitirDocumentosPii);'), true);
+  assert.equal(syncSlice.includes('history: (historyRes.rows || []).map(omitirDocumentosPii)'), true);
+  assert.equal(syncSlice.includes('isManagerOrAdminAuthorized(req)'), true);
+
+  const idxAcol = serverSrc.indexOf("app.get('/api/acolhimento/fluxo'");
+  const acolSlice = serverSrc.slice(idxAcol, idxAcol + 1500);
+  assert.equal(acolSlice.includes('omitirDocumentosPii(p)'), true);
+
+  // Checagem frontend (busca sob demanda em Acolhimento 1ª/2ª escuta, PEC e TV sem heartbeat)
+  assert.equal(appSrc.includes('function carregarDocumentosPacienteNoModal('), true);
+  assert.equal(appSrc.includes("await _modalDocsPending['acol-modal-id']"), true);
+  assert.equal(appSrc.includes("await _modalDocsPending['acol-escuta2-id']"), true);
+  assert.equal(formPecSrc.includes('async function enriquecerDocumentosPacienteFormulario('), true);
+  assert.equal(dispFrontSrc.includes('if (typeof isModoTV === \'function\' && isModoTV()) return;'), true);
+
+  // 2. Execução da rota GET /api/patients/:id/documentos em VM
+  const idxDocs = serverSrc.indexOf("app.get('/api/patients/:id/documentos'");
+  const idxStatus = serverSrc.indexOf('// Iniciar consulta (marca paciente como em_consulta)');
+  assert.ok(idxDocs > 0 && idxStatus > idxDocs);
+  const docsRouteCode = serverSrc.slice(idxDocs, idxStatus);
+
+  const docRoutes = {};
+  const docsCtx = {
+    app: { get: (p, h) => { docRoutes[`GET ${p}`] = h; } },
+    pool: {
+      async query(sql, params) {
+        if (String(sql).includes('SELECT id, cpf, cartao_sus FROM patients')) {
+          if (Number(params[0]) === 55) {
+            return { rows: [{ id: 55, cpf: '12345678900', cartao_sus: '700000000000001' }] };
+          }
+          return { rows: [] };
+        }
+        return { rows: [] };
+      }
+    },
+    responderErroInterno: (res, _lbl, err) => res.status(500).json({ error: err.message }),
+    parseInt,
+    Number,
+    Promise
+  };
+  vm.createContext(docsCtx);
+  vm.runInContext(docsRouteCode, docsCtx);
+
+  const callDocs = (idParam) => new Promise((resolve) => {
+    let sc = 200;
+    const res = { status(c) { sc = c; return this; }, json(b) { resolve({ status: sc, body: b }); } };
+    Promise.resolve(docRoutes['GET /api/patients/:id/documentos']({ params: { id: idParam } }, res));
+  });
+
+  assert.equal((await callDocs('abc')).status, 400);
+  assert.equal((await callDocs('999')).status, 404);
+  const validDoc = await callDocs('55');
+  assert.equal(validDoc.status, 200);
+  assert.deepEqual(JSON.parse(JSON.stringify(validDoc.body)), {
+    id: 55,
+    cpf: '12345678900',
+    cartao_sus: '700000000000001'
+  });
+
+  // 3. Execução real de POST /api/dispositivos/heartbeat via setupDispositivos
+  const { setupDispositivos } = require('../lib/dispositivos');
+  const dispRoutes = {};
+  const fakeDispApp = {
+    use() {},
+    get(p, h) { dispRoutes[`GET ${p}`] = h; },
+    post(p, h) { dispRoutes[`POST ${p}`] = h; },
+    put(p, h) { dispRoutes[`PUT ${p}`] = h; },
+    delete(p, h) { dispRoutes[`DELETE ${p}`] = h; }
+  };
+
+  let insertedDevices = [];
+  let insertedAccesses = [];
+  const blockedUuid = '11111111-1111-4111-8111-111111111111';
+  const fakeDispositivos = [
+    {
+      id: blockedUuid,
+      nome: 'PC Bloqueado Teste',
+      setor: 'Recepção',
+      ativo: false,
+      motivo_bloqueio: 'bloqueado',
+      emergencia_bloqueada: false
+    }
+  ];
+
+  const fakeDispPool = {
+    async query(sql, params) {
+      const s = String(sql).replace(/\s+/g, ' ').trim();
+      if (s.includes('FROM configuracoes') && s.includes('expediente_extra_ate')) {
+        return {
+          rows: [{ chave: 'expediente_extra_ate', valor: new Date(Date.now() + 3600_000).toISOString() }]
+        };
+      }
+      if (s.includes('FROM configuracoes') && s.includes('dispositivos_bloquear_sem_nome')) {
+        return { rows: [{ valor: 'false' }] };
+      }
+      if (s.startsWith('SELECT * FROM dispositivos WHERE id = $1')) {
+        return { rows: fakeDispositivos.filter(d => d.id === params[0]) };
+      }
+      if (s.startsWith('INSERT INTO dispositivos')) {
+        const novo = {
+          id: params[0],
+          nome: 'Sem nome',
+          setor: null,
+          ativo: true,
+          emergencia_bloqueada: false,
+          motivo_bloqueio: null
+        };
+        fakeDispositivos.push(novo);
+        insertedDevices.push(novo);
+        return { rows: [novo] };
+      }
+      if (s.startsWith('INSERT INTO dispositivo_acessos')) {
+        insertedAccesses.push(params[0]);
+        return { rows: [] };
+      }
+      return { rows: [] };
+    }
+  };
+
+  setupDispositivos(fakeDispApp, fakeDispPool, () => false);
+  const hbHandler = dispRoutes['POST /api/dispositivos/heartbeat'];
+  assert.ok(hbHandler);
+
+  const callHeartbeat = ({ session = null, deviceId = null, ip = '198.51.100.77' } = {}) =>
+    new Promise((resolve, reject) => {
+      let sc = 200;
+      const headers = { 'user-agent': 'Mozilla/5.0 UnitTest', 'x-real-ip': ip };
+      if (deviceId) headers['x-device-id'] = deviceId;
+      const req = { headers, session, socket: { remoteAddress: ip } };
+      const res = {
+        set() {},
+        getHeader() { return undefined; },
+        setHeader() {},
+        status(c) { sc = c; return this; },
+        json(b) { resolve({ status: sc, body: b }); }
+      };
+      Promise.resolve(hbHandler(req, res)).catch(reject);
+    });
+
+  // 3a. Visitante sem sessão e sem ID -> retorna 200 aguardando_login com registered:false e ZERO gravação no banco
+  const anonRes = await callHeartbeat({ session: null, deviceId: null, ip: '198.51.100.11' });
+  assert.equal(anonRes.status, 200);
+  assert.equal(anonRes.body.status, 'aguardando_login');
+  assert.equal(anonRes.body.registered, false);
+  assert.equal(insertedDevices.length, 0);
+  assert.equal(insertedAccesses.length, 0);
+
+  // 3b. Aparelho bloqueado conhecido sem sessão ainda recebe 423 e NÃO insere nada novo
+  const blockedAnonRes = await callHeartbeat({ session: null, deviceId: blockedUuid, ip: '198.51.100.12' });
+  assert.equal(blockedAnonRes.status, 423);
+  assert.equal(insertedDevices.length, 0);
+
+  // 3c. Sessão autenticada registra dispositivo normalmente
+  const authRes = await callHeartbeat({ session: { role: 'staff' }, deviceId: null, ip: '198.51.100.13' });
+  assert.equal(authRes.status, 200);
+  assert.equal(authRes.body.isNew, true);
+  assert.ok(authRes.body.id);
+  assert.equal(insertedDevices.length, 1);
+  assert.equal(insertedAccesses.length, 1);
 });

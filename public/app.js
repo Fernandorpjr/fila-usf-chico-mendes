@@ -594,6 +594,9 @@ async function tentarEntrar() {
     if (typeof registrarAcessoDispositivo === 'function') {
       registrarAcessoDispositivo('gate_login');
     }
+    if (typeof executarHeartbeatDispositivo === 'function') {
+      executarHeartbeatDispositivo(true);
+    }
     iniciarCarregamentoAutenticado();
   } else if (res && res.status === 423) {
     gateDeviceBlocked = true;
@@ -9309,6 +9312,51 @@ async function direcionarParaRecepcaoFisica(id, nome) {
 }
 
 
+const _modalDocsPending = {};
+
+function carregarDocumentosPacienteNoModal(patientId, cpfInputId, susInputId, expectedIdInputId) {
+  const cpfEl = document.getElementById(cpfInputId);
+  const susEl = document.getElementById(susInputId);
+  [cpfEl, susEl].forEach((el) => {
+    if (!el) return;
+    delete el.dataset.userEdited;
+    if (!el.dataset.docsWatchBound) {
+      el.dataset.docsWatchBound = '1';
+      el.addEventListener('input', () => { el.dataset.userEdited = '1'; });
+    }
+  });
+  if (!patientId) return Promise.resolve();
+
+  const hasInitial = Boolean((cpfEl && cpfEl.value.trim()) || (susEl && susEl.value.trim()));
+  if (hasInitial) return Promise.resolve();
+
+  const pendingKey = expectedIdInputId || cpfInputId;
+  const p = (async () => {
+    try {
+      const r = await fetch(`${API_URL}/patients/${encodeURIComponent(patientId)}/documentos`, {
+        cache: 'no-store'
+      });
+      if (!r.ok) return;
+      const doc = await r.json();
+      const currentId = expectedIdInputId ? document.getElementById(expectedIdInputId)?.value : String(patientId);
+      if (String(currentId) !== String(patientId)) return;
+      if (cpfEl && !cpfEl.dataset.userEdited && !cpfEl.value.trim() && doc.cpf) {
+        cpfEl.value = doc.cpf;
+      }
+      if (susEl && !susEl.dataset.userEdited && !susEl.value.trim() && doc.cartao_sus) {
+        susEl.value = doc.cartao_sus;
+      }
+    } catch (_) {}
+  })();
+  _modalDocsPending[pendingKey] = p;
+  p.finally(() => {
+    if (_modalDocsPending[pendingKey] === p) {
+      delete _modalDocsPending[pendingKey];
+    }
+  });
+  return p;
+}
+
 function abrirModalEncaminhar(id, nome) {
   document.getElementById('acol-modal-id').value = id;
   document.getElementById('acol-modal-patient-info').textContent = `👤 ${nome}`;
@@ -9317,6 +9365,7 @@ function abrirModalEncaminhar(id, nome) {
   document.getElementById('acol-modal-queixa').value = motivoExistente;
   document.getElementById('acol-modal-cpf').value = patient?.cpf || '';
   document.getElementById('acol-modal-sus').value = patient?.cartao_sus || '';
+  carregarDocumentosPacienteNoModal(id, 'acol-modal-cpf', 'acol-modal-sus', 'acol-modal-id');
   const eqSelect = document.getElementById('acol-modal-equipe');
   if (eqSelect) eqSelect.value = patient?.equipe_paciente || '';
   selectRisco(patient?.risco_clinico || 'verde');
@@ -9431,6 +9480,7 @@ function updateAcolProfDest() {
 }
 
 async function confirmarEncaminhamento() {
+  if (_modalDocsPending['acol-modal-id']) await _modalDocsPending['acol-modal-id'];
   const id = document.getElementById('acol-modal-id').value;
   const queixa = document.getElementById('acol-modal-queixa').value.trim();
   const cpf = document.getElementById('acol-modal-cpf').value.trim();
@@ -9465,6 +9515,7 @@ async function confirmarEncaminhamento() {
 }
 
 async function finalizarEscuta1() {
+  if (_modalDocsPending['acol-modal-id']) await _modalDocsPending['acol-modal-id'];
   const id = document.getElementById('acol-modal-id').value;
   const queixa = document.getElementById('acol-modal-queixa').value.trim();
   const cpf = document.getElementById('acol-modal-cpf').value.trim();
@@ -9485,6 +9536,7 @@ async function finalizarEscuta1() {
 }
 
 async function agendarEscuta1() {
+  if (_modalDocsPending['acol-modal-id']) await _modalDocsPending['acol-modal-id'];
   const id = document.getElementById('acol-modal-id').value;
   const queixa = document.getElementById('acol-modal-queixa').value.trim();
   const cpf = document.getElementById('acol-modal-cpf').value.trim();
@@ -9606,6 +9658,7 @@ function finalizarAtendimento(id, nome) {
   document.getElementById('acol-escuta2-queixa').value = patient?.queixa || patient?.motivo_primeira_escuta || '';
   document.getElementById('acol-escuta2-cpf').value = patient?.cpf || '';
   document.getElementById('acol-escuta2-sus').value = patient?.cartao_sus || '';
+  carregarDocumentosPacienteNoModal(id, 'acol-escuta2-cpf', 'acol-escuta2-sus', 'acol-escuta2-id');
   setCondicoesCheckboxes('condicoes-especiais-escuta2', patient?.condicoes_especiais);
 
   // Resetar controles do bloco de Reencaminhamento como Intercorrência
@@ -9672,6 +9725,7 @@ function atualizarProfissionaisDestinoEscuta2() {
 }
 
 async function confirmarEncaminhamentoIntercorrenciaEscuta2(btn) {
+  if (_modalDocsPending['acol-escuta2-id']) await _modalDocsPending['acol-escuta2-id'];
   const id = document.getElementById('acol-escuta2-id')?.value;
   if (!id) {
     showToast('Erro: ID do paciente não identificado para o reencaminhamento!', true);
@@ -9751,6 +9805,7 @@ async function confirmarFinalizacaoEscuta2() {
   }
 
   const id = document.getElementById('acol-escuta2-id').value;
+  if (_modalDocsPending['acol-escuta2-id']) await _modalDocsPending['acol-escuta2-id'];
   const agendamento = document.querySelector('input[name="acol-escuta2-agend"]:checked')?.value === 'true';
   const queixa = document.getElementById('acol-escuta2-queixa').value.trim();
   const observacao_segunda_escuta = (document.getElementById('acol-escuta2-obs-segunda')?.value || '').trim();
