@@ -4626,10 +4626,16 @@ function renderQueueItems(containerId, setor, filterProfissional) {
       nivelCls
     ].filter(Boolean).join(' ');
 
-    return `<tr class="${rowCls}" data-id="${p.id}" data-draggable="${isManagerOrAdmin() && p.status === 'aguardando'}">
+    const isOfflinePend = Boolean(p.offline_pendente) || Number(p.id) < 0;
+    const offlineBadge = isOfflinePend
+      ? `<span style="display:inline-block;padding:2px 7px;border-radius:999px;background:#fef3c7;color:#b45309;border:1px solid #f59e0b;font-size:10.5px;font-weight:900;" title="Cadastro salvo localmente aguardando sinal de internet">⏳ OFFLINE</span>`
+      : '';
+    const offlineActionHtml = `<button type="button" class="btn btn-outline btn-sm" style="padding:5px 10px;font-size:12px;font-weight:800;border-color:#f59e0b;color:#b45309;background:#fffbeb;" onclick="event.stopPropagation();abrirModalContingenciaOffline('contingencia')" title="Cadastro aguardando sincronização — abrir Contingência">📋 Contingência</button>`;
+
+    return `<tr class="${rowCls}" data-id="${p.id}" data-draggable="${!isOfflinePend && isManagerOrAdmin() && p.status === 'aguardando'}">
       <td class="fila-pos-cell">
         <div style="display:flex;align-items:center;gap:4px;">
-          ${p.status === 'aguardando' ? dragHandle : ''}
+          ${(!isOfflinePend && p.status === 'aguardando') ? dragHandle : ''}
           <span class="fila-pos-badge" style="background:${p.status==='chamado'?'#b8860b':getColor(setor)}">${posLabel}</span>
           <span style="font-size:12px;font-weight:800;color:#475569;" title="Horário de chegada na recepção">🕐 ${p.horario || '—'}</span>
         </div>
@@ -4641,9 +4647,10 @@ function renderQueueItems(containerId, setor, filterProfissional) {
       <td>
         <div class="fila-paciente-nome">
           <span class="nome-texto">${escapeText(p.nome)}</span>
-          ${renameBtn}
+          ${isOfflinePend ? offlineBadge : `${renameBtn}
           ${prioBadge}
-          ${prioEditBtn}
+          ${prioEditBtn}`}
+          ${isOfflinePend ? prioBadge : ''}
         </div>
         <div class="fila-paciente-sub">
           ${equipeBadge || '<span style="font-size:11px;color:#94a3b8;font-weight:700;">Sem equipe informada</span>'}
@@ -4660,13 +4667,13 @@ function renderQueueItems(containerId, setor, filterProfissional) {
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
           ${tipoLabel}
           ${presencaHtml}
-          ${statusBadge}
+          ${isOfflinePend ? offlineBadge : statusBadge}
         </div>
         ${originBadge}
       </td>
       <td style="text-align:right;">
         <div class="fila-actions-cell">
-          <div class="fila-actions-primary">
+          ${isOfflinePend ? `<div class="fila-actions-primary">${offlineActionHtml}</div>` : `<div class="fila-actions-primary">
             ${rechamarBtn}
             ${ausenteBtn}
             ${encaminharBtn}
@@ -4678,7 +4685,7 @@ function renderQueueItems(containerId, setor, filterProfissional) {
           <div class="fila-actions-secondary">
             ${reorderGroup}
             ${dangerGroup}
-          </div>
+          </div>`}
         </div>
       </td>
     </tr>`;
@@ -4824,6 +4831,12 @@ function updateMiniQueues() {
         isInterc ? 'row-intercorrencia' : ''
       ].filter(Boolean).join(' ');
 
+      const isOfflinePend = Boolean(p.offline_pendente) || Number(p.id) < 0;
+      const offlineBadgeMini = isOfflinePend
+        ? `<span style="display:inline-block;padding:2px 7px;border-radius:999px;background:#fef3c7;color:#b45309;border:1px solid #f59e0b;font-size:10.5px;font-weight:900;" title="Cadastro salvo localmente aguardando sinal de internet">⏳ OFFLINE</span>`
+        : '';
+      const offlineActionMiniHtml = `<button type="button" class="btn btn-outline btn-sm" style="padding:5px 10px;font-size:12px;font-weight:800;border-color:#f59e0b;color:#b45309;background:#fffbeb;" onclick="event.stopPropagation();abrirModalContingenciaOffline('contingencia')" title="Cadastro aguardando sincronização — abrir Contingência">📋 Contingência</button>`;
+
       return `<tr class="${rowCls}">
         <td class="fila-pos-cell">
           <div style="display:flex;align-items:center;gap:4px;">
@@ -4838,9 +4851,9 @@ function updateMiniQueues() {
         <td>
           <div class="fila-paciente-nome">
             <span class="nome-texto">${escapeText(p.nome)}</span>
-            ${renameBtnMini}
+            ${isOfflinePend ? `${offlineBadgeMini} ${prioBadge}` : `${renameBtnMini}
             ${prioBadge}
-            ${prioEditBtnMini}
+            ${prioEditBtnMini}`}
           </div>
           <div class="fila-paciente-sub">
             ${equipeBadge || '<span style="font-size:11px;color:#94a3b8;font-weight:700;">Sem equipe informada</span>'}
@@ -4857,14 +4870,14 @@ function updateMiniQueues() {
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px;">
             ${tipoLabel}
             ${presencaHtml}
-            ${statusBadge}
+            ${isOfflinePend ? offlineBadgeMini : statusBadge}
             ${ausenteBadgeMini}
           </div>
           ${originBadge}
         </td>
         <td style="text-align:right;">
           <div class="fila-actions-cell">
-            <div class="fila-actions-primary">
+            ${isOfflinePend ? `<div class="fila-actions-primary">${offlineActionMiniHtml}</div>` : `<div class="fila-actions-primary">
               ${presencaBtn}
               ${(p.status === 'aguardando' || p.status === 'chamado') ? `<button type="button" class="btn-marcar-ausente" onclick="event.stopPropagation();marcarAusenteTemporarioFila(${p.id},'${safeNome}')" title="Paciente precisou sair — fixar em Ausentes até voltar">⏸️ Ausente</button>` : ''}
               ${tubosBtnMini}
@@ -4875,7 +4888,7 @@ function updateMiniQueues() {
             <div class="fila-actions-secondary">
               ${transferBtn}
               ${removeBtn}
-            </div>
+            </div>`}
           </div>
         </td>
       </tr>`;
@@ -9165,9 +9178,11 @@ function aplicarDadosAcolhimentoFluxo(fluxo, acolStatAtendidos = null, { forceRe
   const nextFluxo = (fluxo && typeof fluxo === 'object') ? fluxo : { recepcao: [], primeira_escuta: [], segunda_escuta: [] };
   let sig = '';
   try { sig = JSON.stringify(nextFluxo); } catch (_) {}
+  const temOutboxAcol = typeof lerOutboxOffline === 'function' && lerOutboxOffline().some(it => it?.payload?.setor === 'Acolhimento');
   acolhimentoFluxo = nextFluxo;
-  if (forceRender || !sig || sig !== _lastAcolFluxoSig) {
+  if (forceRender || !sig || sig !== _lastAcolFluxoSig || temOutboxAcol) {
     _lastAcolFluxoSig = sig;
+    if (typeof mesclarOutboxLocalNasFilas === 'function') mesclarOutboxLocalNasFilas();
     renderAcolhimentoFluxo();
     if (typeof salvarEspelhoFilaContingencia === 'function') salvarEspelhoFilaContingencia();
   }
@@ -9332,6 +9347,11 @@ function renderAcolhimentoEtapa(etapa, pacientes) {
     const originBadge = p.origem_transferencia ? `<span style="font-size:10px;color:#475569;background:#f1f5f9;padding:2px 6px;border-radius:4px;border:1px solid #cbd5e1;font-weight:700;">🔙 de: ${escapeText(p.origem_transferencia)}</span>` : '';
     const cardCls = ['acol-patient-card', posReal === 1 ? 'is-next' : '', p.status === 'chamado' ? 'is-calling' : ''].filter(Boolean).join(' ');
     const acolMgrBtns = `<button type="button" class="btn-inline-mgr btn-inline-mgr--edit" onclick="event.stopPropagation();abrirModalEditarNomeFila(${p.id},'${nomeSafe}')" title="Editar nome">✏️</button> <button type="button" class="btn-inline-mgr btn-inline-mgr--prio${(p.prioridade==='prioritario'||Number(p.nivel_prioridade)<=2)?' ativo':''}" onclick="event.stopPropagation();abrirModalPrioridadePorId(${p.id})" title="Alterar prioridade">⭐</button>`;
+    const isOfflineCard = Boolean(p.offline_pendente) || Number(p.id) < 0;
+    const offlineBadgeAcol = isOfflineCard
+      ? `<span style="display:inline-block;padding:2px 7px;border-radius:999px;background:#fef3c7;color:#b45309;border:1px solid #f59e0b;font-size:10.5px;font-weight:900;" title="Cadastro salvo localmente aguardando sinal de internet">⏳ OFFLINE</span>`
+      : '';
+    const offlineActionAcolHtml = `<button type="button" class="btn btn-outline btn-sm" style="padding:5px 10px;font-size:12px;font-weight:800;border-color:#f59e0b;color:#b45309;background:#fffbeb;" onclick="event.stopPropagation();abrirModalContingenciaOffline('contingencia')" title="Cadastro aguardando sincronização — abrir Contingência">📋 Contingência</button>`;
 
     return `<div class="${cardCls}">
       <div class="acol-card-top">
@@ -9342,10 +9362,10 @@ function renderAcolhimentoEtapa(etapa, pacientes) {
           ${waitBadge}
         </div>
         <div style="display:flex;align-items:center;gap:4px;">
-          ${nextBadge}${callingBadge}
+          ${isOfflineCard ? offlineBadgeAcol : `${nextBadge}${callingBadge}`}
         </div>
       </div>
-      <div class="fila-paciente-nome" style="font-size:15px;">${escapeText(p.nome)} ${acolMgrBtns} ${prioBadge}</div>
+      <div class="fila-paciente-nome" style="font-size:15px;">${escapeText(p.nome)} ${isOfflineCard ? `${offlineBadgeAcol} ${prioBadge}` : `${acolMgrBtns} ${prioBadge}`}</div>
       <div class="fila-paciente-sub" style="margin-top:4px;">
         ${equipeBadge}
         ${riscoBadge}
@@ -9357,7 +9377,7 @@ function renderAcolhimentoEtapa(etapa, pacientes) {
       ${intercorrenciaBadge ? `<div style="margin-top:4px;">${intercorrenciaBadge}</div>` : ''}
       ${queixaEl}${obs2El}${alumiaBloco}
       <div class="acol-card-actions">
-        ${radarBtn}${typeof renderBotaoPreviaReceitaLinha === 'function' ? renderBotaoPreviaReceitaLinha(p, 'Acolhimento') : ''}${actions}${adminBtns}
+        ${isOfflineCard ? offlineActionAcolHtml : `${radarBtn}${typeof renderBotaoPreviaReceitaLinha === 'function' ? renderBotaoPreviaReceitaLinha(p, 'Acolhimento') : ''}${actions}${adminBtns}`}
       </div>
     </div>`;
   }).join('');
@@ -11267,84 +11287,6 @@ function startCtrlAgendPolling() {
 }
 
 function stopCtrlAgendPolling() {
-  if (ctrlAgendPollingTimer) {
-    clearTimeout(ctrlAgendPollingTimer);
-    ctrlAgendPollingTimer = null;
-  }
-}
-
-// Parar polling ao trocar de aba (visibility change já chama startAdaptivePolling)
-document.addEventListener('visibilitychange', () => {
-  const tela = document.getElementById('screen-ctrl_agendamentos');
-  if (tela && tela.classList.contains('active')) startCtrlAgendPolling();
-});
-// ====== FIM CTRL AGENDAMENTOS ======
-
-// === MONITOR DE CONEXÃO (SEMÁFORO DE INTERNET) + BUSCA RÁPIDA NA VISÃO GERAL ===
-let socketConnected = navigator.onLine !== false;
-let netEstadoAtual = navigator.onLine === false ? 'offline' : 'online';
-let netFalhasConsecutivas = 0;
-let netHealthTimer = null;
-
-function isErroDeRede(err) {
-  if (navigator.onLine === false) return true;
-  if (!err) return false;
-  const msg = String(err.message || err || '').toLowerCase();
-  return (
-    err.name === 'TypeError' ||
-    err.name === 'AbortError' ||
-    msg.includes('failed to fetch') ||
-    msg.includes('networkerror') ||
-    msg.includes('network request failed') ||
-    msg.includes('load failed') ||
-    msg.includes('err_internet_disconnected') ||
-    msg.includes('err_network') ||
-    msg.includes('timeout')
-  );
-}
-
-function atualizarStatusConexao(estado, motivo) {
-  const estadoAnterior = netEstadoAtual;
-  netEstadoAtual = estado;
-  socketConnected = estado !== 'offline';
-
-  const pill = document.getElementById('net-status-pill');
-  const textEl = document.getElementById('net-status-text');
-  const banner = document.getElementById('offline-banner');
-  const painelPill = document.getElementById('painel-net-status');
-  const painelText = document.getElementById('painel-net-status-text');
-
-  const cfg = {
-    online: { label: 'Online', painelLabel: 'Conectado', title: 'Internet e servidor funcionando normalmente. Clique para testar.' },
-    unstable: { label: 'Instável', painelLabel: 'Conexão Instável', title: motivo || 'Conexão lenta ou falhando. Clique para testar.' },
-    offline: { label: 'Sem Internet', painelLabel: 'Sem Internet', title: motivo || 'Sem conexão com a internet ou servidor. Clique para tentar reconectar.' }
-  }[estado] || { label: 'Online', painelLabel: 'Conectado', title: '' };
-
-  if (pill) {
-    pill.classList.remove('unstable', 'offline');
-    if (estado !== 'online') pill.classList.add(estado);
-    pill.title = cfg.title;
-  }
-  if (textEl) textEl.textContent = cfg.label;
-
-  if (painelPill) {
-    painelPill.classList.remove('unstable', 'offline');
-    if (estado !== 'online') painelPill.classList.add(estado);
-  }
-  if (painelText) painelText.textContent = cfg.painelLabel;
-
-  if (banner) {
-    banner.classList.toggle('show', estado === 'offline');
-  }
-
-  if (estadoAnterior !== estado) {
-    if (estado === 'offline') {
-      showToast('🔴 Sem internet! Você ainda pode consultar ou imprimir a fila atual pelo botão Contingência.', true);
-    } else if (
-      estado === 'online' &&
-      (estadoAnterior === 'offline' ||
-        (typeof lerOutboxOffline === 'function' && lerOutboxOffline().some(it => !it.erroValidacao)))
-    ) {
       showToast('🟢 Conexão restabelecida! Sincronizando cadastros offline e filas...');
       Promise.resolve()
         .then(() => typeof sincronizarFilaOfflinePendente === 'function' ? sincronizarFilaOfflinePendente(false) : null)
@@ -13704,6 +13646,8 @@ function sanitizarPacienteEspelhoContingencia(p) {
     status: p.status || 'aguardando',
     etapa_fluxo: p.etapa_fluxo || 'recepcao',
     equipe_paciente: p.equipe_paciente || null,
+    profissional_destino: p.profissional_destino || null,
+    created_at: p.created_at || null,
     ausente_temporario: Boolean(p.ausente_temporario),
     offline_pendente: Boolean(p.offline_pendente),
     client_request_id: p.client_request_id || null
@@ -13720,9 +13664,9 @@ function salvarEspelhoFilaContingencia() {
         .filter(Boolean);
     });
     const acolSanit = {
-      recepcao: (acolhimentoFluxo?.recepcao || []).map(sanitizarPacienteEspelhoContingencia).filter(Boolean),
-      primeira_escuta: (acolhimentoFluxo?.primeira_escuta || []).map(sanitizarPacienteEspelhoContingencia).filter(Boolean),
-      segunda_escuta: (acolhimentoFluxo?.segunda_escuta || []).map(sanitizarPacienteEspelhoContingencia).filter(Boolean)
+      recepcao: (acolhimentoFluxo?.recepcao || []).filter(p => !p.offline_pendente).map(sanitizarPacienteEspelhoContingencia).filter(Boolean),
+      primeira_escuta: (acolhimentoFluxo?.primeira_escuta || []).filter(p => !p.offline_pendente).map(sanitizarPacienteEspelhoContingencia).filter(Boolean),
+      segunda_escuta: (acolhimentoFluxo?.segunda_escuta || []).filter(p => !p.offline_pendente).map(sanitizarPacienteEspelhoContingencia).filter(Boolean)
     };
     const callingSanit = {};
     SETORES.forEach(s => {
@@ -13822,6 +13766,7 @@ function enfileirarPacienteOffline(payload, nomeSetorOriginal) {
   if (!salvo) return false;
   mesclarOutboxLocalNasFilas();
   if (typeof updateAll === 'function') updateAll();
+  if (typeof renderAcolhimentoFluxo === 'function') renderAcolhimentoFluxo();
   return true;
 }
 
@@ -13830,15 +13775,25 @@ function mesclarOutboxLocalNasFilas() {
   SETORES.forEach(s => {
     queues[s] = (queues[s] || []).filter(p => !p.offline_pendente);
   });
+  const temAcolFluxo = typeof acolhimentoFluxo === 'object' && acolhimentoFluxo;
+  if (temAcolFluxo) {
+    ['recepcao', 'primeira_escuta', 'segunda_escuta'].forEach(et => {
+      if (Array.isArray(acolhimentoFluxo[et])) {
+        acolhimentoFluxo[et] = acolhimentoFluxo[et].filter(p => !p.offline_pendente);
+      } else {
+        acolhimentoFluxo[et] = [];
+      }
+    });
+  }
   items.forEach((it, idx) => {
     const p = it.payload;
     if (!p || !queues[p.setor]) return;
-    if (queues[p.setor].some(x => x.client_request_id && x.client_request_id === p.client_request_id)) return;
-    queues[p.setor].push(sanitizarPacienteEspelhoContingencia({
+    const itemSanit = sanitizarPacienteEspelhoContingencia({
       id: -(idx + 1),
       nome: p.nome,
       setor: p.setor,
       profissional: p.profissional,
+      profissional_destino: p.profissional_destino || null,
       prioridade: p.prioridade || 'geral',
       tipo_prioridade: p.tipo_prioridade || null,
       nivel_prioridade: p.prioridade === 'prioritario' ? 2 : 3,
@@ -13847,9 +13802,21 @@ function mesclarOutboxLocalNasFilas() {
       status: 'aguardando',
       etapa_fluxo: p.etapa_fluxo || 'recepcao',
       equipe_paciente: p.equipe_paciente || null,
+      created_at: it.queuedAt || new Date().toISOString(),
       offline_pendente: true,
       client_request_id: p.client_request_id
-    }));
+    });
+    if (!queues[p.setor].some(x => x.client_request_id && x.client_request_id === p.client_request_id)) {
+      queues[p.setor].push(itemSanit);
+    }
+    if (temAcolFluxo && p.setor === 'Acolhimento') {
+      const etapa = ['recepcao', 'primeira_escuta', 'segunda_escuta'].includes(p.etapa_fluxo)
+        ? p.etapa_fluxo
+        : 'recepcao';
+      if (!acolhimentoFluxo[etapa].some(x => x.client_request_id && x.client_request_id === p.client_request_id)) {
+        acolhimentoFluxo[etapa].push({ ...itemSanit });
+      }
+    }
   });
   atualizarBadgeContingenciaOffline();
 }
@@ -13944,11 +13911,14 @@ async function sincronizarFilaOfflinePendente(manual = false) {
     remainingCount = lerOutboxOffline().length;
     mesclarOutboxLocalNasFilas();
     if (typeof updateAll === 'function') updateAll();
+    if (typeof renderAcolhimentoFluxo === 'function') renderAcolhimentoFluxo();
     if (enviados > 0 && rejeitados === 0) {
       showToast(`🔄 ${enviados} cadastro(s) offline sincronizado(s) com o servidor!`);
       await loadQueues();
+      if (typeof loadAcolhimentoFluxo === 'function') await loadAcolhimentoFluxo().catch(() => {});
     } else if (enviados > 0 && rejeitados > 0) {
       await loadQueues();
+      if (typeof loadAcolhimentoFluxo === 'function') await loadAcolhimentoFluxo().catch(() => {});
       showToast(`⚠️ ${enviados} sincronizado(s), mas ${rejeitados} cadastro(s) offline foi(ram) recusado(s)! Abra Contingência para corrigir.`, true, 6500);
     } else if (rejeitados > 0) {
       showToast(`⚠️ ${rejeitados} cadastro(s) offline recusado(s) por dados inválidos! Abra Contingência para corrigir na Recepção.`, true, 6500);

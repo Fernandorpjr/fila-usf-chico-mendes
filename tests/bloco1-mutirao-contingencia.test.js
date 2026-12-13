@@ -1850,3 +1850,103 @@ test('Sincronização Offline (20 cadastros): valida nome >= 2 chars, persiste p
   const miniSlice = appSrc.slice(idxMini, idxRecent);
   assert.equal(miniSlice.includes("${bodyMiniRows.replace(/^\\s*|\\s*$/g, '')}\n          ${rowsHtml}"), false);
 });
+
+test('Melhorias Offline (UI + Kanban Acolhimento): linhas offline mostram selo OFFLINE/Contingência sem botões de servidor e Kanban mescla pendentes', () => {
+  // 1. renderQueueItems, updateMiniQueues e renderAcolhimentoEtapa protegem linhas offline_pendente
+  const idxRenderQ = appSrc.indexOf('function renderQueueItems(');
+  const idxUpdQ = appSrc.indexOf('function updateQueues()');
+  const renderQSlice = appSrc.slice(idxRenderQ, idxUpdQ);
+  assert.equal(renderQSlice.includes('const isOfflinePend = Boolean(p.offline_pendente) || Number(p.id) < 0;'), true);
+  assert.equal(renderQSlice.includes('⏳ OFFLINE'), true);
+  assert.equal(renderQSlice.includes("abrirModalContingenciaOffline('contingencia')"), true);
+  assert.equal(renderQSlice.includes('!isOfflinePend && isManagerOrAdmin()'), true);
+
+  const idxMini = appSrc.indexOf('function updateMiniQueues()');
+  const idxRecent = appSrc.indexOf('function updateRecent()');
+  const miniSlice = appSrc.slice(idxMini, idxRecent);
+  assert.equal(miniSlice.includes('const isOfflinePend = Boolean(p.offline_pendente) || Number(p.id) < 0;'), true);
+  assert.equal(miniSlice.includes('⏳ OFFLINE'), true);
+  assert.equal(miniSlice.includes("abrirModalContingenciaOffline('contingencia')"), true);
+
+  const idxEtapa = appSrc.indexOf('function renderAcolhimentoEtapa(');
+  const idxFiltAcol = appSrc.indexOf('function filtrarAcolhimento(');
+  const etapaSlice = appSrc.slice(idxEtapa, idxFiltAcol);
+  assert.equal(etapaSlice.includes('const isOfflineCard = Boolean(p.offline_pendente) || Number(p.id) < 0;'), true);
+  assert.equal(etapaSlice.includes('⏳ OFFLINE'), true);
+  assert.equal(etapaSlice.includes("abrirModalContingenciaOffline('contingencia')"), true);
+
+  // 2. aplicarDadosAcolhimentoFluxo mescla outbox antes de renderizar
+  const idxAplAcol = appSrc.indexOf('function aplicarDadosAcolhimentoFluxo(');
+  const idxLoadAcol = appSrc.indexOf('async function loadAcolhimentoFluxo(');
+  const aplAcolSlice = appSrc.slice(idxAplAcol, idxLoadAcol);
+  assert.ok(
+    aplAcolSlice.indexOf('mesclarOutboxLocalNasFilas()') > 0 &&
+    aplAcolSlice.indexOf('mesclarOutboxLocalNasFilas()') < aplAcolSlice.indexOf('renderAcolhimentoFluxo()'),
+    'aplicarDadosAcolhimentoFluxo deve mesclar outbox antes de renderizar o Kanban'
+  );
+
+  // 3. Execução em VM: mesclarOutboxLocalNasFilas popula acolhimentoFluxo por etapa com created_at válido e não salva offline no espelho
+  const slice = extractSlice(
+    appSrc,
+    '// --- Contingência Offline LGPD',
+    'function limparEspelhoContingenciaLogout('
+  );
+  const localStore = new Map();
+  const sessStore = new Map();
+  let renderAcolCalls = 0;
+  const ctx = {
+    SETORES: ['Médico', 'Farmácia', 'Acolhimento'],
+    queues: { 'Médico': [], 'Farmácia': [], 'Acolhimento': [] },
+    acolhimentoFluxo: { recepcao: [], primeira_escuta: [], segunda_escuta: [] },
+    currentCalling: {},
+    document: { getElementById: () => null },
+    localStorage: {
+      getItem: k => (localStore.has(k) ? localStore.get(k) : null),
+      setItem: (k, v) => localStore.set(k, String(v)),
+      removeItem: k => localStore.delete(k)
+    },
+    sessionStorage: {
+      getItem: k => (sessStore.has(k) ? sessStore.get(k) : null),
+      setItem: (k, v) => sessStore.set(k, String(v)),
+      removeItem: k => sessStore.delete(k)
+    },
+    getDataHojeRecife: () => '2026-12-13',
+    updateAll: () => {},
+    renderAcolhimentoFluxo: () => { renderAcolCalls++; },
+    TextEncoder,
+    TextDecoder,
+    btoa: (str) => Buffer.from(str, 'binary').toString('base64'),
+    atob: (b64) => Buffer.from(b64, 'base64').toString('binary'),
+    Date,
+    Math
+  };
+  vm.runInNewContext(slice, ctx);
+
+  ctx.enfileirarPacienteOffline({
+    nome: 'Maria Acolhimento 1',
+    setor: 'Acolhimento',
+    etapa_fluxo: 'primeira_escuta',
+    prioridade: 'geral',
+    client_request_id: 'req_acol_off_1'
+  }, 'Acolhimento ACS');
+
+  ctx.enfileirarPacienteOffline({
+    nome: 'João Acolhimento 2',
+    setor: 'Acolhimento',
+    etapa_fluxo: 'segunda_escuta',
+    prioridade: 'prioritario',
+    client_request_id: 'req_acol_off_2'
+  }, 'Acolhimento 2ª Escuta');
+
+  assert.equal(ctx.queues['Acolhimento'].length, 2);
+  assert.equal(ctx.acolhimentoFluxo.primeira_escuta.length, 1);
+  assert.equal(ctx.acolhimentoFluxo.segunda_escuta.length, 1);
+  assert.equal(ctx.acolhimentoFluxo.primeira_escuta[0].offline_pendente, true);
+  assert.ok(!Number.isNaN(new Date(ctx.acolhimentoFluxo.primeira_escuta[0].created_at).getTime()));
+  assert.ok(renderAcolCalls >= 2);
+
+  ctx.salvarEspelhoFilaContingencia();
+  const esp = ctx.lerEspelhoFilaContingencia();
+  assert.equal(esp.acolhimento.primeira_escuta.length, 0);
+  assert.equal(esp.acolhimento.segunda_escuta.length, 0);
+});
