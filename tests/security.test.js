@@ -724,7 +724,7 @@ test('Sala de Agendamento (Admin-only manual), Atendidos e SISREG invariants are
   assert.equal(indexHtml.includes('dispositivos.js?v=5.5'), true);
   assert.equal(indexHtml.includes('receitas-calculo.js?v=1.2'), true);
   assert.equal(indexHtml.includes('receitas-previa.js?v=3.2'), true);
-  assert.equal(indexHtml.includes('app.js?v=9.13'), true);
+  assert.equal(indexHtml.includes('app.js?v=9.14'), true);
   const dispFront = fs.readFileSync(path.join(__dirname, '..', 'public', 'dispositivos.js'), 'utf8');
   assert.equal(dispFront.includes('bloqueio_total_emergencia'), true);
   assert.equal(dispFront.includes('BLOQUEIO TOTAL DO APARELHO'), true);
@@ -1337,4 +1337,19 @@ test('Fase 2 (#12 LGPD/Dispositivos): polling omite cpf/cartao_sus, /api/patient
   assert.ok(authRes.body.id);
   assert.equal(insertedDevices.length, 1);
   assert.equal(insertedAccesses.length, 1);
+});
+
+test('Integridade de Sintaxe JS: server.js, lib/*.js e public/*.js passam por vm.Script sem erro de sintaxe', () => {
+  const vm = require('node:vm');
+  const rootDir = path.join(__dirname, '..');
+  const targets = [
+    path.join(rootDir, 'server.js'),
+    ...fs.readdirSync(path.join(rootDir, 'lib')).filter(f => f.endsWith('.js')).map(f => path.join(rootDir, 'lib', f)),
+    ...fs.readdirSync(path.join(rootDir, 'public')).filter(f => f.endsWith('.js')).map(f => path.join(rootDir, 'public', f))
+  ];
+  assert.ok(targets.length >= 15);
+  for (const filePath of targets) {
+    const code = fs.readFileSync(filePath, 'utf8');
+    new vm.Script(code, { filename: path.relative(rootDir, filePath) });
+  }
 });

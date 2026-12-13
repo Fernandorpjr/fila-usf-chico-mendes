@@ -11287,6 +11287,84 @@ function startCtrlAgendPolling() {
 }
 
 function stopCtrlAgendPolling() {
+  if (ctrlAgendPollingTimer) {
+    clearTimeout(ctrlAgendPollingTimer);
+    ctrlAgendPollingTimer = null;
+  }
+}
+
+// Parar polling ao trocar de aba (visibility change já chama startAdaptivePolling)
+document.addEventListener('visibilitychange', () => {
+  const tela = document.getElementById('screen-ctrl_agendamentos');
+  if (tela && tela.classList.contains('active')) startCtrlAgendPolling();
+});
+// ====== FIM CTRL AGENDAMENTOS ======
+
+// === MONITOR DE CONEXÃO (SEMÁFORO DE INTERNET) + BUSCA RÁPIDA NA VISÃO GERAL ===
+let socketConnected = navigator.onLine !== false;
+let netEstadoAtual = navigator.onLine === false ? 'offline' : 'online';
+let netFalhasConsecutivas = 0;
+let netHealthTimer = null;
+
+function isErroDeRede(err) {
+  if (navigator.onLine === false) return true;
+  if (!err) return false;
+  const msg = String(err.message || err || '').toLowerCase();
+  return (
+    err.name === 'TypeError' ||
+    err.name === 'AbortError' ||
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('network request failed') ||
+    msg.includes('load failed') ||
+    msg.includes('err_internet_disconnected') ||
+    msg.includes('err_network') ||
+    msg.includes('timeout')
+  );
+}
+
+function atualizarStatusConexao(estado, motivo) {
+  const estadoAnterior = netEstadoAtual;
+  netEstadoAtual = estado;
+  socketConnected = estado !== 'offline';
+
+  const pill = document.getElementById('net-status-pill');
+  const textEl = document.getElementById('net-status-text');
+  const banner = document.getElementById('offline-banner');
+  const painelPill = document.getElementById('painel-net-status');
+  const painelText = document.getElementById('painel-net-status-text');
+
+  const cfg = {
+    online: { label: 'Online', painelLabel: 'Conectado', title: 'Internet e servidor funcionando normalmente. Clique para testar.' },
+    unstable: { label: 'Instável', painelLabel: 'Conexão Instável', title: motivo || 'Conexão lenta ou falhando. Clique para testar.' },
+    offline: { label: 'Sem Internet', painelLabel: 'Sem Internet', title: motivo || 'Sem conexão com a internet ou servidor. Clique para tentar reconectar.' }
+  }[estado] || { label: 'Online', painelLabel: 'Conectado', title: '' };
+
+  if (pill) {
+    pill.classList.remove('unstable', 'offline');
+    if (estado !== 'online') pill.classList.add(estado);
+    pill.title = cfg.title;
+  }
+  if (textEl) textEl.textContent = cfg.label;
+
+  if (painelPill) {
+    painelPill.classList.remove('unstable', 'offline');
+    if (estado !== 'online') painelPill.classList.add(estado);
+  }
+  if (painelText) painelText.textContent = cfg.painelLabel;
+
+  if (banner) {
+    banner.classList.toggle('show', estado === 'offline');
+  }
+
+  if (estadoAnterior !== estado) {
+    if (estado === 'offline') {
+      showToast('🔴 Sem internet! Você ainda pode consultar ou imprimir a fila atual pelo botão Contingência.', true);
+    } else if (
+      estado === 'online' &&
+      (estadoAnterior === 'offline' ||
+        (typeof lerOutboxOffline === 'function' && lerOutboxOffline().some(it => !it.erroValidacao)))
+    ) {
       showToast('🟢 Conexão restabelecida! Sincronizando cadastros offline e filas...');
       Promise.resolve()
         .then(() => typeof sincronizarFilaOfflinePendente === 'function' ? sincronizarFilaOfflinePendente(false) : null)
