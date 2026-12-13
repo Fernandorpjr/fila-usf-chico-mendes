@@ -219,7 +219,7 @@ test('Contingência Offline: ofusca espelho local, remove dados clínicos (LGPD)
   ) + '\n' + extractSlice(
     appSrc,
     'function gerarCorpoFolhaContingencia(',
-    'window.addEventListener(\'online\''
+    'document.addEventListener(\'DOMContentLoaded\''
   );
 
   const localStore = new Map();
@@ -1723,4 +1723,130 @@ test('Fase 2 (#10 parcial): SortableJS remove listener ESC no onEnd/destroy sem 
   assert.equal(clearedIntervals.includes(987), true, 'desistencia deve encerrar o pollTimer com clearInterval');
   await vCtx.fetchStatus();
   assert.equal(fetchCount, 1, 'Chamadas posteriores a fetchStatus após desistencia devem ser bloqueadas por isFinished');
+});
+
+test('Sincronização Offline (20 cadastros): valida nome >= 2 chars, persiste progresso em queda parcial, reenvia restante e exibe pendentes online', async () => {
+  const slice = extractSlice(
+    appSrc,
+    '// --- Contingência Offline LGPD',
+    'function limparEspelhoContingenciaLogout('
+  ) + '\n' + extractSlice(
+    appSrc,
+    'function registrarSucessoRede(',
+    'function registrarFalhaRede('
+  );
+
+  const localStore = new Map();
+  const sessStore = new Map();
+  const elementos = {};
+  const makeEl = () => ({ textContent: '', style: {}, classList: { contains: () => false }, innerHTML: '' });
+
+  let failAfterAttempt = 5;
+  const serverDb = [];
+  let attemptCount = 0;
+
+  const ctx = {
+    API_URL: 'http://localhost:3000/api',
+    SETORES: ['Médico', 'Farmácia'],
+    queues: { 'Médico': [], 'Farmácia': [] },
+    navigator: { onLine: true },
+    netEstadoAtual: 'online',
+    netFalhasConsecutivas: 0,
+    document: {
+      getElementById: (id) => (elementos[id] || (elementos[id] = makeEl()))
+    },
+    localStorage: {
+      getItem: k => (localStore.has(k) ? localStore.get(k) : null),
+      setItem: (k, v) => localStore.set(k, String(v)),
+      removeItem: k => localStore.delete(k)
+    },
+    sessionStorage: {
+      getItem: k => (sessStore.has(k) ? sessStore.get(k) : null),
+      setItem: (k, v) => sessStore.set(k, String(v)),
+      removeItem: k => sessStore.delete(k)
+    },
+    getDataHojeRecife: () => '2026-12-13',
+    escapeText: (s) => String(s || ''),
+    atualizarStatusConexao: () => {},
+    updateAll: () => {},
+    renderAcolhimentoFluxo: () => {},
+    renderModalContingenciaOffline: () => {},
+    loadQueues: async () => {},
+    showToast: () => {},
+    fetch: async (_url, opts) => {
+      attemptCount++;
+      if (attemptCount > failAfterAttempt) {
+        throw new Error('Failed to fetch');
+      }
+      const body = JSON.parse(opts.body);
+      if (!serverDb.some(p => p.client_request_id === body.client_request_id)) {
+        serverDb.push({ id: serverDb.length + 1, ...body });
+      }
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({ id: serverDb.length, ...body })
+      };
+    },
+    TextEncoder,
+    TextDecoder,
+    btoa: (str) => Buffer.from(str, 'binary').toString('base64'),
+    atob: (b64) => Buffer.from(b64, 'base64').toString('binary'),
+    Date,
+    Math
+  };
+
+  vm.runInNewContext(slice, ctx);
+
+  // 1. Enfileira 20 usuários na Farmácia em modo offline
+  for (let i = 1; i <= 20; i++) {
+    const ok = ctx.enfileirarPacienteOffline({
+      nome: `Paciente ${String(i).padStart(2, '0')}`,
+      setor: 'Farmácia',
+      prioridade: 'geral',
+      client_request_id: `req_farm_20_${i}`
+    }, 'Farmácia');
+    assert.equal(ok, true);
+  }
+  assert.equal(ctx.lerOutboxOffline().length, 20);
+  assert.equal(ctx.queues['Farmácia'].length, 20);
+
+  // 2. Queda após os 5 primeiros: os 5 já saem do outbox incrementalmente e restam 15 intactos
+  const res1 = await ctx.sincronizarFilaOfflinePendente(false);
+  assert.equal(res1.synced, 5);
+  assert.equal(res1.remaining, 15);
+  assert.equal(serverDb.length, 5);
+  assert.equal(ctx.lerOutboxOffline().length, 15);
+
+  // 3. Rede estabiliza -> registrarSucessoRede reenvia automaticamente os 15 restantes sem duplicar os 5 primeiros
+  failAfterAttempt = 999;
+  ctx._ultimoAutoSyncOutboxMs = 0;
+  ctx.registrarSucessoRede();
+  await new Promise(r => setTimeout(r, 30));
+
+  assert.equal(serverDb.length, 20);
+  assert.equal(ctx.lerOutboxOffline().length, 0);
+
+  // 4. Checagens estáticas dos 4 bugs corrigidos em public/app.js
+  const idxAdd = appSrc.indexOf('async function addPatient(btn)');
+  const idxQr = appSrc.indexOf('function showQrModal(p)');
+  const addSlice = appSrc.slice(idxAdd, idxQr);
+  assert.equal(addSlice.includes('nome.length < 2 || nome.length > 120'), true);
+  assert.equal(addSlice.indexOf('limparPreviaReceitaPendente') !== addSlice.lastIndexOf('limparPreviaReceitaPendente'), true);
+
+  const idxAplicar = appSrc.indexOf('function aplicarDadosQueues(');
+  const idxLoadQ = appSrc.indexOf('async function loadQueues()');
+  const aplicarSlice = appSrc.slice(idxAplicar, idxLoadQ);
+  assert.ok(
+    aplicarSlice.indexOf('mesclarOutboxLocalNasFilas()') < aplicarSlice.indexOf('updateAll()'),
+    'mesclarOutboxLocalNasFilas() deve rodar antes de updateAll()'
+  );
+
+  const onlineListeners = appSrc.match(/window\.addEventListener\('online'/g) || [];
+  assert.equal(onlineListeners.length, 1, 'Não deve existir listener online duplicado');
+
+  const idxMini = appSrc.indexOf('function updateMiniQueues()');
+  const idxRecent = appSrc.indexOf('function updateRecent()');
+  const miniSlice = appSrc.slice(idxMini, idxRecent);
+  assert.equal(miniSlice.includes("${bodyMiniRows.replace(/^\\s*|\\s*$/g, '')}\n          ${rowsHtml}"), false);
 });

@@ -2588,6 +2588,10 @@ async function addPatient(btn) {
   const horario_marcado = SETORES_HORARIO_MARCADO.includes(setor) && horarioMarcadoInput && horarioMarcadoInput.value ? horarioMarcadoInput.value.trim() : null;
 
   if (!nome) { showToast('Digite o nome do paciente!', true); return; }
+  if (nome.length < 2 || nome.length > 120) {
+    showToast('Digite pelo menos 2 caracteres no nome do paciente (máx. 120).', true);
+    return;
+  }
   if (!setor) { showToast('Selecione o setor de destino!', true); return; }
   if (['Médico','Enfermagem','Téc. Enfermagem'].includes(setor) && !profissional) { showToast('Selecione o profissional responsável!', true); return; }
 
@@ -2714,11 +2718,16 @@ async function addPatient(btn) {
     document.getElementById('input-nome')?.focus();
   } catch (e) {
     if ((navigator.onLine === false || (typeof isErroDeRede === 'function' && isErroDeRede(e))) && typeof enfileirarPacienteOffline === 'function') {
-      enfileirarPacienteOffline(patientPayload, nomeSetorOriginal);
-      limparFormularioRecepcaoPosEnvio();
-      if (typeof window.limparRascunhoRecepcaoPrevia === 'function') window.limparRascunhoRecepcaoPrevia();
-      showToast(`🔴 Sem internet! ${nome} guardado na fila offline e será enviado automaticamente quando o sinal voltar.`, true);
-      document.getElementById('input-nome')?.focus();
+      const okOffline = enfileirarPacienteOffline(patientPayload, nomeSetorOriginal);
+      if (okOffline === false) {
+        showToast('⚠️ Armazenamento local cheio! Não foi possível guardar mais cadastros offline neste navegador.', true, 6500);
+      } else {
+        limparFormularioRecepcaoPosEnvio();
+        if (typeof limparPreviaReceitaPendente === 'function') limparPreviaReceitaPendente();
+        if (typeof window.limparRascunhoRecepcaoPrevia === 'function') window.limparRascunhoRecepcaoPrevia();
+        showToast(`🔴 Sem internet! ${nome} guardado na fila offline e será enviado automaticamente quando o sinal voltar.`, true);
+        document.getElementById('input-nome')?.focus();
+      }
     } else {
       showToast(e.message || 'Erro ao adicionar paciente!', true);
     }
@@ -4011,8 +4020,8 @@ function aplicarDadosQueues(dataQueues, { forceRender = false } = {}) {
     return false;
   }
   _lastQueuesSig = sig;
-  updateAll();
   if (typeof mesclarOutboxLocalNasFilas === 'function') mesclarOutboxLocalNasFilas();
+  updateAll();
   if (typeof salvarEspelhoFilaContingencia === 'function') salvarEspelhoFilaContingencia();
   const overviewSearch = document.getElementById('overview-search-input');
   if (overviewSearch && overviewSearch.value.trim()) filtrarVisaoGeralPacientes();
@@ -4886,7 +4895,6 @@ function updateMiniQueues() {
         </thead>
         <tbody>
           ${bodyMiniRows.replace(/^\s*|\s*$/g, '')}
-          ${rowsHtml}
         </tbody>
       </table>
     </div>`;
@@ -11359,6 +11367,17 @@ function registrarSucessoRede() {
   }
   if (netEstadoAtual !== 'online') {
     atualizarStatusConexao('online');
+    return;
+  }
+  if (
+    typeof lerOutboxOffline === 'function' &&
+    typeof sincronizarFilaOfflinePendente === 'function' &&
+    !_sincronizandoOutbox &&
+    lerOutboxOffline().some(it => !it.erroValidacao) &&
+    (Date.now() - _ultimoAutoSyncOutboxMs) >= 4000
+  ) {
+    _ultimoAutoSyncOutboxMs = Date.now();
+    sincronizarFilaOfflinePendente(false).catch(() => {});
   }
 }
 
@@ -13614,6 +13633,7 @@ const CONTINGENCIA_KEY_STORAGE = 'usf_contingencia_k1';
 const CONTINGENCIA_ESPELHO_STORAGE = 'usf_contingencia_espelho_v1';
 const CONTINGENCIA_OUTBOX_STORAGE = 'usf_contingencia_outbox_v1';
 let _sincronizandoOutbox = false;
+let _ultimoAutoSyncOutboxMs = 0;
 
 function gerarClientRequestId() {
   try {
@@ -13768,20 +13788,24 @@ function lerOutboxOffline() {
 }
 
 function salvarOutboxOffline(items) {
+  let ok = true;
   try {
     if (!items || items.length === 0) {
       localStorage.removeItem(CONTINGENCIA_OUTBOX_STORAGE);
     } else {
       localStorage.setItem(CONTINGENCIA_OUTBOX_STORAGE, ofuscarPayloadContingencia(items));
     }
-  } catch (_) {}
+  } catch (_) {
+    ok = false;
+  }
   atualizarBadgeContingenciaOffline();
+  return ok;
 }
 
 function enfileirarPacienteOffline(payload, nomeSetorOriginal) {
   const items = lerOutboxOffline();
   if (payload.client_request_id && items.some(it => it.payload?.client_request_id === payload.client_request_id)) {
-    return items;
+    return true;
   }
   const horario = new Date().toLocaleTimeString('pt-BR', {
     timeZone: 'America/Recife', hour: '2-digit', minute: '2-digit'
@@ -13794,10 +13818,11 @@ function enfileirarPacienteOffline(payload, nomeSetorOriginal) {
     payload
   };
   items.push(entry);
-  salvarOutboxOffline(items);
+  const salvo = salvarOutboxOffline(items);
+  if (!salvo) return false;
   mesclarOutboxLocalNasFilas();
   if (typeof updateAll === 'function') updateAll();
-  return items;
+  return true;
 }
 
 function mesclarOutboxLocalNasFilas() {
@@ -13844,6 +13869,26 @@ function atualizarBadgeContingenciaOffline() {
   }
 }
 
+function atualizarOutboxItemIncremental(clientReqId, fallbackPayloadNome, mutator) {
+  const atuais = lerOutboxOffline();
+  let mudou = false;
+  const proximos = [];
+  for (const entry of atuais) {
+    const mesmoId = clientReqId
+      ? (entry?.payload?.client_request_id === clientReqId)
+      : (!entry?.payload?.client_request_id && entry?.payload?.nome === fallbackPayloadNome);
+    if (!mesmoId) {
+      proximos.push(entry);
+      continue;
+    }
+    const atualizado = mutator(entry);
+    mudou = true;
+    if (atualizado) proximos.push(atualizado);
+  }
+  if (mudou) salvarOutboxOffline(proximos);
+  return proximos;
+}
+
 async function sincronizarFilaOfflinePendente(manual = false) {
   if (_sincronizandoOutbox) return { synced: 0, rejected: 0, skippedValidation: 0, remaining: lerOutboxOffline().length };
   const pendentes = lerOutboxOffline();
@@ -13857,17 +13902,21 @@ async function sincronizarFilaOfflinePendente(manual = false) {
     return { synced: 0, rejected: 0, skippedValidation: 0, remaining: pendentes.length };
   }
   _sincronizandoOutbox = true;
-  const restantes = [];
   let enviados = 0;
   let rejeitados = 0;
   let puladosErro = 0;
+  let remainingCount = pendentes.length;
   try {
     for (const item of pendentes) {
       if (!manual && item.erroValidacao) {
-        restantes.push(item);
         puladosErro++;
         continue;
       }
+      if (navigator.onLine === false) {
+        break;
+      }
+      const reqId = item?.payload?.client_request_id || '';
+      const fallbackNome = item?.payload?.nome || '';
       try {
         const r = await fetch(`${API_URL}/patients`, {
           method: 'POST',
@@ -13875,25 +13924,24 @@ async function sincronizarFilaOfflinePendente(manual = false) {
           body: JSON.stringify(item.payload)
         });
         if (r.ok) {
+          atualizarOutboxItemIncremental(reqId, fallbackNome, () => null);
           enviados++;
         } else if (r.status >= 400 && r.status < 500 && r.status !== 401 && r.status !== 408 && r.status !== 429) {
           const errBody = await r.json().catch(() => ({}));
-          restantes.push({
-            ...item,
+          atualizarOutboxItemIncremental(reqId, fallbackNome, (entry) => ({
+            ...entry,
             erroValidacao: true,
             ultimoStatusHttp: r.status,
             ultimoErro: String(errBody?.error || `Dados recusados pelo servidor (HTTP ${r.status})`).slice(0, 200),
             falhouEm: new Date().toISOString()
-          });
+          }));
           rejeitados++;
-        } else {
-          restantes.push(item);
         }
       } catch (_) {
-        restantes.push(item);
+        if (navigator.onLine === false) break;
       }
     }
-    salvarOutboxOffline(restantes);
+    remainingCount = lerOutboxOffline().length;
     mesclarOutboxLocalNasFilas();
     if (typeof updateAll === 'function') updateAll();
     if (enviados > 0 && rejeitados === 0) {
@@ -13904,16 +13952,17 @@ async function sincronizarFilaOfflinePendente(manual = false) {
       showToast(`⚠️ ${enviados} sincronizado(s), mas ${rejeitados} cadastro(s) offline foi(ram) recusado(s)! Abra Contingência para corrigir.`, true, 6500);
     } else if (rejeitados > 0) {
       showToast(`⚠️ ${rejeitados} cadastro(s) offline recusado(s) por dados inválidos! Abra Contingência para corrigir na Recepção.`, true, 6500);
-    } else if (manual && restantes.length > 0) {
+    } else if (manual && remainingCount > 0) {
       showToast('⚠️ Ainda sem conexão estável para enviar os cadastros offline.', true);
     }
   } finally {
     _sincronizandoOutbox = false;
+    remainingCount = lerOutboxOffline().length;
     if (document.getElementById('modal-contingencia-offline')?.classList.contains('show')) {
       renderModalContingenciaOffline();
     }
   }
-  return { synced: enviados, rejected: rejeitados, skippedValidation: puladosErro, remaining: restantes.length };
+  return { synced: enviados, rejected: rejeitados, skippedValidation: puladosErro, remaining: remainingCount };
 }
 
 function limparEspelhoContingenciaLogout(preservarChave = false) {
@@ -14180,12 +14229,6 @@ function imprimirFolhaContingenciaFila() {
   setTimeout(() => { try { win.focus(); win.print(); } catch (_) {} }, 250);
 }
 
-window.addEventListener('online', () => {
-  atualizarStatusConexao('online');
-});
-window.addEventListener('offline', () => {
-  atualizarStatusConexao('offline', 'Navegador sem internet');
-});
 document.addEventListener('DOMContentLoaded', () => {
   atualizarBadgeContingenciaOffline();
   const screenRec = document.getElementById('screen-recepcao');
