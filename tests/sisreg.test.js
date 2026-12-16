@@ -26,14 +26,22 @@ const {
   limparAnexosDevolucoesExpirados
 } = require('../lib/sisreg');
 const {
+  DEFAULT_GEMINI_PRIMARY_MODEL,
+  DEFAULT_GEMINI_FALLBACK_MODEL,
   DEFAULT_GEMINI_MODELS,
   DEFAULT_GROQ_VISION_MODELS,
+  DEFAULT_GROQ_TEXT_MODEL,
+  isOcrIaDesativado,
+  resolverThinkingLevel,
   buildGenerationConfig,
   ordenarModelosPorSaude,
   marcarModeloEmCooldown,
   resetarEstadoOcrTeste,
   formatarErroOcrAmigavel,
-  executarOcrGeminiJson
+  mascararDadosPessoaisTexto,
+  validarRespostaEstruturadaOcr,
+  executarOcrGeminiJson,
+  executarTextoEstruturadoJson
 } = require('../lib/ocr-ai');
 
 test('repararMojibake cleans Latin-1/UTF-8 artifacts and HTML typos', () => {
@@ -335,7 +343,7 @@ test('Devoluções SISREG direcionam corretamente ACS/Médico/Enfermagem/Odonto,
   const receitasFront = fs.readFileSync(path.join(root, 'public', 'receitas-previa.js'), 'utf8');
   const sisregFront = fs.readFileSync(path.join(root, 'public', 'regulacao-sisreg.js'), 'utf8');
 
-  assert.ok(ocrAiBack.includes('gemini-3.5-flash-lite') && ocrAiBack.includes('thinkingBudget: 0') && ocrAiBack.includes("thinkingLevel: 'MINIMAL'"));
+  assert.ok(ocrAiBack.includes('gemini-3.5-flash-lite') && ocrAiBack.includes('gemini-3.8-flash') && ocrAiBack.includes('@google/genai'));
   assert.ok(receitasBack.includes('executarOcrGeminiJson') && sisregBack.includes('executarOcrGeminiJson'));
   assert.ok(receitasFront.includes('URL.createObjectURL') && receitasFront.includes('AbortController') && receitasFront.includes('reanalisarAnexosPendentesReceita'));
   assert.ok(sisregFront.includes('URL.createObjectURL') && sisregFront.includes('AbortController') && sisregFront.includes('reanalisarAnexoAtivoModalMed'));
@@ -353,195 +361,210 @@ test('Devoluções SISREG direcionam corretamente ACS/Médico/Enfermagem/Odonto,
   assert.ok(msgSol.includes('Mudou para Rua da Aurora, 100'));
 });
 
-test('Motor OCR resiliente (lib/ocr-ai.js) faz fallback de 503, circuit breaker, tradução PT-BR e cache SHA-256', async () => {
+test('Motor OCR Opção 1 (lib/ocr-ai.js): @google/genai, pensando low no 3.8-flash, fallback único Gemini e cache SHA-256', async () => {
   resetarEstadoOcrTeste();
-  assert.equal(DEFAULT_GEMINI_MODELS[0], 'gemini-3.5-flash-lite');
-  assert.ok(DEFAULT_GEMINI_MODELS.includes('gemini-flash-lite-latest'));
-  assert.ok(DEFAULT_GEMINI_MODELS.includes('gemini-3.6-flash'));
-  assert.ok(!DEFAULT_GEMINI_MODELS.includes('gemini-2.5-flash-lite'));
-  assert.ok(DEFAULT_GROQ_VISION_MODELS.includes('qwen/qwen3.8-27b'));
+  assert.equal(DEFAULT_GEMINI_PRIMARY_MODEL, 'gemini-3.5-flash-lite');
+  assert.equal(DEFAULT_GEMINI_FALLBACK_MODEL, 'gemini-3.8-flash');
+  assert.deepEqual(DEFAULT_GEMINI_MODELS, ['gemini-3.5-flash-lite', 'gemini-3.8-flash']);
+  assert.deepEqual(DEFAULT_GROQ_VISION_MODELS, []);
+  assert.equal(DEFAULT_GROQ_TEXT_MODEL, 'openai/gpt-oss-20b');
 
-  assert.deepEqual(buildGenerationConfig('gemini-3.5-flash-lite', 1800).thinkingConfig, { thinkingLevel: 'MINIMAL' });
+  // Nunca usar "minimal" no gemini-3.8-flash (sempre "low" com maxOutputTokens >= 2600)
+  assert.equal(resolverThinkingLevel('gemini-3.5-flash-lite'), 'minimal');
+  assert.equal(resolverThinkingLevel('gemini-3.8-flash'), 'low');
+  assert.equal(resolverThinkingLevel('gemini-4-hydrogen'), 'low');
+  assert.deepEqual(buildGenerationConfig('gemini-3.5-flash-lite', 1800).thinkingConfig, { thinkingLevel: 'minimal' });
+  const cfg38 = buildGenerationConfig('gemini-3.8-flash', 1800);
+  assert.deepEqual(cfg38.thinkingConfig, { thinkingLevel: 'low' });
+  assert.ok(cfg38.maxOutputTokens >= 2600);
+  const cfgH2 = buildGenerationConfig('gemini-4-hydrogen', 1800);
+  assert.deepEqual(cfgH2.thinkingConfig, { thinkingLevel: 'low' });
+  assert.ok(cfgH2.maxOutputTokens >= 2600);
   assert.deepEqual(buildGenerationConfig('gemini-2.5-flash-lite', 1800).thinkingConfig, { thinkingBudget: 0 });
   assert.equal(buildGenerationConfig('gemini-3.5-flash-lite', 1800, false).thinkingConfig, undefined);
 
   // Circuit breaker move modelo congestionado para o fim da fila
   marcarModeloEmCooldown('gemini-3.5-flash-lite', 503, 1000);
-  const ordenados = ordenarModelosPorSaude(['gemini-3.5-flash-lite', 'gemini-flash-lite-latest'], 5000);
-  assert.deepEqual(ordenados, ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite']);
+  const ordenados = ordenarModelosPorSaude(['gemini-3.5-flash-lite', 'gemini-3.8-flash'], 5000);
+  assert.deepEqual(ordenados, ['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
 
-  // Fallback real com mock fetchImpl (1o retorna 503 -> cai automatico para o 2o que retorna 200 -> 2a chamada vem do cache)
+  // Fallback real com mock geminiCallImpl: 1o retorna 503 -> cai para gemini-3.8-flash (low) -> 2a chamada vem do cache RAM
   resetarEstadoOcrTeste();
   const chamados = [];
-  const fakeFetch = async (url) => {
-    chamados.push(url);
-    if (url.includes('gemini-3.5-flash-lite')) {
-      return {
-        ok: false,
-        status: 503,
-        json: async () => ({ error: { message: 'This model is currently experiencing high demand.' } })
-      };
+  const fakeGeminiCall = async ({ model, config }) => {
+    chamados.push({ model, config });
+    if (model === 'gemini-3.5-flash-lite') {
+      return { ok: false, status: 503, rawError: 'This model is currently experiencing high demand.' };
     }
     return {
       ok: true,
       status: 200,
-      json: async () => ({
-        candidates: [{ content: { parts: [{ text: JSON.stringify({ paciente_nome: 'MARIA SILVA', confianca: 92 }) }] } }]
-      })
+      text: JSON.stringify({ paciente_nome: 'MARIA SILVA', medicamento: 'LOSARTANA 50MG', confianca: 92 })
     };
   };
 
   const res1 = await executarOcrGeminiJson({
     apiKey: 'fake-key',
-    groqApiKey: '',
     prompt: 'extract',
     mimeType: 'image/jpeg',
     base64Data: 'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=',
     cacheNamespace: 'teste',
-    fetchImpl: fakeFetch,
-    backoffBaseMs: 0,
-    jitterMaxMs: 0
+    geminiCallImpl: fakeGeminiCall
   });
   assert.equal(res1.ok, true);
   assert.equal(res1.provider, 'gemini');
-  assert.equal(res1.model, 'gemini-flash-lite-latest');
+  assert.equal(res1.model, 'gemini-3.8-flash');
+  assert.equal(res1.fallbackUsed, true);
   assert.equal(res1.parsed.paciente_nome, 'MARIA SILVA');
   assert.equal(res1.fromCache, false);
   assert.equal(chamados.length, 2);
+  assert.deepEqual(chamados[1].config.thinkingConfig, { thinkingLevel: 'low' });
 
-  // Mesma imagem retorna imediatamente do cache sem chamar fetchImpl
+  // Mesma imagem retorna imediatamente do cache sem chamar Gemini novamente
   const resCache = await executarOcrGeminiJson({
     apiKey: 'fake-key',
-    groqApiKey: '',
     prompt: 'extract',
     mimeType: 'image/jpeg',
     base64Data: 'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=',
     cacheNamespace: 'teste',
-    fetchImpl: fakeFetch
+    geminiCallImpl: fakeGeminiCall
   });
   assert.equal(resCache.ok, true);
   assert.equal(resCache.provider, 'gemini');
   assert.equal(resCache.fromCache, true);
   assert.equal(chamados.length, 2);
 
-  // Traducao amigavel quando todos falham com 503
+  // Se ambos os modelos Gemini falharem, orienta conferência manual (sem Groq Vision)
+  resetarEstadoOcrTeste();
+  const tentativasFalha = [];
+  const failRes = await executarOcrGeminiJson({
+    apiKey: 'fake-key',
+    prompt: 'extract',
+    mimeType: 'image/jpeg',
+    base64Data: 'RkFJTF9URVNUXzEyMzQ=',
+    cacheNamespace: 'fail-teste',
+    geminiCallImpl: async ({ model }) => {
+      tentativasFalha.push(model);
+      return { ok: false, status: 503, rawError: 'overloaded' };
+    }
+  });
+  assert.equal(failRes.ok, false);
+  assert.equal(failRes.fallback_manual, true);
+  assert.equal(failRes.lastStatus, 503);
+  assert.deepEqual(tentativasFalha, ['gemini-3.5-flash-lite', 'gemini-3.8-flash']);
+
+  // Tradução amigável de erros
   assert.ok(formatarErroOcrAmigavel('This model is currently experiencing high demand', 503).includes('congestionado'));
-  assert.ok(formatarErroOcrAmigavel('Quota exceeded', 429).includes('gratuita'));
+  assert.ok(formatarErroOcrAmigavel('Quota exceeded', 429).includes('API de IA'));
 });
 
-test('Motor OCR faz failover automático para Groq Vision em imagens, respeita cache e ignora Groq em PDFs', async () => {
-  // Caso 1: Todos Gemini retornam 503 -> cai automatico para Groq Vision -> 2a chamada vem do cache
+test('IA Híbrida: kill switch OCR_IA_DESATIVADO, segurança clínica (null), mascaramento LGPD e Groq texto puro + fallback Gemini', async () => {
+  // 1. Kill switch OCR_IA_DESATIVADO=true bloqueia chamadas sem tocar em fila/sistema
+  assert.equal(isOcrIaDesativado({ OCR_IA_DESATIVADO: 'true' }), true);
+  assert.equal(isOcrIaDesativado({ OCR_IA_DESATIVADO: 'false' }), false);
+  const prevKill = process.env.OCR_IA_DESATIVADO;
+  process.env.OCR_IA_DESATIVADO = 'true';
+  try {
+    let called = false;
+    const disabledOcr = await executarOcrGeminiJson({
+      apiKey: 'fake-key',
+      prompt: 'extract',
+      mimeType: 'image/jpeg',
+      base64Data: 'QUJD',
+      geminiCallImpl: async () => { called = true; return { ok: true, status: 200, text: '{}' }; }
+    });
+    assert.equal(disabledOcr.ok, false);
+    assert.equal(disabledOcr.fallback_manual, true);
+    assert.equal(disabledOcr.disabled, true);
+    assert.equal(called, false);
+  } finally {
+    if (prevKill === undefined) delete process.env.OCR_IA_DESATIVADO;
+    else process.env.OCR_IA_DESATIVADO = prevKill;
+  }
+
+  // 2. Validação clínica: placeholders viram null e gera alerta_ilegibilidade
+  const valIleg = validarRespostaEstruturadaOcr({
+    paciente_nome: 'ilegível',
+    medicamento: 'não informado',
+    data_emissao: '?',
+    confianca: 0.35
+  }, 'receita');
+  assert.equal(valIleg.ok, true);
+  assert.equal(valIleg.parsed.paciente_nome, null);
+  assert.equal(valIleg.parsed.medicamento, null);
+  assert.equal(valIleg.parsed.data_emissao, null);
+  assert.equal(valIleg.parsed.confianca, 35);
+  assert.ok(valIleg.alerta_ilegibilidade.includes('ilegível'));
+
+  const valDataIleg = validarRespostaEstruturadaOcr({
+    paciente_nome: 'JOSE FICTICIO',
+    medicamento: 'LOSARTANA 50MG',
+    data_emissao: null,
+    data_emissao_ilegivel: true,
+    confianca: 92
+  }, 'receita');
+  assert.equal(valDataIleg.ok, true);
+  assert.ok(valDataIleg.alerta_ilegibilidade.includes('Data de emissão'));
+
+  // 3. Mascaramento LGPD em texto puro
+  const textoBruto = 'Paciente Maria CPF 123.456.789-01 CNS 700000000000001 Tel (81) 99999-1234 CEP 50870-100 Endereço: Rua Exemplo Teste, 123 - Areias';
+  const mascarado = mascararDadosPessoaisTexto(textoBruto);
+  assert.ok(!mascarado.includes('123.456.789-01'));
+  assert.ok(!mascarado.includes('700000000000001'));
+  assert.ok(!mascarado.includes('99999-1234'));
+  assert.ok(!mascarado.includes('50870-100'));
+  assert.ok(!mascarado.includes('Rua Exemplo Teste'));
+  assert.ok(mascarado.includes('[CPF_OMITIDO]'));
+  assert.ok(mascarado.includes('[CNS_OMITIDO]'));
+  assert.ok(mascarado.includes('[TELEFONE_OMITIDO]'));
+  assert.ok(mascarado.includes('[CEP_OMITIDO]'));
+  assert.ok(mascarado.includes('[ENDERECO_OMITIDO]'));
+
+  // 4. Texto puro híbrido: Groq primário recebe texto mascarado; se Groq retorna 503, cai no Gemini
   resetarEstadoOcrTeste();
-  const calls1 = [];
-  const fakeFetchFailover = async (url, init) => {
-    calls1.push({ url, init });
-    if (url.includes('generativelanguage.googleapis.com')) {
-      return {
-        ok: false,
-        status: 503,
-        json: async () => ({ error: { message: 'This model is currently experiencing high demand.' } })
-      };
-    }
-    assert.equal(url, 'https://api.groq.com/openai/v1/chat/completions');
-    assert.equal(init.headers.Authorization, 'Bearer fake-groq');
-    const body = JSON.parse(init.body);
-    const sysMsg = body.messages.find(m => m.role === 'system');
-    const userMsg = body.messages.find(m => m.role === 'user');
-    assert.ok(sysMsg && sysMsg.content.includes('observacoes_revisada'));
-    assert.equal(userMsg.content[1].type, 'image_url');
-    assert.ok(userMsg.content[1].image_url.url.startsWith('data:image/jpeg;base64,'));
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({
-        choices: [{ message: { content: JSON.stringify({ paciente_nome: 'JOSE GROQ', confianca: 88 }) } }]
-      })
-    };
-  };
-
-  const groqRes1 = await executarOcrGeminiJson({
-    apiKey: 'fake-gemini',
+  let groqBodyCapturado = null;
+  const txtGroqOk = await executarTextoEstruturadoJson({
+    prompt: 'Resuma clinicamente em JSON.',
+    textoUsuario: textoBruto,
     groqApiKey: 'fake-groq',
-    prompt: 'extract',
-    mimeType: 'image/jpeg',
-    base64Data: 'R1JPUV9JTUFHRV9URVNUXzE=',
-    cacheNamespace: 'groq-teste',
-    fetchImpl: fakeFetchFailover,
-    backoffBaseMs: 0,
-    jitterMaxMs: 0
-  });
-  assert.equal(groqRes1.ok, true);
-  assert.equal(groqRes1.provider, 'groq');
-  assert.equal(groqRes1.model, 'groq/qwen/qwen3.8-27b');
-  assert.equal(groqRes1.parsed.paciente_nome, 'JOSE GROQ');
-  assert.equal(groqRes1.fromCache, false);
-  const callsAfterFirst = calls1.length;
-  assert.ok(calls1.some(c => c.url.includes('api.groq.com')));
-
-  const groqCached = await executarOcrGeminiJson({
-    apiKey: 'fake-gemini',
-    groqApiKey: 'fake-groq',
-    prompt: 'extract',
-    mimeType: 'image/jpeg',
-    base64Data: 'R1JPUV9JTUFHRV9URVNUXzE=',
-    cacheNamespace: 'groq-teste',
-    fetchImpl: fakeFetchFailover
-  });
-  assert.equal(groqCached.ok, true);
-  assert.equal(groqCached.provider, 'groq');
-  assert.equal(groqCached.fromCache, true);
-  assert.equal(calls1.length, callsAfterFirst);
-
-  // Caso 2: PDF com Gemini em 503 nunca chama Groq Vision
-  resetarEstadoOcrTeste();
-  const callsPdf = [];
-  const fakeFetchPdf = async (url) => {
-    callsPdf.push(url);
-    return {
-      ok: false,
-      status: 503,
-      json: async () => ({ error: { message: 'This model is currently experiencing high demand.' } })
-    };
-  };
-  const pdfRes = await executarOcrGeminiJson({
-    apiKey: 'fake-gemini',
-    groqApiKey: 'fake-groq',
-    prompt: 'extract',
-    mimeType: 'application/pdf',
-    base64Data: 'JVBERi0xLjQK',
-    cacheNamespace: 'groq-pdf',
-    fetchImpl: fakeFetchPdf,
-    backoffBaseMs: 0,
-    jitterMaxMs: 0
-  });
-  assert.equal(pdfRes.ok, false);
-  assert.equal(callsPdf.some(u => u.includes('api.groq.com')), false);
-
-  // Caso 3: Sem chave Gemini, mas com groqApiKey em imagem -> chama direto Groq Vision
-  resetarEstadoOcrTeste();
-  const callsOnlyGroq = [];
-  const onlyGroqRes = await executarOcrGeminiJson({
-    apiKey: '',
-    groqApiKey: 'fake-groq',
-    prompt: 'extract',
-    mimeType: 'image/jpeg',
-    base64Data: 'T05MWV9HUk9RX0lNRw==',
-    cacheNamespace: 'groq-only',
-    fetchImpl: async (url) => {
-      callsOnlyGroq.push(url);
+    geminiApiKey: 'fake-gemini',
+    cacheNamespace: 'texto-groq-ok',
+    fetchImpl: async (_url, init) => {
+      groqBodyCapturado = JSON.parse(init.body);
       return {
         ok: true,
         status: 200,
         json: async () => ({
-          choices: [{ message: { content: JSON.stringify({ paciente_nome: 'APENAS GROQ' }) } }]
+          choices: [{ message: { content: JSON.stringify({ resumo: 'Hipertensão', alerta: 'não informado' }) } }]
         })
       };
     }
   });
-  assert.equal(onlyGroqRes.ok, true);
-  assert.equal(onlyGroqRes.provider, 'groq');
-  assert.equal(onlyGroqRes.parsed.paciente_nome, 'APENAS GROQ');
-  assert.deepEqual(callsOnlyGroq, ['https://api.groq.com/openai/v1/chat/completions']);
+  assert.equal(txtGroqOk.ok, true);
+  assert.equal(txtGroqOk.provider, 'groq');
+  assert.equal(txtGroqOk.model, 'openai/gpt-oss-20b');
+  assert.equal(txtGroqOk.parsed.alerta, null);
+  assert.ok(!JSON.stringify(groqBodyCapturado).includes('123.456.789-01'));
+
+  resetarEstadoOcrTeste();
+  let geminiFallbackPrompt = '';
+  const txtFallbackGemini = await executarTextoEstruturadoJson({
+    prompt: 'Classifique encaminhamento.',
+    textoUsuario: textoBruto,
+    groqApiKey: 'fake-groq',
+    geminiApiKey: 'fake-gemini',
+    cacheNamespace: 'texto-groq-503',
+    fetchImpl: async () => ({ ok: false, status: 503, json: async () => ({ error: { message: 'busy' } }) }),
+    geminiCallImpl: async ({ model, prompt }) => {
+      geminiFallbackPrompt = prompt;
+      return { ok: true, status: 200, text: JSON.stringify({ especialidade: 'Cardiologia', model_ok: model }) };
+    }
+  });
+  assert.equal(txtFallbackGemini.ok, true);
+  assert.equal(txtFallbackGemini.provider, 'gemini');
+  assert.equal(txtFallbackGemini.model, 'gemini-3.5-flash-lite');
+  assert.equal(txtFallbackGemini.fallbackUsed, true);
+  assert.ok(!geminiFallbackPrompt.includes('123.456.789-01'));
 
   const receitaNoSisreg = normalizarResultadoOcrSisreg({
     tipo_arquivo: 'receita_branca',
@@ -692,4 +715,31 @@ test('SISREG III: analisa histórico de observações e identifica documento dev
     observacoes_original: 'Solicitante: AVALIACAO OFTALMO. Data: 05/11/2026\nRegulador: AUTORIZADO Data: 07/11/2026'
   });
   assert.equal(autorizado.documento_devolvido, false);
+});
+
+test('Etapa 4 Frontend OCR: orientação EXIF, limite 1400px, PDF 2,8 MB, trava de clique duplo e alertas de ilegibilidade', () => {
+  const root = path.join(__dirname, '..');
+  const receitasFront = fs.readFileSync(path.join(root, 'public', 'receitas-previa.js'), 'utf8');
+  const sisregFront = fs.readFileSync(path.join(root, 'public', 'regulacao-sisreg.js'), 'utf8');
+
+  // Limite 1400px e respeito à orientação EXIF ('from-image') nas fotos
+  assert.ok(receitasFront.includes('const MAX = 1400;'));
+  assert.ok(receitasFront.includes("imageOrientation: 'from-image'"));
+  assert.ok(sisregFront.includes('comprimirImagemViaObjectUrl(file, 1400, 0.82)'));
+  assert.ok(sisregFront.includes("imageOrientation: 'from-image'"));
+
+  // Validação de tamanho máximo de PDF (2,8 MB = 2_800_000 bytes)
+  assert.ok(receitasFront.includes('const MAX_PREVIA_PDF_BYTES = 2_800_000;'));
+  assert.ok(sisregFront.includes('const MAX_SISREG_PDF_BYTES = 2_800_000;'));
+
+  // Travas contra clique duplo no envio/re-análise
+  assert.ok(receitasFront.includes('if (_previaAnalisesAtivas > 0) return;'));
+  assert.ok(sisregFront.includes('if (_copilotoState.analisando) return;'));
+  assert.ok(sisregFront.includes('if (_modalMedState.analisando) return;'));
+
+  // Indicador claro "Lendo documento..." e tratamento de alerta_ilegibilidade
+  assert.ok(receitasFront.includes('Lendo documento'));
+  assert.ok(receitasFront.includes('alerta_ilegibilidade'));
+  assert.ok(sisregFront.includes('Lendo documento'));
+  assert.ok(sisregFront.includes('data.alerta_ilegibilidade'));
 });

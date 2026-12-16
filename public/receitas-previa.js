@@ -1,6 +1,6 @@
 // Módulo Frontend — Prévia de Receitas e Encaminhamentos (até 6 anexos por paciente)
 const MAX_ANEXOS_CAPTURA = 6;
-const MAX_PREVIA_PDF_BYTES = 2_000_000;
+const MAX_PREVIA_PDF_BYTES = 2_800_000;
 const CATEGORIAS_ANEXO_LABEL = {
   receita_branca: '⚪ Receita Branca',
   controle_especial: '🟣 Controle Especial (C1)',
@@ -230,7 +230,7 @@ function criarBlobUrlPdfPrevia(dataUrl) {
 function lerPdfBase64Previa(file) {
   return new Promise((resolve, reject) => {
     if (file.size > MAX_PREVIA_PDF_BYTES) {
-      reject(new Error(`PDF "${file.name}" excede 2 MB. Use um arquivo menor ou tire foto/print.`));
+      reject(new Error(`PDF "${file.name}" excede 2,8 MB. Reduza o arquivo ou envie foto/print da página.`));
       return;
     }
     const reader = new FileReader();
@@ -943,12 +943,12 @@ async function comprimirFotoReceita(file) {
       reader.readAsDataURL(file);
     });
   }
-  const MAX = 1050;
+  const MAX = 1400;
   if (typeof createImageBitmap === 'function') {
     let bitmap = null;
     const canvas = document.createElement('canvas');
     try {
-      bitmap = await createImageBitmap(file, { resizeWidth: MAX, resizeQuality: 'medium' });
+      bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
       let w = bitmap.width || MAX;
       let h = bitmap.height || MAX;
       if (w > MAX || h > MAX) {
@@ -958,9 +958,13 @@ async function comprimirFotoReceita(file) {
       canvas.width = Math.max(1, w);
       canvas.height = Math.max(1, h);
       canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      return canvas.toDataURL('image/jpeg', 0.72);
+      let out = canvas.toDataURL('image/jpeg', 0.82);
+      if (out.length > 2_000_000) {
+        out = canvas.toDataURL('image/jpeg', 0.68);
+      }
+      return out;
     } catch (_) {
-      // Fallback para Image/ObjectURL caso o formato ou navegador não suporte resizeWidth em createImageBitmap
+      // Fallback para Image/ObjectURL caso o navegador não suporte createImageBitmap com imageOrientation
     } finally {
       if (bitmap && typeof bitmap.close === 'function') {
         try { bitmap.close(); } catch (_) {}
@@ -1005,7 +1009,11 @@ async function comprimirFotoReceita(file) {
           canvas.width = w;
           canvas.height = h;
           canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL('image/jpeg', 0.72));
+          let out = canvas.toDataURL('image/jpeg', 0.82);
+          if (out.length > 2_000_000) {
+            out = canvas.toDataURL('image/jpeg', 0.68);
+          }
+          resolve(out);
         } catch (err) {
           reject(err);
         } finally {
@@ -1219,6 +1227,7 @@ async function processarListaImagensReceita(fileList) {
 }
 
 async function reanalisarAnexosPendentesReceita() {
+  if (_previaAnalisesAtivas > 0) return;
   if (_previaAnexosCaptura.length === 0) return;
   const pendentes = _previaAnexosCaptura
     .filter(a => a && a.imagem_base64 && !a.ocr)
@@ -1236,6 +1245,7 @@ async function executarOcrEmListaPrevia(novosAnexos) {
   const statusEl = document.getElementById('pr-ocr-status');
   let ultimaClf = null;
   let ultimaTagProvedor = '';
+  let ultimoAlertaIlegibilidade = null;
   let falhasOcr = 0;
   let ultimaMsgErro = '';
   _previaAnalisesAtivas++;
@@ -1247,21 +1257,22 @@ async function executarOcrEmListaPrevia(novosAnexos) {
           statusEl.style.display = 'block';
           statusEl.className = 'pr-status-box loading';
           statusEl.textContent = ehPdf
-            ? '⏳ Lendo PDF e identificando o documento...'
+            ? '⏳ Lendo documento PDF...'
             : (novosAnexos.length > 1
-              ? `⏳ Analisando arquivo ${i + 1} de ${novosAnexos.length}... (você já pode anexar outra foto)`
-              : '⏳ Analisando documento...');
+              ? `⏳ Lendo documento ${i + 1} de ${novosAnexos.length}...`
+              : '⏳ Lendo documento...');
         }
 
         const { data } = await fetchJsonPreviaComTimeout(`${API_URL}/receita-previa/analisar`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ arquivo_base64: b64 })
-        }, 42000);
+        }, 26000);
 
         if (data.ok && data.ocr) {
           ultimaTagProvedor = formatarTagProvedorPrevia(data);
           const o = data.ocr;
+          ultimoAlertaIlegibilidade = data.alerta_ilegibilidade || o.alerta_ilegibilidade || ultimoAlertaIlegibilidade;
           const ehSisreg = data.classificacao?.categoria_destino === 'sisreg' || o.destino_ia === 'sisreg';
           const cat = ehSisreg
             ? (o.tipo_documento === 'exame' ? 'exame' : 'encaminhamento')
@@ -1337,8 +1348,13 @@ async function executarOcrEmListaPrevia(novosAnexos) {
             : '🔵 Somente Médico pode fazer';
         destLabel = `💊 Receita identificada · ${profLabel}`;
       }
-      statusEl.className = 'pr-status-box ok';
-      statusEl.textContent = `✅ Leitura concluída (${_previaAnexosCaptura.length} arquivo${_previaAnexosCaptura.length > 1 ? 's' : ''} na prévia) · ${destLabel}${ultimaTagProvedor ? ' · ' + ultimaTagProvedor : ''}`;
+      if (ultimoAlertaIlegibilidade) {
+        statusEl.className = 'pr-status-box warn';
+        statusEl.textContent = `⚠️ ${ultimoAlertaIlegibilidade} · ${destLabel}${ultimaTagProvedor ? ' · ' + ultimaTagProvedor : ''}`;
+      } else {
+        statusEl.className = 'pr-status-box ok';
+        statusEl.textContent = `✅ Leitura concluída (${_previaAnexosCaptura.length} arquivo${_previaAnexosCaptura.length > 1 ? 's' : ''} na prévia) · ${destLabel}${ultimaTagProvedor ? ' · ' + ultimaTagProvedor : ''}`;
+      }
     } else {
       const prefix = falhasOcr < novosAnexos.length
         ? `⚠️ Arquivos anexados, mas ${falhasOcr} não pôde ser lido automaticamente (${ultimaMsgErro}).`

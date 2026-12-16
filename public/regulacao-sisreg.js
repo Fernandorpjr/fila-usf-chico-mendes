@@ -4,7 +4,7 @@
   const SISREG_CNES_DEFAULT = '0000965';
   const SISREG_DISTRITO_DEFAULT = 'DS5';
   const SISREG_CONTATO_FALLBACK = 'Coordenador do DS5';
-  const MAX_SISREG_PDF_BYTES = 2_000_000;
+  const MAX_SISREG_PDF_BYTES = 2_800_000;
 
   let _sisregCatalogo = null;
   let _sisregCatalogoPromise = null;
@@ -797,7 +797,37 @@
   }
 
   // ===== COMPRESSÃO DE IMAGEM / LEITURA PDF =====
-  function comprimirImagemViaObjectUrl(file, maxDim = 1350, quality = 0.80) {
+  async function comprimirImagemViaObjectUrl(file, maxDim = 1400, quality = 0.82) {
+    if (typeof createImageBitmap === 'function') {
+      let bitmap = null;
+      const canvas = document.createElement('canvas');
+      try {
+        bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+        let w = bitmap.width || maxDim;
+        let h = bitmap.height || maxDim;
+        if (w > maxDim || h > maxDim) {
+          if (w > h) { h = Math.round(h * (maxDim / w)); w = maxDim; }
+          else { w = Math.round(w * (maxDim / h)); h = maxDim; }
+        }
+        canvas.width = Math.max(1, w);
+        canvas.height = Math.max(1, h);
+        canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        let out = canvas.toDataURL('image/jpeg', quality);
+        if (out.length > 2_000_000) {
+          out = canvas.toDataURL('image/jpeg', 0.65);
+        }
+        return out;
+      } catch (_) {
+        // Fallback para Image/ObjectURL caso o navegador não suporte createImageBitmap com imageOrientation
+      } finally {
+        if (bitmap && typeof bitmap.close === 'function') {
+          try { bitmap.close(); } catch (_) {}
+        }
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    }
+
     return new Promise((resolve, reject) => {
       const objUrl = typeof URL !== 'undefined' && URL.createObjectURL ? URL.createObjectURL(file) : null;
       if (!objUrl) {
@@ -835,7 +865,7 @@
             canvas.getContext('2d').drawImage(img, 0, 0, w, h);
             let out = canvas.toDataURL('image/jpeg', quality);
             if (out.length > 2_000_000) {
-              out = canvas.toDataURL('image/jpeg', 0.58);
+              out = canvas.toDataURL('image/jpeg', 0.65);
             }
             canvas.width = 0;
             canvas.height = 0;
@@ -858,7 +888,7 @@
         reader.readAsDataURL(file);
       });
     }
-    return comprimirImagemViaObjectUrl(file, 1550, 0.86);
+    return comprimirImagemViaObjectUrl(file, 1400, 0.82);
   }
 
   function lerPdfBase64(file) {
@@ -1596,16 +1626,16 @@
         statusEl.style.display = 'block';
         statusEl.className = 'pr-status-box loading';
         statusEl.textContent = item.ehPdf
-          ? '⏳ Lendo PDF... aguarde alguns segundos.'
+          ? '⏳ Lendo documento PDF... aguarde alguns segundos.'
           : (novosAnexos.length > 1
-            ? `⏳ Analisando arquivo ${i + 1} de ${novosAnexos.length}...`
-            : '⏳ Analisando documento e cruzando com o SISREG...');
+            ? `⏳ Lendo documento ${i + 1} de ${novosAnexos.length}...`
+            : '⏳ Lendo documento e cruzando com o SISREG...');
       }
       await executarAnaliseIaCopiloto(item.b64, statusEl, item.acumular);
     }
 
     if (novosAnexos.length === 0 && typeof showToast === 'function') {
-      showToast('Envie fotos (JPG/PNG) ou PDFs até 2 MB.', true);
+      showToast('Envie fotos (JPG/PNG) ou PDFs até 2,8 MB.', true);
     }
   }
 
@@ -1675,13 +1705,14 @@
   }
 
   async function executarAnaliseIaCopiloto(base64Str, statusEl, acumular = false) {
+    if (_copilotoState.analisando) return;
     _copilotoState.analisando = true;
     try {
       const { data } = await fetchJsonSisregComTimeout(`${getApiUrlBase()}/sisreg/analisar-ficha`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ arquivo_base64: base64Str })
-      }, 42000);
+      }, 26000);
       if (data.ok && data.dados) {
         _copilotoState.dados = mesclarDadosSisreg(_copilotoState.dados, data.dados, acumular);
         if (!acumular) _copilotoState.telefoneConferido = false;
@@ -1690,8 +1721,13 @@
         const tagProv = formatarTagProvedorSisreg(data);
         if (statusEl && !renderBannerReceitaNoSisreg(statusEl, data.alerta_receita, tagProv)) {
           statusEl.style.display = 'block';
-          statusEl.className = 'pr-status-box ok';
-          statusEl.textContent = `✅ Leitura concluída! Confira os alertas, o telefone e copie as observações para o SISREG. · ${tagProv}`;
+          if (data.alerta_ilegibilidade) {
+            statusEl.className = 'pr-status-box warn';
+            statusEl.textContent = `⚠️ ${data.alerta_ilegibilidade} · ${tagProv}`;
+          } else {
+            statusEl.className = 'pr-status-box ok';
+            statusEl.textContent = `✅ Leitura concluída! Confira os alertas, o telefone e copie as observações para o SISREG. · ${tagProv}`;
+          }
         }
         renderEstadoFormularioCopiloto();
         rebuscarProcedimentosCopiloto();
@@ -1714,6 +1750,7 @@
   }
 
   async function reanalisarAnexoAtivoCopiloto() {
+    if (_copilotoState.analisando) return;
     const statusEl = document.getElementById('sisreg-ocr-status');
     const b64 = _copilotoState.anexos[_copilotoState.anexoIdx]?.imagem_base64 || _copilotoState.pdfBase64;
     if (!b64) {
@@ -1723,7 +1760,7 @@
     if (statusEl) {
       statusEl.style.display = 'block';
       statusEl.className = 'pr-status-box loading';
-      statusEl.textContent = '⏳ Reanalisando prévia...';
+      statusEl.textContent = '⏳ Lendo documento novamente...';
     }
     await executarAnaliseIaCopiloto(b64, statusEl, false);
   }
@@ -4507,28 +4544,35 @@
   }
 
   async function analisarItemModalSisregMedico(b64, acumular = false, idx = 0, total = 1) {
+    if (_modalMedState.analisando) return;
+    _modalMedState.analisando = true;
     const statusEl = document.getElementById('sm-ocr-status');
     try {
       if (statusEl) {
         statusEl.style.display = 'block';
         statusEl.className = 'pr-status-box loading';
         statusEl.textContent = total > 1
-          ? `⏳ Extraindo texto (${idx + 1} de ${total}) e conferindo no SISREG...`
-          : '⏳ Extraindo texto da ficha e conferindo no SISREG...';
+          ? `⏳ Lendo documento (${idx + 1} de ${total}) e conferindo no SISREG...`
+          : '⏳ Lendo documento e conferindo no SISREG...';
       }
       const { data } = await fetchJsonSisregComTimeout(`${getApiUrlBase()}/sisreg/analisar-ficha`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ arquivo_base64: b64 })
-      }, 42000);
+      }, 26000);
       if (data.ok && data.dados) {
         _modalMedState.dados = mesclarDadosSisreg(_modalMedState.dados, data.dados, acumular);
         _modalMedState.sugestoes = Array.isArray(data.sugestoes_procedimentos) ? data.sugestoes_procedimentos : _modalMedState.sugestoes;
         incrementarContadorLidasHoje();
         const tagProv = formatarTagProvedorSisreg(data);
         if (statusEl && !renderBannerReceitaNoSisreg(statusEl, data.alerta_receita, tagProv)) {
-          statusEl.className = 'pr-status-box ok';
-          statusEl.textContent = `✅ Leitura concluída (${_modalMedState.anexos.length} arquivo${_modalMedState.anexos.length > 1 ? 's' : ''})! Copie o texto para o PEC ou transfira para a Ficha Ambulatorial. · ${tagProv}`;
+          if (data.alerta_ilegibilidade) {
+            statusEl.className = 'pr-status-box warn';
+            statusEl.textContent = `⚠️ ${data.alerta_ilegibilidade} · ${tagProv}`;
+          } else {
+            statusEl.className = 'pr-status-box ok';
+            statusEl.textContent = `✅ Leitura concluída (${_modalMedState.anexos.length} arquivo${_modalMedState.anexos.length > 1 ? 's' : ''})! Copie o texto para o PEC ou transfira para a Ficha Ambulatorial. · ${tagProv}`;
+          }
         }
         preencherCamposModalMedico();
         renderSugestoesModalMedico();
@@ -4545,10 +4589,13 @@
         err?.message || 'Falha na leitura.',
         'reanalisarAnexoAtivoModalMed'
       );
+    } finally {
+      _modalMedState.analisando = false;
     }
   }
 
   async function reanalisarAnexoAtivoModalMed() {
+    if (_modalMedState.analisando) return;
     const ativo = (_modalMedState.anexos || [])[_modalMedState.anexoIdx];
     const b64 = ativo?.imagem_base64 || _modalMedState.imgBase64;
     if (!b64) {

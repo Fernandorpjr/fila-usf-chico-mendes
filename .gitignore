@@ -1,6 +1,9 @@
 node_modules/
 *.log
 .env
+.env.*
+!.env.example
+.vercel
 fila.db
 .DS_Store
 temp/

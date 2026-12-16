@@ -104,7 +104,7 @@ test('Câmera Mobile & CSS Anti-Flickering: draft, createImageBitmap, inline opc
   assert.equal(prevSrc.includes('RECEPCAO_DRAFT_STORAGE_KEY'), true);
   assert.equal(prevSrc.includes('function salvarRascunhoRecepcaoPrevia('), true);
   assert.equal(prevSrc.includes('function restaurarRascunhoRecepcaoPrevia('), true);
-  assert.equal(prevSrc.includes('createImageBitmap(file, { resizeWidth: MAX'), true);
+  assert.equal(prevSrc.includes("createImageBitmap(file, { imageOrientation: 'from-image' })"), true);
   assert.equal(prevSrc.includes('function acionarCameraNativaPrevia()'), true);
   assert.equal(prevSrc.includes('async function abrirCameraInlinePrevia()'), true);
   assert.equal(prevSrc.includes('function fecharCameraInlinePrevia()'), true);
