@@ -5,6 +5,74 @@
   let _selecionado = null;
   let _zoom = 1;
   let _rot = 0;
+  let _extensaoConectada = false;
+  let _extVersao = null;
+  let _extReqSeq = 0;
+  const _extPending = new Map();
+
+  function atualizarSeloExtensao(conectada, versao, temDados) {
+    _extensaoConectada = Boolean(conectada);
+    if (versao) _extVersao = versao;
+    const pill = el('mano-ext-pill');
+    if (pill) {
+      if (_extensaoConectada) {
+        pill.className = 'mano-pill mano-pill-ok';
+        pill.textContent = `✅ Extensão conectada (v${_extVersao || '1.0.0'})`;
+      } else {
+        pill.className = 'mano-pill mano-pill-warn';
+        pill.textContent = '⚠️ Extensão não detectada';
+      }
+    }
+    const btnLimpar = el('btn-limpar-extensao');
+    if (btnLimpar) {
+      btnLimpar.hidden = !(_extensaoConectada && temDados);
+    }
+  }
+
+  function enviarMensagemExtensao(type, payload = null, timeoutMs = 2000) {
+    return new Promise(resolve => {
+      const requestId = `mano_${Date.now()}_${++_extReqSeq}`;
+      const timer = setTimeout(() => {
+        _extPending.delete(requestId);
+        resolve({ ok: false, timeout: true, error: 'Extensão não respondeu. Recarregue-a em chrome://extensions e atualize esta página.' });
+      }, timeoutMs);
+
+      _extPending.set(requestId, res => {
+        clearTimeout(timer);
+        resolve(res);
+      });
+
+      window.postMessage(
+        {
+          source: 'MANO_PAGE',
+          type,
+          requestId,
+          payload
+        },
+        window.location.origin
+      );
+    });
+  }
+
+  window.addEventListener('message', event => {
+    if (event.source !== window || event.origin !== window.location.origin) return;
+    const msg = event.data;
+    if (!msg || typeof msg !== 'object' || msg.source !== 'MANO_EXT_BRIDGE') return;
+
+    if (msg.type === 'MANO_EXT_READY') {
+      atualizarSeloExtensao(true, msg.version || '1.0.0', Boolean(msg.temDados));
+      return;
+    }
+
+    if (msg.type === 'MANO_EXT_RESULT' && msg.requestId && _extPending.has(msg.requestId)) {
+      const cb = _extPending.get(msg.requestId);
+      _extPending.delete(msg.requestId);
+      if (msg.ok && msg.version) {
+        atualizarSeloExtensao(true, msg.version, Boolean(msg.temDados));
+      }
+      cb(msg);
+    }
+  });
 
   function el(id) {
     return document.getElementById(id);
@@ -99,6 +167,8 @@
     }
     const cod = el('f-codigo_solicitacao');
     if (cod) cod.value = item.codigo_solicitacao || ext.codigo_solicitacao || '';
+    const checkRet = el('f-ret');
+    if (checkRet) checkRet.checked = Boolean(campos.ret);
     const pill = el('form-status-pill');
     if (pill) pill.textContent = item.mano_status || 'pendente';
   }
@@ -110,6 +180,8 @@
       const input = el(`f-${k}`);
       if (input) campos[k] = input.value;
     }
+    const checkRet = el('f-ret');
+    campos.ret = Boolean(checkRet && checkRet.checked);
     return campos;
   }
 
@@ -224,6 +296,48 @@
       }
     });
 
+    el('btn-enviar-extensao')?.addEventListener('click', async () => {
+      if (!_selecionado) return;
+      const campos = coletarCamposFormulario();
+      try {
+        const res = await apiJson(`/api/admin/mano/atendimentos/${_selecionado.patient_id}/rascunho`, {
+          method: 'PUT',
+          body: JSON.stringify({ campos })
+        });
+        _selecionado.mano_status = res.solicitacao.status;
+        _selecionado.campos_json = res.solicitacao.campos_json || campos;
+        renderLista();
+      } catch (err) {
+        definirFeedback(`Erro ao salvar rascunho antes de enviar: ${err.message}`, true);
+        return;
+      }
+
+      const respExt = await enviarMensagemExtensao('MANO_EXT_ENVIAR_PAYLOAD', {
+        patient_id: _selecionado.patient_id,
+        ...campos
+      });
+      if (respExt && respExt.ok) {
+        atualizarSeloExtensao(true, _extVersao || '1.0.0', true);
+        definirFeedback('✅ Dados enviados para a memória da Extensão! Vá na aba do SISREG III e clique no ícone do Mano para preencher.');
+      } else {
+        atualizarSeloExtensao(false, _extVersao, false);
+        definirFeedback(
+          respExt?.error || '⚠️ Extensão não detectada. Abra chrome://extensions, recarregue o Mano SISREG e atualize esta página.',
+          true
+        );
+      }
+    });
+
+    el('btn-limpar-extensao')?.addEventListener('click', async () => {
+      const respExt = await enviarMensagemExtensao('MANO_EXT_LIMPAR_PAYLOAD');
+      if (respExt && respExt.ok) {
+        atualizarSeloExtensao(true, _extVersao || '1.0.0', false);
+        definirFeedback('🧹 Memória da extensão limpa.');
+      } else {
+        definirFeedback(respExt?.error || 'Não foi possível limpar a memória da extensão.', true);
+      }
+    });
+
     el('btn-concluir')?.addEventListener('click', async () => {
       if (!_selecionado) return;
       const codigo = el('f-codigo_solicitacao')?.value || '';
@@ -235,6 +349,10 @@
             campos: coletarCamposFormulario()
           })
         });
+        if (_extensaoConectada) {
+          await enviarMensagemExtensao('MANO_EXT_LIMPAR_PAYLOAD', null, 1000);
+          atualizarSeloExtensao(true, _extVersao || '1.0.0', false);
+        }
         if (res.aviso_anexo_ativo) {
           mostrarAvisoOpcao1(_selecionado.patient_id, res.aviso_anexo_ativo, res.quem_usa);
           definirFeedback(`✅ Concluído (${res.solicitacao.codigo_solicitacao}) — aguardando sua decisão sobre o anexo.`);
@@ -246,6 +364,15 @@
         definirFeedback(err.message, true);
       }
     });
+
+    void (async () => {
+      const ping = await enviarMensagemExtensao('MANO_EXT_PING', null, 1200);
+      if (ping && ping.ok) {
+        atualizarSeloExtensao(true, ping.version || '1.0.0', Boolean(ping.temDados));
+      } else if (!_extensaoConectada) {
+        atualizarSeloExtensao(false, null, false);
+      }
+    })();
 
     void carregarTudo();
   });

@@ -1,64 +1,103 @@
-// Popup da extensão de teste v0.2 — inspeciona estrutura e testa escrita segura em observacao.
+// Popup do Mano SISREG III (v1.0.0)
+// Lê o payload temporário em RAM (chrome.storage.session), detecta a tela atual
+// do SISREG III e preenche visivelmente apenas os campos da tela aberta, sem clicar em nada.
 const SISREG_ORIGIN_PREFIX = 'https://sisregiii.saude.gov.br/';
+const TELAS_PREENCHIVEIS = new Set(['cadweb_busca', 'marcar_passo1', 'marcar_final']);
+const ROTULOS_TELA = {
+  login: '🔐 Tela de Login (preenchimento manual obrigatório)',
+  moldura_sisreg: '🧭 SISREG conectado (entre em Marcação / Cadastro para preencher)',
+  avisos: '📢 Tela de Avisos do SISREG',
+  cadweb_busca: '🪪 Busca do Paciente (CADWEB)',
+  cadweb_confirmacao: '👤 Confirmação do Paciente (CADWEB)',
+  marcar_passo1: '📋 Solicitação — Passo 1 (CID-10 e Solicitante)',
+  marcar_procedimentos: '☑️ Seleção de Procedimentos (escolha manualmente no SISREG)',
+  marcar_resumo: '📄 Resumo da Solicitação',
+  marcar_final: '📝 Formulário Final (Data desejada, Caráter, CRM e Observação)',
+  sisreg_outra: '🌐 Outra tela do SISREG III'
+};
+
 let _ultimoDiagnostico = null;
 let _tabIdAtual = null;
+let _payloadAtivo = null;
+let _telaPrincipal = null;
 
-function definirStatus(classe, texto) {
+function definirFeedback(texto, isErro = false) {
+  const el = document.getElementById('feedback');
+  if (!el) return;
+  el.className = isErro ? 'feedback erro' : 'feedback';
+  el.textContent = texto || '';
+}
+
+function definirCardTela(classeExtra, texto) {
   const box = document.getElementById('status-box');
   if (!box) return;
-  box.className = `card ${classe}`;
+  const parent = box.parentElement;
+  if (parent) parent.className = `card ${classeExtra || ''}`.trim();
   box.textContent = texto;
 }
 
-function definirDicaObs(texto) {
-  const el = document.getElementById('obs-hint');
-  if (!el) return;
-  if (!texto) {
-    el.style.display = 'none';
-    el.textContent = '';
-    return;
-  }
-  el.style.display = 'block';
-  el.textContent = texto;
+function atualizarBotaoPreencher() {
+  const btn = document.getElementById('btn-preencher');
+  if (!btn) return;
+  const pode = Boolean(_payloadAtivo && _tabIdAtual && TELAS_PREENCHIVEIS.has(_telaPrincipal));
+  btn.disabled = !pode;
 }
 
-function temCampoObservacao(framesInfo) {
-  return (framesInfo || []).some(fr => {
-    if (fr.pathname !== '/cgi-bin/marcar') return false;
-    return Array.isArray(fr.estruturaCampos) &&
-      fr.estruturaCampos.some(c => c.tag === 'textarea' && c.name === 'observacao');
+function carregarPayloadMemoria() {
+  return new Promise(resolve => {
+    if (!chrome?.runtime?.sendMessage) {
+      resolve(null);
+      return;
+    }
+    chrome.runtime.sendMessage({ type: 'MANO_BG_GET_PAYLOAD' }, resp => {
+      const card = document.getElementById('payload-card');
+      const texto = document.getElementById('payload-texto');
+      const meta = document.getElementById('payload-meta');
+      const btnLimpar = document.getElementById('btn-limpar-memoria');
+
+      _payloadAtivo = resp && resp.ok && resp.payload ? resp.payload : null;
+
+      if (_payloadAtivo) {
+        if (card) card.className = 'card status-ok';
+        const nome = _payloadAtivo.nome_paciente || '(Sem nome)';
+        const cns = _payloadAtivo.nu_cns ? `CNS ${ _payloadAtivo.nu_cns }` : 'Sem CNS';
+        const cid = _payloadAtivo.cid10 ? ` · CID ${ _payloadAtivo.cid10 }` : '';
+        if (texto) texto.textContent = `${nome} (${cns}${cid})`;
+        const hora = _payloadAtivo.enviado_em
+          ? new Date(_payloadAtivo.enviado_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+          : '';
+        if (meta) meta.textContent = hora ? `Na memória RAM desde ${hora} (expira em 30 min)` : 'Pronto para preencher';
+        if (btnLimpar) btnLimpar.hidden = false;
+      } else {
+        if (card) card.className = 'card status-warn';
+        if (texto) texto.textContent = 'Nenhum paciente carregado na memória.';
+        if (meta) meta.textContent = 'Abra /admin/mano, escolha um encaminhamento e clique em "🚀 Enviar para Extensão SISREG".';
+        if (btnLimpar) btnLimpar.hidden = true;
+      }
+
+      atualizarBotaoPreencher();
+      resolve(_payloadAtivo);
+    });
   });
 }
 
-function atualizarMetricas(framesInfo) {
-  const metricsBox = document.getElementById('metrics-box');
-  if (!metricsBox) return;
-
-  const totais = framesInfo.reduce((acc, fr) => {
-    const c = fr.counts || {};
-    acc.forms += Number(c.forms || 0);
-    acc.campos += Number(c.inputsVisiveis || 0) + Number(c.selects || 0) + Number(c.textareas || 0);
-    acc.botoes += Number(c.buttons || 0);
-    return acc;
-  }, { forms: 0, campos: 0, botoes: 0 });
-
-  document.getElementById('m-frames').textContent = String(framesInfo.length);
-  document.getElementById('m-forms').textContent = String(totais.forms);
-  document.getElementById('m-campos').textContent = String(totais.campos);
-  document.getElementById('m-botoes').textContent = String(totais.botoes);
-  metricsBox.style.display = 'grid';
+function escolherTelaPrincipal(frames) {
+  const fPrincipal = frames.find(f => f.frameName === 'f_principal');
+  if (fPrincipal && fPrincipal.telaDetectada) return fPrincipal.telaDetectada;
+  const preenchivel = frames.find(f => TELAS_PREENCHIVEIS.has(f.telaDetectada));
+  if (preenchivel) return preenchivel.telaDetectada;
+  const naoBarra = frames.find(f => f.pathname && !f.pathname.includes('barra-brasil'));
+  return (naoBarra && naoBarra.telaDetectada) || 'sisreg_outra';
 }
 
 async function inspecionarTabSisreg() {
   const btnCopiar = document.getElementById('btn-copiar');
-  const btnEscrever = document.getElementById('btn-escrever-teste');
-  const feedback = document.getElementById('copy-feedback');
-  if (feedback) feedback.textContent = '';
   if (btnCopiar) btnCopiar.disabled = true;
-  if (btnEscrever) btnEscrever.disabled = true;
-  definirDicaObs('');
+  definirFeedback('');
   _ultimoDiagnostico = null;
   _tabIdAtual = null;
+  _telaPrincipal = null;
+  atualizarBotaoPreencher();
 
   try {
     const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -66,10 +105,9 @@ async function inspecionarTabSisreg() {
     const url = tab && tab.url ? String(tab.url) : '';
 
     if (!tab || !url.startsWith(SISREG_ORIGIN_PREFIX)) {
-      document.getElementById('metrics-box').style.display = 'none';
-      definirStatus(
+      definirCardTela(
         'status-warn',
-        'Abra primeiro a aba do SISREG III (https://sisregiii.saude.gov.br/), faça login normalmente e clique aqui de novo.'
+        'Abra a aba do SISREG III (https://sisregiii.saude.gov.br/), faça login normalmente e clique aqui de novo.'
       );
       return;
     }
@@ -86,55 +124,45 @@ async function inspecionarTabSisreg() {
         : null)
     });
 
-    const frames = (execResults || [])
-      .map(r => r && r.result)
-      .filter(r => r && r.ok);
-
+    const frames = (execResults || []).map(r => r && r.result).filter(r => r && r.ok);
     if (frames.length === 0) {
-      definirStatus('status-err', 'Conectou à aba do SISREG, mas nenhum frame respondeu ao teste.');
+      definirCardTela('status-err', 'Conectou à aba do SISREG, mas nenhum frame respondeu.');
       return;
     }
 
     _tabIdAtual = tab.id;
-    atualizarMetricas(frames);
+    _telaPrincipal = escolherTelaPrincipal(frames);
     _ultimoDiagnostico = {
-      extensao: 'mano-sisreg-teste',
-      versao: '0.2.0',
+      extensao: 'mano-sisreg',
+      versao: '1.0.0',
       coletadoEm: new Date().toISOString(),
+      telaPrincipal: _telaPrincipal,
       totalFrames: frames.length,
       frames
     };
-
     if (btnCopiar) btnCopiar.disabled = false;
 
-    const prontoParaObservacao = temCampoObservacao(frames);
-    if (btnEscrever) btnEscrever.disabled = !prontoParaObservacao;
-
-    if (prontoParaObservacao) {
-      definirStatus(
+    const rotulo = ROTULOS_TELA[_telaPrincipal] || _telaPrincipal;
+    if (TELAS_PREENCHIVEIS.has(_telaPrincipal)) {
+      definirCardTela(
         'status-ok',
-        '✅ Formulário final detectado! Clique em "Escrever TESTE em Observação" abaixo.'
+        `${rotulo}. ${_payloadAtivo ? 'Clique no botão verde abaixo para preencher.' : 'Envie os dados pelo /admin/mano primeiro.'}`
       );
-      definirDicaObs('Campo observacao encontrado em /cgi-bin/marcar (frame f_principal). Nenhum botão será clicado.');
+    } else if (_telaPrincipal === 'login') {
+      definirCardTela('status-warn', rotulo);
     } else {
-      definirStatus(
-        'status-ok',
-        '✅ Extensão conectada ao SISREG III!'
-      );
-      definirDicaObs('Para habilitar o botão verde, avance no SISREG até a tela final da solicitação (onde aparece a caixa Observação) e clique em "Testar novamente".');
+      definirCardTela('', `${rotulo}. Avance até Busca (CADWEB), Solicitação Passo 1 ou Formulário Final para preencher.`);
     }
+
+    atualizarBotaoPreencher();
   } catch (err) {
-    definirStatus(
-      'status-err',
-      `Erro ao testar conexão com a aba do SISREG: ${err?.message || 'erro desconhecido'}`
-    );
+    definirCardTela('status-err', `Erro ao ler aba do SISREG: ${err?.message || 'erro desconhecido'}`);
   }
 }
 
-async function executarTesteObservacao() {
-  const feedback = document.getElementById('copy-feedback');
-  if (feedback) feedback.textContent = '';
-  if (!_tabIdAtual) return;
+async function executarPreenchimentoTela() {
+  if (!_tabIdAtual || !_payloadAtivo) return;
+  definirFeedback('Preenchendo tela...');
 
   try {
     await chrome.scripting.executeScript({
@@ -142,59 +170,61 @@ async function executarTesteObservacao() {
       files: ['content.js']
     });
 
+    const payload = _payloadAtivo;
     const execResults = await chrome.scripting.executeScript({
       target: { tabId: _tabIdAtual, allFrames: true },
-      func: () => (typeof window.__manoTestarObservacaoSisreg === 'function'
-        ? window.__manoTestarObservacaoSisreg()
-        : null)
+      func: dados => (typeof window.__manoPreencherTelaSisreg === 'function'
+        ? window.__manoPreencherTelaSisreg(dados)
+        : null),
+      args: [payload]
     });
 
     const resultados = (execResults || []).map(r => r && r.result).filter(Boolean);
-    const sucesso = resultados.find(r => r.ok);
+    const sucesso = resultados.find(r => r.ok && Array.isArray(r.preenchidos) && r.preenchidos.length > 0);
+    const avisos = resultados.flatMap(r => Array.isArray(r.avisos) ? r.avisos : []);
+
     if (sucesso) {
-      definirStatus(
-        'status-ok',
-        '✅ "TESTE" escrito no campo Observação (nenhum botão foi clicado). Confira na tela e feche sem enviar.'
+      const listaCampos = sucesso.preenchidos.join(', ');
+      const extraAviso = avisos.length > 0 ? ` (${avisos[0]})` : '';
+      definirFeedback(
+        `✅ Preenchido (${listaCampos}). Confira os dados na tela e clique manualmente no botão do SISREG.${extraAviso}`
       );
-      if (feedback) feedback.textContent = 'Teste concluído com segurança.';
       return;
     }
 
-    const erro = resultados.find(r => r.found && r.error);
-    if (erro) {
-      definirStatus('status-err', `⚠️ ${erro.error}`);
-      return;
-    }
-
-    definirStatus(
-      'status-warn',
-      'Campo Observação não encontrado nesta tela. Avance até o formulário final (/cgi-bin/marcar) e teste de novo.'
-    );
+    const erroMsg = avisos[0] || 'Nenhum campo preenchível encontrado nesta tela para os dados enviados.';
+    definirFeedback(`⚠️ ${erroMsg}`, true);
   } catch (err) {
-    definirStatus(
-      'status-err',
-      `Falha ao escrever no campo Observação: ${err?.message || 'erro desconhecido'}`
-    );
+    definirFeedback(`Falha ao preencher: ${err?.message || 'erro desconhecido'}`, true);
   }
+}
+
+async function limparMemoriaExtensao() {
+  chrome.runtime.sendMessage({ type: 'MANO_BG_CLEAR_PAYLOAD' }, async () => {
+    await carregarPayloadMemoria();
+    definirFeedback('🧹 Memória da extensão limpa.');
+  });
 }
 
 async function copiarDiagnostico() {
-  const feedback = document.getElementById('copy-feedback');
   if (!_ultimoDiagnostico) return;
   try {
     await navigator.clipboard.writeText(JSON.stringify(_ultimoDiagnostico, null, 2));
-    if (feedback) feedback.textContent = '✅ Diagnóstico copiado (sem nenhum dado de paciente).';
+    definirFeedback('✅ Diagnóstico técnico copiado (sem nenhum dado de paciente).');
   } catch {
-    if (feedback) feedback.textContent = 'Não foi possível copiar automaticamente.';
+    definirFeedback('Não foi possível copiar automaticamente.', true);
   }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-  const btnEscrever = document.getElementById('btn-escrever-teste');
-  const btnTestar = document.getElementById('btn-testar');
-  const btnCopiar = document.getElementById('btn-copiar');
-  if (btnEscrever) btnEscrever.addEventListener('click', executarTesteObservacao);
-  if (btnTestar) btnTestar.addEventListener('click', inspecionarTabSisreg);
-  if (btnCopiar) btnCopiar.addEventListener('click', copiarDiagnostico);
-  void inspecionarTabSisreg();
+document.addEventListener('DOMContentLoaded', async () => {
+  document.getElementById('btn-preencher')?.addEventListener('click', executarPreenchimentoTela);
+  document.getElementById('btn-testar')?.addEventListener('click', async () => {
+    await carregarPayloadMemoria();
+    await inspecionarTabSisreg();
+  });
+  document.getElementById('btn-limpar-memoria')?.addEventListener('click', limparMemoriaExtensao);
+  document.getElementById('btn-copiar')?.addEventListener('click', copiarDiagnostico);
+
+  await carregarPayloadMemoria();
+  await inspecionarTabSisreg();
 });

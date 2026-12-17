@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Mano SISREG — Teste v0.2</title>
+  <title>Mano SISREG III — v1.0</title>
   <style>
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      width: 370px;
+      width: 390px;
       font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
       background: #f1f5f9;
       color: #0f172a;
@@ -40,8 +40,18 @@
       border: 1px solid #cbd5e1;
       border-radius: 10px;
       padding: 10px 12px;
-      font-size: 12.5px;
+      font-size: 12px;
       line-height: 1.45;
+    }
+    .card-title {
+      font-size: 11px;
+      font-weight: 800;
+      text-transform: uppercase;
+      color: #475569;
+      margin-bottom: 5px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
     }
     .status-ok {
       background: #ecfdf5;
@@ -61,22 +71,15 @@
       color: #991b1b;
       font-weight: 700;
     }
-    .metrics {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 6px;
+    .payload-line {
+      font-size: 12px;
+      color: #0f172a;
+      word-break: break-word;
     }
-    .metric {
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      border-radius: 8px;
-      padding: 6px 8px;
-      font-size: 11.5px;
-    }
-    .metric b {
-      display: block;
-      font-size: 15px;
-      color: #0f4c81;
+    .payload-meta {
+      font-size: 11px;
+      color: #64748b;
+      margin-top: 3px;
     }
     .safe-note {
       font-size: 11px;
@@ -86,18 +89,14 @@
       padding: 7px 9px;
       line-height: 1.4;
     }
-    .hint-box {
-      font-size: 11.5px;
-      color: #1e3a8a;
-      background: #eff6ff;
-      border: 1px solid #bfdbfe;
-      border-radius: 8px;
-      padding: 8px 10px;
-      display: none;
-    }
     .actions {
       display: flex;
       flex-direction: column;
+      gap: 7px;
+    }
+    .row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
       gap: 7px;
     }
     button {
@@ -124,6 +123,13 @@
       border: 1px solid #93c5fd;
     }
     .btn-secondary:hover { background: #eff6ff; }
+    .btn-mini {
+      padding: 3px 8px;
+      font-size: 11px;
+      background: #fee2e2;
+      color: #991b1b;
+      border-radius: 6px;
+    }
     button:disabled {
       opacity: 0.48;
       cursor: not-allowed;
@@ -134,37 +140,47 @@
       font-weight: 700;
       min-height: 16px;
     }
+    .feedback.erro {
+      color: #b91c1c;
+    }
   </style>
 </head>
 <body>
   <div class="header">
-    <h1>Mano SISREG — Teste v0.2</h1>
-    <p>USF Chico Mendes · Diagnóstico + Teste Observação</p>
+    <h1>Mano SISREG III · v1.0</h1>
+    <p>USF Chico Mendes · Preenchimento Assistido (sem senha)</p>
   </div>
 
   <div class="body">
-    <div id="status-box" class="card">Verificando aba atual...</div>
-
-    <div id="metrics-box" class="metrics" style="display:none;">
-      <div class="metric"><b id="m-frames">0</b>Telas/Frames</div>
-      <div class="metric"><b id="m-forms">0</b>Formulários</div>
-      <div class="metric"><b id="m-campos">0</b>Campos visíveis</div>
-      <div class="metric"><b id="m-botoes">0</b>Botões</div>
+    <div id="payload-card" class="card">
+      <div class="card-title">
+        <span>1) Dados do Mano na memória</span>
+        <button id="btn-limpar-memoria" class="btn-mini" type="button" hidden>🗑️ Limpar</button>
+      </div>
+      <div id="payload-texto" class="payload-line">Verificando memória da extensão...</div>
+      <div id="payload-meta" class="payload-meta"></div>
     </div>
 
-    <div id="obs-hint" class="hint-box"></div>
+    <div class="card">
+      <div class="card-title">
+        <span>2) Tela atual do SISREG III</span>
+      </div>
+      <div id="status-box" class="payload-line">Verificando aba ativa...</div>
+    </div>
 
     <div class="safe-note">
-      🔒 <b>Trava de segurança:</b> nenhum dado de paciente é lido, nenhuma senha é pedida, e o teste escreve apenas <code>TESTE</code> no campo <b>Observação</b> sem clicar em nenhum botão.
+      🔒 <b>Trava de segurança:</b> usa somente a sua sessão já aberta, nunca pede senha e <b>nunca clica no botão Enviar</b>. Você sempre confere antes de confirmar.
     </div>
 
     <div class="actions">
-      <button id="btn-escrever-teste" class="btn-write" type="button" disabled>✍️ Escrever "TESTE" em Observação</button>
-      <button id="btn-testar" class="btn-primary" type="button">🔄 Testar novamente</button>
-      <button id="btn-copiar" class="btn-secondary" type="button" disabled>📋 Copiar diagnóstico técnico (sem dados)</button>
+      <button id="btn-preencher" class="btn-write" type="button" disabled>✍️ Preencher esta tela do SISREG</button>
+      <div class="row-2">
+        <button id="btn-testar" class="btn-primary" type="button">🔄 Atualizar tela</button>
+        <button id="btn-copiar" class="btn-secondary" type="button" disabled>📋 Diagnóstico</button>
+      </div>
     </div>
 
-    <div id="copy-feedback" class="feedback"></div>
+    <div id="feedback" class="feedback"></div>
   </div>
 
   <script src="popup.js"></script>

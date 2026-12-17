@@ -7,29 +7,33 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão mínima Mano SISREG v0.2 (Manifest V3): permissões mínimas, escopo restrito e zero leitura/envio de dados', () => {
+test('Extensão Mano SISREG III v1.0.0 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '0.2.0');
+  assert.equal(manifest.version, '1.0.0');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
+  assert.equal(manifest.background?.service_worker, 'background.js');
 
-  // Menor privilégio possível: sem cookies, sem storage, sem <all_urls>
   const perms = manifest.permissions || [];
   assert.equal(perms.includes('cookies'), false);
-  assert.equal(perms.includes('storage'), false);
   assert.equal(perms.includes('webRequest'), false);
   assert.equal(perms.includes('<all_urls>'), false);
   assert.equal(perms.includes('activeTab'), true);
   assert.equal(perms.includes('scripting'), true);
+  assert.equal(perms.includes('storage'), true);
 
-  // Content script restrito ao SISREG III em todos os frames
   assert.equal(Array.isArray(manifest.content_scripts), true);
-  assert.equal(manifest.content_scripts.length, 1);
+  assert.equal(manifest.content_scripts.length, 2);
   assert.deepEqual(manifest.content_scripts[0].matches, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.content_scripts[0].all_frames, true);
+
+  const bridgeCs = manifest.content_scripts[1];
+  assert.deepEqual(bridgeCs.js, ['mano-bridge.js']);
+  assert.equal(bridgeCs.all_frames, false);
+  assert.ok(bridgeCs.matches.every(m => m.includes('/admin/mano')));
 
   for (const size of [16, 48, 128]) {
     const iconFile = path.join(EXT_DIR, 'icons', `icon${size}.png`);
@@ -37,52 +41,118 @@ test('Extensão mínima Mano SISREG v0.2 (Manifest V3): permissões mínimas, es
     assert.ok(fs.statSync(iconFile).size > 50);
   }
 
-  for (const jsName of ['content.js', 'popup.js']) {
+  for (const jsName of ['content.js', 'popup.js', 'background.js', 'mano-bridge.js']) {
     const code = fs.readFileSync(path.join(EXT_DIR, jsName), 'utf8');
     new vm.Script(code, { filename: jsName });
     assert.equal(code.includes('.click('), false, `${jsName} não pode clicar em elementos`);
     assert.equal(code.includes('.submit('), false, `${jsName} não pode submeter formulários`);
     assert.equal(/\bfetch\s*\(/.test(code), false, `${jsName} não pode fazer requisições externas`);
     assert.equal(code.includes('XMLHttpRequest'), false, `${jsName} não pode usar XMLHttpRequest`);
+    assert.equal(code.includes('storage.local'), false, `${jsName} não pode persistir em storage.local`);
+    assert.equal(code.includes('localStorage'), false, `${jsName} não pode persistir em localStorage`);
     assert.equal(code.includes('.innerText'), false, `${jsName} não pode ler .innerText`);
+    assert.equal(code.includes('generativelanguage'), false, `${jsName} não pode chamar Gemini`);
+    assert.equal(code.includes('api.groq.com'), false, `${jsName} não pode chamar Groq`);
     assert.equal(code.includes('btnEnviar'), false, `${jsName} nunca deve referenciar btnEnviar`);
   }
 
+  const bgCode = fs.readFileSync(path.join(EXT_DIR, 'background.js'), 'utf8');
+  assert.equal(bgCode.includes('chrome.storage.session'), true);
+
   const html = fs.readFileSync(path.join(EXT_DIR, 'popup.html'), 'utf8');
   assert.equal(html.includes('popup.js'), true);
-  assert.equal(html.includes('btn-escrever-teste'), true);
+  assert.equal(html.includes('btn-preencher'), true);
+  assert.equal(html.includes('btn-limpar-memoria'), true);
   assert.equal(html.includes('btn-testar'), true);
   assert.equal(html.includes('btn-copiar'), true);
 });
 
-test('content.js escreve TESTE apenas em textarea[name="observacao"] na rota /cgi-bin/marcar e ignora outras telas', () => {
+test('background.js sanitiza payload com allowlist estrita e descarta campos proibidos (senha/imagem)', () => {
+  const bgCode = fs.readFileSync(path.join(EXT_DIR, 'background.js'), 'utf8');
+  const ctx = vm.createContext({
+    Date,
+    Number,
+    String,
+    Boolean,
+    Math,
+    Object,
+    chrome: undefined,
+    globalThis: {}
+  });
+  ctx.globalThis = ctx;
+  vm.runInContext(bgCode, ctx);
+
+  const sanitizar = ctx.__manoSanitizarPayload;
+  assert.equal(typeof sanitizar, 'function');
+
+  const out = sanitizar({
+    patient_id: 42,
+    nu_cns: ' 700000000000001 ',
+    nome_paciente: ' PACIENTE FICTICIO ',
+    ret: 'true',
+    cid10: ' I10 ',
+    senha: 'segredo_nunca_guardar',
+    imagem_base64: 'data:image/jpeg;base64,ABC'
+  });
+
+  assert.equal(out.patient_id, 42);
+  assert.equal(out.nu_cns, '700000000000001');
+  assert.equal(out.nome_paciente, 'PACIENTE FICTICIO');
+  assert.equal(out.ret, true);
+  assert.equal(out.cid10, 'I10');
+  assert.equal(out.senha, undefined);
+  assert.equal(out.imagem_base64, undefined);
+  assert.ok(out.expira_em > out.enviado_em);
+  assert.equal(sanitizar({}), null);
+});
+
+test('content.js detecta telas reais do SISREG III, protege login/assinatura e preenche visivelmente sem clicar', () => {
   const code = fs.readFileSync(path.join(EXT_DIR, 'content.js'), 'utf8');
 
-  function montarSandbox({ host, pathname, hasObservacao }) {
+  function makeEl(tag, attrs = {}, extra = {}) {
     const eventos = [];
-    const textareaMock = hasObservacao ? {
-      tagName: 'TEXTAREA',
-      disabled: false,
-      readOnly: false,
-      value: '',
+    const el = {
+      tagName: tag.toUpperCase(),
+      id: attrs.id || '',
+      disabled: Boolean(extra.disabled),
+      readOnly: Boolean(extra.readOnly),
+      value: extra.value || '',
+      checked: Boolean(extra.checked),
+      options: extra.options || [],
       style: {},
       scrollCalled: false,
+      eventos,
+      getAttribute(k) {
+        if (k === 'name') return attrs.name || null;
+        if (k === 'type') return attrs.type || null;
+        if (k === 'role') return attrs.role || null;
+        return null;
+      },
       scrollIntoView() { this.scrollCalled = true; },
       dispatchEvent(ev) { eventos.push(ev.type); }
-    } : null;
+    };
+    return el;
+  }
 
+  function montarSandbox({ host, pathname, elementsMap }) {
     const win = {
       location: { host, pathname },
       name: 'f_principal',
+      HTMLInputElement: function () {},
       HTMLTextAreaElement: function () {},
+      HTMLSelectElement: function () {},
       get top() { return {}; }
     };
+    win.HTMLInputElement.prototype = {};
     win.HTMLTextAreaElement.prototype = {};
+    win.HTMLSelectElement.prototype = {};
 
     const doc = {
       readyState: 'complete',
       querySelector(sel) {
-        if (sel === 'textarea[name="observacao"]') return textareaMock;
+        for (const parte of String(sel).split(',').map(s => s.trim())) {
+          if (elementsMap[parte]) return elementsMap[parte];
+        }
         return null;
       },
       querySelectorAll() { return []; }
@@ -103,24 +173,126 @@ test('content.js escreve TESTE apenas em textarea[name="observacao"] na rota /cg
     });
 
     vm.runInContext(code, ctx);
-    return { win, textareaMock, eventos };
+    return { win };
   }
 
-  // 1) Tela errada (/cgi-bin/cadweb50) -> não faz nada e retorna found=false
-  const cad = montarSandbox({ host: 'sisregiii.saude.gov.br', pathname: '/cgi-bin/cadweb50', hasObservacao: true });
-  const resCad = cad.win.__manoTestarObservacaoSisreg();
-  assert.equal(resCad.ok, false);
-  assert.equal(resCad.found, false);
-  assert.equal(cad.textareaMock.value, '');
+  // 1) Tela de login (/cgi-bin/index) -> NUNCA preenche
+  const userEl = makeEl('input', { id: 'usuario', name: 'usuario', type: 'text' });
+  const passEl = makeEl('input', { id: 'senha', name: 'senha', type: 'password' });
+  const loginBox = montarSandbox({
+    host: 'sisregiii.saude.gov.br',
+    pathname: '/cgi-bin/index',
+    elementsMap: { 'input#usuario': userEl, 'input#senha': passEl }
+  });
+  assert.equal(loginBox.win.__manoDetectarTelaSisreg(), 'login');
+  const resLogin = loginBox.win.__manoPreencherTelaSisreg({ nome_paciente: 'TESTE', nu_cns: '700000000000001' });
+  assert.equal(resLogin.ok, false);
+  assert.equal(userEl.value, '');
+  assert.equal(passEl.value, '');
 
-  // 2) Formulário final (/cgi-bin/marcar) com textarea[name="observacao"] -> escreve "TESTE", dispara input/change e destaca em verde
-  const marcar = montarSandbox({ host: 'sisregiii.saude.gov.br', pathname: '/cgi-bin/marcar', hasObservacao: true });
-  const resMarcar = marcar.win.__manoTestarObservacaoSisreg();
-  assert.equal(resMarcar.ok, true);
-  assert.equal(resMarcar.found, true);
-  assert.equal(resMarcar.written, 'TESTE');
-  assert.equal(marcar.textareaMock.value, 'TESTE');
-  assert.deepEqual(marcar.eventos, ['input', 'change']);
-  assert.equal(marcar.textareaMock.style.outline, '3px solid #16a34a');
-  assert.equal(marcar.textareaMock.scrollCalled, true);
+  // 2a) Busca CADWEB (/cgi-bin/cadweb50) COM CNS -> preenche apenas nu_cns (somente dígitos)
+  const cnsEl = makeEl('input', { name: 'nu_cns', type: 'text' });
+  const nomeEl = makeEl('input', { name: 'nome_paciente', type: 'text' });
+  const maeEl = makeEl('input', { name: 'nome_mae', type: 'text' });
+  const dnEl = makeEl('input', { id: 'dataNasc', name: 'dt_nascimento', type: 'text' });
+  const cadComCns = montarSandbox({
+    host: 'sisregiii.saude.gov.br',
+    pathname: '/cgi-bin/cadweb50',
+    elementsMap: {
+      'input[name="nu_cns"]': cnsEl,
+      'input[name="nome_paciente"]': nomeEl,
+      'input[name="nome_mae"]': maeEl,
+      'input[name="dt_nascimento"]': dnEl
+    }
+  });
+  assert.equal(cadComCns.win.__manoDetectarTelaSisreg(), 'cadweb_busca');
+  const rCad1 = cadComCns.win.__manoPreencherTelaSisreg({
+    nu_cns: '700 0000 0000 0001',
+    nome_paciente: 'PACIENTE FICTICIO',
+    nome_mae: 'MAE FICTICIA',
+    dt_nascimento: '01/02/1980'
+  });
+  assert.equal(rCad1.ok, true);
+  assert.deepEqual(Array.from(rCad1.preenchidos), ['nu_cns']);
+  assert.equal(cnsEl.value, '700000000000001');
+  assert.equal(nomeEl.value, '');
+
+  // 2b) Busca CADWEB SEM CNS -> preenche nome, mãe e nascimento
+  cnsEl.value = '';
+  const rCad2 = cadComCns.win.__manoPreencherTelaSisreg({
+    nu_cns: '',
+    nome_paciente: 'PACIENTE FICTICIO',
+    nome_mae: 'MAE FICTICIA',
+    dt_nascimento: '01/02/1980'
+  });
+  assert.equal(rCad2.ok, true);
+  assert.deepEqual(Array.from(rCad2.preenchidos), ['nome_paciente', 'nome_mae', 'dt_nascimento']);
+  assert.equal(nomeEl.value, 'PACIENTE FICTICIO');
+  assert.equal(maeEl.value, 'MAE FICTICIA');
+  assert.equal(dnEl.value, '01/02/1980');
+
+  // 3) Passo 1 de Marcação (/cgi-bin/marcar) -> ret, cid10 e nomeprofsol
+  const retEl = makeEl('input', { name: 'ret', type: 'checkbox' });
+  const cidEl = makeEl('input', { name: 'cid10', type: 'text' });
+  const profEl = makeEl('input', { name: 'nomeprofsol', type: 'text' });
+  const passo1 = montarSandbox({
+    host: 'sisregiii.saude.gov.br',
+    pathname: '/cgi-bin/marcar',
+    elementsMap: {
+      'input[name="ret"]': retEl,
+      'input[name="cid10"]': cidEl,
+      'input[name="nomeprofsol"]': profEl
+    }
+  });
+  assert.equal(passo1.win.__manoDetectarTelaSisreg(), 'marcar_passo1');
+  const rP1 = passo1.win.__manoPreencherTelaSisreg({
+    ret: true,
+    cid10: 'I10',
+    nomeprofsol: 'DR FICTICIO'
+  });
+  assert.equal(rP1.ok, true);
+  assert.deepEqual(Array.from(rP1.preenchidos), ['ret', 'cid10', 'nomeprofsol']);
+  assert.equal(retEl.checked, true);
+  assert.equal(cidEl.value, 'I10');
+  assert.equal(profEl.value, 'DR FICTICIO');
+
+  // 4) Formulário final (/cgi-bin/marcar) -> dt_desejada (por name), carater (normalizado), crm, observacao; assinatura readOnly intacta
+  const dtEl = makeEl('input', { id: 'dp1797503957264', name: 'dt_desejada', type: 'text' });
+  const caraterEl = makeEl('select', { name: 'carater' }, {
+    options: [
+      { value: '', text: 'Selecione' },
+      { value: '1', text: 'Eletivo' },
+      { value: '2', text: 'Urgência' }
+    ]
+  });
+  const crmEl = makeEl('input', { name: 'crm', type: 'text' });
+  const obsEl = makeEl('textarea', { name: 'observacao' });
+  const assEl = makeEl('input', { name: 'assinatura', type: 'text' }, { readOnly: true, value: 'ASSINATURA_SISREG' });
+  const finalBox = montarSandbox({
+    host: 'sisregiii.saude.gov.br',
+    pathname: '/cgi-bin/marcar',
+    elementsMap: {
+      'input[name="dt_desejada"]': dtEl,
+      'select[name="carater"]': caraterEl,
+      'input[name="crm"]': crmEl,
+      'textarea[name="observacao"]': obsEl,
+      'input[name="assinatura"]': assEl
+    }
+  });
+  assert.equal(finalBox.win.__manoDetectarTelaSisreg(), 'marcar_final');
+  const rFin = finalBox.win.__manoPreencherTelaSisreg({
+    dt_desejada: '20/12/2026',
+    carater: 'Urgência',
+    crm: '12345-PE',
+    observacao: 'Avaliação cardiológica fictícia'
+  });
+  assert.equal(rFin.ok, true);
+  assert.deepEqual(Array.from(rFin.preenchidos), ['dt_desejada', 'carater', 'crm', 'observacao']);
+  assert.equal(dtEl.value, '20/12/2026');
+  assert.equal(caraterEl.value, '2');
+  assert.equal(crmEl.value, '12345-PE');
+  assert.equal(obsEl.value, 'Avaliação cardiológica fictícia');
+  assert.deepEqual(obsEl.eventos, ['input', 'change']);
+  assert.equal(obsEl.style.outline, '3px solid #16a34a');
+  assert.equal(assEl.value, 'ASSINATURA_SISREG');
 });

@@ -16,6 +16,7 @@
       </div>
     </div>
     <div class="mano-topbar-actions">
+      <span id="mano-ext-pill" class="mano-pill">🔌 Extensão: verificando...</span>
       <span id="mano-db-pill" class="mano-pill">Conectando...</span>
       <button id="btn-atualizar-lista" class="btn btn-outline" type="button">🔄 Atualizar Lista</button>
       <a class="btn btn-outline" href="/">← Voltar ao Sistema de Filas</a>
@@ -103,6 +104,11 @@
               </label>
             </div>
 
+            <label class="mano-check-row">
+              <input id="f-ret" name="ret" type="checkbox" />
+              <span>Retorno / Reavaliação (<code>ret</code>)</span>
+            </label>
+
             <div class="grid-2">
               <label>
                 Data Desejada (`dt_desejada`)
@@ -125,6 +131,8 @@
 
             <div class="mano-actions-row">
               <button id="btn-salvar-rascunho" class="btn btn-primary" type="button">💾 Salvar Rascunho</button>
+              <button id="btn-enviar-extensao" class="btn btn-sisreg" type="button">🚀 Enviar para Extensão SISREG</button>
+              <button id="btn-limpar-extensao" class="btn btn-outline btn-sm" type="button" hidden>🧹 Limpar Memória</button>
             </div>
 
             <hr class="sep" />

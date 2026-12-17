@@ -293,6 +293,53 @@ body {
   color: #fff;
 }
 
+.btn-sisreg {
+  background: #0f766e;
+  color: #fff;
+}
+
+.btn-sisreg:hover {
+  background: #115e59;
+}
+
+.mano-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mano-form label.mano-check-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+
+.mano-form label.mano-check-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 0;
+  accent-color: #0f4c81;
+}
+
+.mano-pill-ok {
+  background: rgba(16, 185, 129, 0.25);
+  border-color: rgba(110, 231, 183, 0.7);
+  color: #ecfdf5;
+}
+
+.mano-pill-warn {
+  background: rgba(245, 158, 11, 0.24);
+  border-color: rgba(252, 211, 77, 0.7);
+  color: #fef3c7;
+}
+
 .btn-success {
   background: #15803d;
   color: #fff;

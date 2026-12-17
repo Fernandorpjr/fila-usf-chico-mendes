@@ -1,0 +1,135 @@
+// Service Worker da Extensão Mano SISREG III (v1.0.0)
+// Armazena o payload ativo SOMENTE em memória RAM (chrome.storage.session),
+// com expiração automática de 30 minutos e allowlist estrita de campos.
+const STORAGE_KEY = 'mano_payload_ativo';
+const PAYLOAD_TTL_MS = 30 * 60 * 1000;
+
+function limparStr(v, maxLen) {
+  if (v === undefined || v === null) return '';
+  return String(v).trim().slice(0, maxLen);
+}
+
+function sanitizarPayloadMano(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const now = Date.now();
+  const patientIdNum = Number(raw.patient_id);
+  const patient_id = Number.isInteger(patientIdNum) && patientIdNum > 0 ? patientIdNum : null;
+
+  const enviadoEmRaw = Number(raw.enviado_em);
+  const enviado_em = Number.isFinite(enviadoEmRaw) && enviadoEmRaw > 0 ? enviadoEmRaw : now;
+  const expiraEmRaw = Number(raw.expira_em);
+  const expira_em = Number.isFinite(expiraEmRaw) && expiraEmRaw > enviado_em
+    ? Math.min(expiraEmRaw, now + PAYLOAD_TTL_MS)
+    : now + PAYLOAD_TTL_MS;
+
+  const sanitizado = {
+    patient_id,
+    nu_cns: limparStr(raw.nu_cns, 25),
+    nome_paciente: limparStr(raw.nome_paciente, 180),
+    nome_mae: limparStr(raw.nome_mae, 180),
+    dt_nascimento: limparStr(raw.dt_nascimento, 15),
+    ret: Boolean(raw.ret === true || raw.ret === 'true' || raw.ret === 1 || raw.ret === '1'),
+    cid10: limparStr(raw.cid10, 20),
+    nomeprofsol: limparStr(raw.nomeprofsol, 150),
+    crm: limparStr(raw.crm, 40),
+    dt_desejada: limparStr(raw.dt_desejada, 20),
+    carater: limparStr(raw.carater, 40),
+    observacao: limparStr(raw.observacao, 2000),
+    enviado_em,
+    expira_em
+  };
+
+  const temAlgumDado = Boolean(
+    sanitizado.nu_cns ||
+    sanitizado.nome_paciente ||
+    sanitizado.cid10 ||
+    sanitizado.observacao
+  );
+  if (!temAlgumDado) return null;
+  return sanitizado;
+}
+
+function criarResumoPayload(payload) {
+  if (!payload) return null;
+  return {
+    patient_id: payload.patient_id || null,
+    nome_paciente: payload.nome_paciente || '',
+    nu_cns: payload.nu_cns || '',
+    cid10: payload.cid10 || '',
+    enviado_em: payload.enviado_em,
+    expira_em: payload.expira_em
+  };
+}
+
+function getSessionStore() {
+  if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.session) {
+    return chrome.storage.session;
+  }
+  return null;
+}
+
+async function lerPayloadSessao() {
+  const store = getSessionStore();
+  if (!store) return null;
+  const res = await store.get(STORAGE_KEY);
+  const atual = res ? res[STORAGE_KEY] : null;
+  if (!atual) return null;
+  if (!atual.expira_em || Date.now() > Number(atual.expira_em)) {
+    await store.remove(STORAGE_KEY).catch(() => {});
+    return null;
+  }
+  return atual;
+}
+
+async function salvarPayloadSessao(raw) {
+  const store = getSessionStore();
+  if (!store) throw new Error('Armazenamento em sessão indisponível no navegador.');
+  const payload = sanitizarPayloadMano(raw);
+  if (!payload) {
+    throw new Error('Preencha ao menos CNS, Nome, CID-10 ou Observação antes de enviar para a extensão.');
+  }
+  await store.set({ [STORAGE_KEY]: payload });
+  return payload;
+}
+
+async function limparPayloadSessao() {
+  const store = getSessionStore();
+  if (!store) return;
+  await store.remove(STORAGE_KEY);
+}
+
+globalThis.__manoSanitizarPayload = sanitizarPayloadMano;
+globalThis.__manoCriarResumoPayload = criarResumoPayload;
+
+if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (!msg || typeof msg.type !== 'string') return false;
+
+    if (msg.type === 'MANO_BG_SET_PAYLOAD') {
+      salvarPayloadSessao(msg.payload)
+        .then(payload => sendResponse({ ok: true, resumo: criarResumoPayload(payload) }))
+        .catch(err => sendResponse({ ok: false, error: err?.message || 'Falha ao guardar dados na memória.' }));
+      return true;
+    }
+
+    if (msg.type === 'MANO_BG_GET_PAYLOAD') {
+      lerPayloadSessao()
+        .then(payload => sendResponse({
+          ok: true,
+          payload,
+          resumo: criarResumoPayload(payload)
+        }))
+        .catch(err => sendResponse({ ok: false, payload: null, error: err?.message || 'Erro ao ler sessão.' }));
+      return true;
+    }
+
+    if (msg.type === 'MANO_BG_CLEAR_PAYLOAD') {
+      limparPayloadSessao()
+        .then(() => sendResponse({ ok: true }))
+        .catch(err => sendResponse({ ok: false, error: err?.message || 'Erro ao limpar memória.' }));
+      return true;
+    }
+
+    return false;
+  });
+}
