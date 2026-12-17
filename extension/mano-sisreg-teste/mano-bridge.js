@@ -1,7 +1,7 @@
 // Ponte segura entre a página /admin/mano e o Service Worker da extensão (v1.0.2).
 // Aceita mensagens exclusivamente da mesma origem e do próprio projeto FILA.
 (function () {
-  const EXT_VERSION = '1.0.9';
+  const EXT_VERSION = '1.1.0';
   const STORAGE_KEY = 'mano_payload_ativo';
   const PAYLOAD_TTL_MS = 30 * 60 * 1000;
   const MSG_REINSTALAR =
@@ -17,7 +17,8 @@
   }
 
   function isPathPermitidoMano(pathname) {
-    return String(pathname || '').startsWith('/admin/mano');
+    const p = String(pathname || '');
+    return p === '/' || p === '/index.html' || p.startsWith('/admin/mano');
   }
 
   if (!isHostPermitidoMano(window.location.hostname) || !isPathPermitidoMano(window.location.pathname)) {

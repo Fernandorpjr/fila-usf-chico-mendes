@@ -149,7 +149,7 @@ function isUrlPainelMano(urlStr) {
       (h.startsWith('fila-usf-chico-mendes-') && h.endsWith('.vercel.app')) ||
       h === 'localhost' ||
       h === '127.0.0.1';
-    return hostOk && u.pathname.startsWith('/admin/mano');
+    return hostOk && (u.pathname === '/' || u.pathname === '/index.html' || u.pathname.startsWith('/admin/mano'));
   } catch {
     return false;
   }
@@ -218,7 +218,7 @@ async function inspecionarTabSisreg() {
     _telaPrincipal = escolherTelaPrincipal(frames);
     _ultimoDiagnostico = {
       extensao: 'mano-sisreg',
-      versao: '1.0.9',
+      versao: '1.1.0',
       coletadoEm: new Date().toISOString(),
       telaPrincipal: _telaPrincipal,
       totalFrames: frames.length,

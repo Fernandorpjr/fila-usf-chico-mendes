@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão Mano SISREG III v1.0.9 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
+test('Extensão Mano SISREG III v1.1.0 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.0.9');
+  assert.equal(manifest.version, '1.1.0');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.background?.service_worker, 'background.js');
 
@@ -34,7 +34,12 @@ test('Extensão Mano SISREG III v1.0.9 (Manifest V3): permissões mínimas, esco
   assert.deepEqual(bridgeCs.js, ['mano-bridge.js']);
   assert.equal(bridgeCs.all_frames, false);
   assert.equal(bridgeCs.run_at, 'document_end');
-  assert.ok(bridgeCs.matches.every(m => m.includes('/admin/mano')));
+  assert.ok(bridgeCs.matches.every(m => (
+    m.startsWith('https://fila-usf-chico-mendes.vercel.app/') ||
+    m.startsWith('https://*.vercel.app/') ||
+    m.startsWith('http://localhost:3000/') ||
+    m.startsWith('http://127.0.0.1:3000/')
+  )));
 
   for (const size of [16, 48, 128]) {
     const iconFile = path.join(EXT_DIR, 'icons', `icon${size}.png`);
@@ -649,10 +654,28 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(okRes.attrs['data-mano-ext-version'], '1.0.9');
+  assert.equal(okRes.attrs['data-mano-ext-version'], '1.1.0');
   assert.equal(okRes.posted.length, 1);
   assert.equal(okRes.posted[0].msg.type, 'MANO_EXT_READY');
-  assert.equal(okRes.posted[0].msg.version, '1.0.9');
+  assert.equal(okRes.posted[0].msg.version, '1.1.0');
+
+  // 1b) Também conecta na raiz '/' (Prévia Regulação) no domínio oficial
+  const raizRes = await executarBridge({
+    hostname: 'fila-usf-chico-mendes.vercel.app',
+    pathname: '/',
+    chromeMock: {
+      runtime: {
+        lastError: null,
+        sendMessage(_msg, cb) {
+          cb({ ok: true, payload: { nome_paciente: 'PACIENTE TESTE' }, resumo: { nome_paciente: 'PACIENTE TESTE' } });
+        }
+      }
+    }
+  });
+  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.1.0');
+  assert.equal(raizRes.posted.length, 1);
+  assert.equal(raizRes.posted[0].msg.type, 'MANO_EXT_READY');
+  assert.equal(raizRes.posted[0].msg.temDados, true);
 
   // 2) Receiving end does not exist (SW inativo após reload de v0.2.0) -> NÃO finge ok; retorna serviceWorkerOff=true ao ping
   const offRes = await executarBridge({
@@ -863,4 +886,174 @@ test('content.js (v1.0.9): sinaliza bairro permitido (Areias, Estância, Caçote
   r1.win.__manoVerificarBairroSisreg();
   assert.equal(r1.bodyChildren.filter(el => el.id === 'mano-alerta-bairro').length, 1);
   assert.equal(r1.candidatos[1].children.filter(el => el.id === 'mano-badge-bairro').length, 1);
+});
+
+test('content.js (v1.1.0): painel flutuante suspenso monta nas telas preenchíveis/CADWEB, fica oculto no login e preenche Passo 2', () => {
+  const code = fs.readFileSync(path.join(EXT_DIR, 'content.js'), 'utf8');
+
+  function rodarComPainel({ pathname, elements = {}, all = {} }) {
+    const byId = new Map();
+    const bodyChildren = [];
+    function makeNode(tag) {
+      const listeners = {};
+      const node = {
+        tagName: String(tag || 'DIV').toUpperCase(),
+        id: '',
+        value: '',
+        textContent: '',
+        checked: false,
+        disabled: false,
+        hidden: false,
+        style: {},
+        children: [],
+        _listeners: listeners,
+        setAttribute() {},
+        getAttribute(k) { return k === 'id' ? this.id : null; },
+        addEventListener(ev, fn) {
+          if (!listeners[ev]) listeners[ev] = [];
+          listeners[ev].push(fn);
+        },
+        dispatchEvent(ev) {
+          const list = listeners[ev?.type] || [];
+          for (const fn of list) fn(ev);
+        },
+        appendChild(ch) {
+          this.children.push(ch);
+          if (ch && ch.id) byId.set(ch.id, ch);
+          return ch;
+        },
+        prepend(ch) {
+          this.children.unshift(ch);
+          if (ch && ch.id) byId.set(ch.id, ch);
+          return ch;
+        },
+        remove() {
+          if (this.id) byId.delete(this.id);
+          const idx = bodyChildren.indexOf(this);
+          if (idx >= 0) bodyChildren.splice(idx, 1);
+        }
+      };
+      return node;
+    }
+
+    const doc = {
+      readyState: 'complete',
+      body: {
+        children: bodyChildren,
+        appendChild(ch) {
+          bodyChildren.push(ch);
+          if (ch && ch.id) byId.set(ch.id, ch);
+          return ch;
+        },
+        prepend(ch) {
+          bodyChildren.unshift(ch);
+          if (ch && ch.id) byId.set(ch.id, ch);
+          return ch;
+        }
+      },
+      createElement: makeNode,
+      getElementById(id) { return byId.get(id) || null; },
+      addEventListener() {},
+      querySelector(sel) {
+        for (const p of String(sel).split(',').map(s => s.trim())) {
+          if (elements[p]) return elements[p];
+        }
+        return null;
+      },
+      querySelectorAll(sel) {
+        return all[sel] || [];
+      }
+    };
+
+    const win = {
+      location: { host: 'sisregiii.saude.gov.br', pathname },
+      name: 'f_principal',
+      get top() { return {}; }
+    };
+
+    const ctx = vm.createContext({
+      window: win,
+      document: doc,
+      Set,
+      Array,
+      Boolean,
+      String,
+      Number,
+      Object,
+      Math,
+      RegExp,
+      parseInt,
+      Event: class FakeEvent { constructor(t) { this.type = t; } },
+      chrome: undefined
+    });
+    vm.runInContext(code, ctx);
+    return { win, doc, bodyChildren };
+  }
+
+  // 1) Tela de login -> NÃO monta painel flutuante
+  const loginRes = rodarComPainel({
+    pathname: '/cgi-bin/index',
+    elements: { 'input#usuario': { tagName: 'INPUT', getAttribute: () => 'usuario' } }
+  });
+  assert.equal(loginRes.win.__manoDetectarTelaSisreg(), 'login');
+  assert.equal(loginRes.win.__manoMontarPainelFlutuante({ nome_paciente: 'TESTE' }), null);
+  assert.equal(loginRes.doc.getElementById('mano-float-widget'), null);
+
+  // 2) Passo 2 (marcar_procedimentos) -> monta painel flutuante idempotente, preenche textarea e marca exame ao clicar
+  const cidHid = { tagName: 'INPUT', getAttribute: k => (k === 'type' ? 'hidden' : 'cid10') };
+  const txtHemo = { nodeType: 3, textContent: ' HEMOGRAMA COMPLETO ', nextSibling: { nodeType: 1, tagName: 'BR', nextSibling: null } };
+  const cbHemo = {
+    tagName: 'INPUT',
+    checked: false,
+    disabled: false,
+    readOnly: false,
+    style: {},
+    nextSibling: txtHemo,
+    getAttribute: k => (k === 'name' ? 'pa1101001' : (k === 'type' ? 'checkbox' : null)),
+    dispatchEvent() {}
+  };
+  const passo2Res = rodarComPainel({
+    pathname: '/cgi-bin/marcar',
+    elements: {
+      'input[name="cid10"]': cidHid,
+      'input[type="checkbox"][name^="pa"]': cbHemo
+    },
+    all: {
+      'input[type="checkbox"][name^="pa"]': [cbHemo]
+    }
+  });
+  const w1 = passo2Res.win.__manoMontarPainelFlutuante({
+    nome_paciente: 'MARIA FLUTUANTE',
+    nu_cns: '700000000000999',
+    procedimento_nome: 'Hemograma completo'
+  });
+  const w2 = passo2Res.win.__manoMontarPainelFlutuante();
+  assert.ok(w1);
+  assert.equal(w1, w2);
+  assert.equal(passo2Res.bodyChildren.filter(el => el.id === 'mano-float-widget').length, 1);
+  assert.equal(passo2Res.doc.getElementById('mano-float-exames').value, 'Hemograma completo');
+  assert.equal(passo2Res.doc.getElementById('mano-float-btn-preencher').disabled, false);
+  // Dispara evento click no botão flutuante para validar preenchimento
+  const listenersBtn = passo2Res.doc.getElementById('mano-float-btn-preencher')._listeners.click || [];
+  assert.equal(listenersBtn.length, 1);
+  listenersBtn[0]();
+  assert.equal(cbHemo.checked, true);
+
+  // 3) Confirmação CADWEB -> mostra status de bairro no painel flutuante
+  const tdLbl = { tagName: 'TD', textContent: 'Bairro:', style: {}, setAttribute() {}, querySelectorAll() { return []; } };
+  const tdVal = { tagName: 'TD', textContent: 'AREIAS', style: {}, setAttribute() {}, children: [], appendChild(c) { this.children.push(c); } };
+  tdLbl.nextElementSibling = tdVal;
+  const cadwebRes = rodarComPainel({
+    pathname: '/cgi-bin/cadweb50',
+    elements: {
+      'input[name="btn_continuar"]': { tagName: 'INPUT', style: {}, getAttribute: () => 'btn_continuar' }
+    },
+    all: {
+      'td, th, dt, label, b, strong': [tdLbl, tdVal]
+    }
+  });
+  cadwebRes.win.__manoMontarPainelFlutuante({ nome_paciente: 'MARIA FLUTUANTE' });
+  const bairroFloat = cadwebRes.doc.getElementById('mano-float-bairro-status');
+  assert.equal(bairroFloat.hidden, false);
+  assert.match(bairroFloat.textContent, /Areias/i);
 });

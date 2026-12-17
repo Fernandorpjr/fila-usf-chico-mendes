@@ -1,5 +1,6 @@
 // Interface Administrativa Restrita do Mano (SISREG III Assistido)
-// Sem upload próprio, sem IA externa: consome somente os encaminhamentos de receitas_previas.
+// Consome os encaminhamentos de receitas_previas, sincroniza campos da Prévia Regulação
+// e aciona leitura por IA Gemini (API paga) exclusivamente sob clique do administrador.
 (function () {
   let _atendimentos = [];
   let _selecionado = null;
@@ -8,6 +9,16 @@
   let _extensaoConectada = false;
   let _extVersao = null;
   let _extReqSeq = 0;
+  let _lendoIa = false;
+  let _autoSelecaoPendente = (() => {
+    try {
+      const p = new URLSearchParams(window.location.search).get('patient_id');
+      const n = Number(p);
+      return Number.isInteger(n) && n > 0 ? n : null;
+    } catch {
+      return null;
+    }
+  })();
   const _extPending = new Map();
 
   function atualizarSeloExtensao(conectada, versao, temDados, extraAviso = '') {
@@ -166,6 +177,33 @@
     return { nome: raw, crm: '' };
   }
 
+  function mapearRiscoParaCarater(riscoRaw) {
+    const r = String(riscoRaw || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+    if (r === 'azul' || r === 'eletivo' || r === 'rotina') return 'Eletivo';
+    if (r === 'verde' || r === 'prioritario' || r === 'prioridade') return 'Prioritário';
+    if (r === 'amarelo' || r === 'urgencia') return 'Urgência';
+    if (r === 'vermelho' || r === 'emergencia') return 'Emergência';
+    return '';
+  }
+
+  function montarObservacaoMano(campos, ext, obsSimples) {
+    if (campos.observacao) return campos.observacao;
+    const base = ext.observacoes_revisada || ext.justificativa || obsSimples || '';
+    const hip = String(ext.hipotese_diagnostica || '').trim();
+    if (hip && base && !base.toLowerCase().includes(hip.toLowerCase())) {
+      return `Hipótese diagnóstica: ${hip}\n${base}`;
+    }
+    return base || (hip ? `Hipótese diagnóstica: ${hip}` : '');
+  }
+
+  function extrairProcedimentosPrevia(campos, ext) {
+    if (campos.procedimento_nome) return campos.procedimento_nome;
+    if (Array.isArray(ext.procedimentos_pedidos) && ext.procedimentos_pedidos.length > 0) {
+      return ext.procedimentos_pedidos.map(p => String(p || '').trim()).filter(Boolean).join('\n');
+    }
+    return '';
+  }
+
   function preencherFormulario(item) {
     const campos = item.campos_json || {};
     const ext = item.dados_extras || {};
@@ -175,14 +213,14 @@
       nome_paciente: campos.nome_paciente || item.fila_nome || item.paciente_nome_ocr || '',
       nome_mae: campos.nome_mae || ext.paciente_mae || '',
       dt_nascimento: campos.dt_nascimento || ext.paciente_data_nascimento || '',
-      pa: campos.pa || ext.especialidade || '',
-      procedimento_nome: campos.procedimento_nome || '',
+      pa: campos.pa || ext.pa_sisreg || ext.especialidade || '',
+      procedimento_nome: extrairProcedimentosPrevia(campos, ext),
       cid10: campos.cid10 || ext.cid10 || '',
       nomeprofsol: campos.nomeprofsol || medSep.nome || '',
       crm: campos.crm || medSep.crm || '',
       dt_desejada: campos.dt_desejada || '',
-      carater: campos.carater || '',
-      observacao: campos.observacao || ext.observacoes_revisada || ext.justificativa || item.observacoes || ''
+      carater: campos.carater || mapearRiscoParaCarater(ext.risco) || '',
+      observacao: montarObservacaoMano(campos, ext, item.observacoes)
     };
     for (const [k, v] of Object.entries(map)) {
       const input = el(`f-${k}`);
@@ -191,7 +229,11 @@
     const cod = el('f-codigo_solicitacao');
     if (cod) cod.value = item.codigo_solicitacao || ext.codigo_solicitacao || '';
     const checkRet = el('f-ret');
-    if (checkRet) checkRet.checked = Boolean(campos.ret);
+    if (checkRet) {
+      checkRet.checked = campos.ret !== undefined
+        ? Boolean(campos.ret)
+        : String(ext.tipo_vaga || '').trim().toLowerCase() === 'retorno';
+    }
     const pill = el('form-status-pill');
     if (pill) pill.textContent = item.mano_status || 'pendente';
   }
@@ -293,6 +335,14 @@
       }
       _atendimentos = lista.atendimentos || [];
       renderLista();
+      if (_autoSelecaoPendente) {
+        const alvoId = _autoSelecaoPendente;
+        _autoSelecaoPendente = null;
+        const alvo = _atendimentos.find(a => Number(a.patient_id) === alvoId);
+        if (alvo) {
+          void selecionarAtendimento(alvo);
+        }
+      }
     } catch (err) {
       definirFeedback(`Erro ao carregar: ${err.message}`, true);
     }
@@ -330,6 +380,59 @@
     el('btn-zoom-in')?.addEventListener('click', () => { _zoom = Math.min(3, _zoom + 0.25); aplicarTransformViewer(); });
     el('btn-zoom-out')?.addEventListener('click', () => { _zoom = Math.max(0.5, _zoom - 0.25); aplicarTransformViewer(); });
     el('btn-rotate')?.addEventListener('click', () => { _rot = (_rot + 90) % 360; aplicarTransformViewer(); });
+
+    el('btn-ler-ia-mano')?.addEventListener('click', async () => {
+      if (!_selecionado || _lendoIa) return;
+      const btnIa = el('btn-ler-ia-mano');
+      const txtOrig = btnIa ? btnIa.textContent : '✨ Ler com IA';
+      _lendoIa = true;
+      if (btnIa) {
+        btnIa.disabled = true;
+        btnIa.textContent = '⏳ Lendo documento...';
+      }
+      definirFeedback('✨ Lendo documento com IA (Gemini)...');
+      try {
+        const res = await apiJson(`/api/admin/mano/atendimentos/${_selecionado.patient_id}/ler-ia`, {
+          method: 'POST',
+          body: '{}'
+        });
+        const c = (res && res.campos) || {};
+        let qtdPreenchidos = 0;
+        const textoIds = ['nu_cns', 'nome_paciente', 'nome_mae', 'dt_nascimento', 'pa', 'procedimento_nome', 'cid10', 'nomeprofsol', 'crm', 'carater', 'observacao'];
+        for (const k of textoIds) {
+          const val = c[k];
+          if (val !== undefined && val !== null && String(val).trim() !== '') {
+            const input = el(`f-${k}`);
+            if (input) {
+              input.value = String(val).trim();
+              qtdPreenchidos++;
+            }
+          }
+        }
+        if (typeof c.ret === 'boolean') {
+          const chk = el('f-ret');
+          if (chk) {
+            chk.checked = c.ret;
+            qtdPreenchidos++;
+          }
+        }
+        const infoModel = res.model ? ` (${res.model})` : '';
+        const alerta = res.alerta_ilegibilidade ? ` ⚠️ ${res.alerta_ilegibilidade}` : '';
+        if (qtdPreenchidos > 0) {
+          definirFeedback(`✨ ${qtdPreenchidos} campo(s) sugerido(s) pela IA${infoModel}. Confira ao lado antes de enviar.${alerta}`, Boolean(res.alerta_ilegibilidade));
+        } else {
+          definirFeedback(`⚠️ A IA não conseguiu extrair campos legíveis${infoModel}. Confira e preencha manualmente.${alerta}`, true);
+        }
+      } catch (err) {
+        definirFeedback(`⚠️ ${err.message || 'Falha na leitura com IA. Preencha manualmente.'}`, true);
+      } finally {
+        _lendoIa = false;
+        if (btnIa) {
+          btnIa.disabled = false;
+          btnIa.textContent = txtOrig;
+        }
+      }
+    });
 
     el('btn-salvar-rascunho')?.addEventListener('click', async () => {
       if (!_selecionado) return;

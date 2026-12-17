@@ -360,6 +360,15 @@ body {
   border-color: #93c5fd;
 }
 
+.btn-ia {
+  background: linear-gradient(135deg, #6d28d9, #4f46e5);
+  color: #fff;
+}
+
+.btn-ia:hover {
+  filter: brightness(1.06);
+}
+
 .mano-empty {
   text-align: center;
   padding: 42px 24px;

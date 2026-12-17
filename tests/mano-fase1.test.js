@@ -189,9 +189,14 @@ test('Mano Fase 1 (Segurança Admin & Privacidade): bloqueia 401/403 para não-a
   const libManoSrc = fs.readFileSync(path.join(ROOT, 'lib', 'mano.js'), 'utf8');
   const frontHtml = fs.readFileSync(path.join(ROOT, 'private', 'mano', 'index.html'), 'utf8');
   const frontJs = fs.readFileSync(path.join(ROOT, 'private', 'mano', 'mano.js'), 'utf8');
-  assert.equal(libManoSrc.includes('ocr-ai'), false);
+  assert.equal(libManoSrc.includes('ocr-ai'), true);
+  assert.equal(libManoSrc.includes('groq'), false);
   assert.equal(libManoSrc.includes('multer'), false);
   assert.equal(frontHtml.includes('type="file"'), false);
+  assert.equal(frontHtml.includes('id="btn-ler-ia-mano"'), true);
+  const regSisregSrc = fs.readFileSync(path.join(ROOT, 'public', 'regulacao-sisreg.js'), 'utf8');
+  assert.equal(regSisregSrc.includes('enviarPreviaParaExtensaoMano'), true);
+  assert.equal(regSisregSrc.includes('isAdminManoPermitido'), true);
   assert.equal(frontHtml.includes('id="f-pa"'), true);
   assert.equal(frontHtml.includes('id="f-procedimento_nome"'), true);
   assert.equal(frontHtml.includes('id="f-ret"'), true);
@@ -543,4 +548,110 @@ test('Mano Fase 1 regra de exame SISREG vs exame não-SISREG e botão sigiloso s
   ctx.syncAdminManoMenuButton(false);
   assert.equal(removed, true);
   assert.equal(insertedLink, null);
+});
+
+test('Mano Melhoria 2 (POST /ler-ia sob demanda): protege 401/403, usa Gemini pago mockado, preserva campos ilegíveis como null e respeita OCR_IA_DESATIVADO', async () => {
+  const mockPool = criarMockPoolMano({
+    patients: [
+      { id: 501, nome: 'JOAO FICTICIO IA', setor: 'Médico', status: 'aguardando' }
+    ],
+    receitas_previas: [
+      {
+        id: 10,
+        patient_id: 501,
+        tipo_receita: 'sisreg',
+        fila_sugerida: 'Regulação',
+        paciente_nome_ocr: 'JOAO FICTICIO IA',
+        dados_extras: { destino_ia: 'sisreg', tipo_documento: 'encaminhamento' },
+        imagem_base64: 'data:image/jpeg;base64,RkFLRV9FTkNBTUlOSEFNRU5UT19JQQ==',
+        anexos: [{ categoria: 'encaminhamento', imagem_base64: 'data:image/jpeg;base64,RkFLRV9FTkNBTUlOSEFNRU5UT19JQQ==' }],
+        tem_imagem: true,
+        qtd_anexos: 1
+      }
+    ]
+  });
+
+  let geminiChamadas = 0;
+  const app = express();
+  app.use(express.json());
+  setupMano(app, mockPool, {
+    geminiApiKey: 'fake-gemini-key-test',
+    geminiCallImpl: async ({ model }) => {
+      geminiChamadas++;
+      return {
+        ok: true,
+        parsed: {
+          paciente_nome: 'JOAO FICTICIO IA',
+          nu_cns: '700000000000501',
+          nome_mae: null,
+          dt_nascimento: '10/05/1970',
+          especialidade: 'EXAME LABORATORIAL',
+          procedimento_nome: 'Hemograma completo\nDosagem de Glicose',
+          ret: false,
+          cid10: 'E11.9',
+          nomeprofsol: 'Dra. Ana Ficticia',
+          crm: 'CRM-PE 99999',
+          carater: 'Prioritário',
+          observacao: 'Investigação metabólica fictícia',
+          confianca: 92,
+          alerta_ilegibilidade: null
+        },
+        model
+      };
+    },
+    getSessionFromRequest: req => {
+      const role = req.headers['x-test-role'];
+      return role ? { usuario: `user_${role}`, role } : null;
+    },
+    isValidAdminPass: pass => pass === 'admin-pass-teste'
+  });
+
+  const server = app.listen(0);
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const prevDesativado = process.env.OCR_IA_DESATIVADO;
+
+  try {
+    // Bloqueia sem sessão e para não-admin
+    const rAnon = await fetch(`${baseUrl}/api/admin/mano/atendimentos/501/ler-ia`, { method: 'POST' });
+    assert.equal(rAnon.status, 401);
+    const rGer = await fetch(`${baseUrl}/api/admin/mano/atendimentos/501/ler-ia`, {
+      method: 'POST',
+      headers: { 'x-test-role': 'gerente' }
+    });
+    assert.equal(rGer.status, 403);
+    assert.equal(geminiChamadas, 0);
+
+    // Admin aciona leitura sob demanda com sucesso e campo ilegível (nome_mae) não é inventado
+    process.env.OCR_IA_DESATIVADO = 'false';
+    const rOk = await fetch(`${baseUrl}/api/admin/mano/atendimentos/501/ler-ia`, {
+      method: 'POST',
+      headers: { 'x-test-role': 'admin' }
+    });
+    assert.equal(rOk.status, 200);
+    const bodyOk = await rOk.json();
+    assert.equal(bodyOk.ok, true);
+    assert.equal(bodyOk.campos.nome_paciente, 'JOAO FICTICIO IA');
+    assert.equal(bodyOk.campos.nu_cns, '700000000000501');
+    assert.equal(bodyOk.campos.nome_mae, undefined);
+    assert.equal(bodyOk.campos.pa, 'EXAME LABORATORIAL');
+    assert.equal(bodyOk.campos.procedimento_nome, 'Hemograma completo\nDosagem de Glicose');
+    assert.equal(bodyOk.campos.ret, false);
+    assert.equal(bodyOk.campos.carater, 'Prioritário');
+    assert.equal(geminiChamadas, 1);
+
+    // Respeita OCR_IA_DESATIVADO=true sem quebrar
+    process.env.OCR_IA_DESATIVADO = 'true';
+    const rOff = await fetch(`${baseUrl}/api/admin/mano/atendimentos/501/ler-ia`, {
+      method: 'POST',
+      headers: { 'x-test-role': 'admin' }
+    });
+    assert.equal(rOff.status, 503);
+    const bodyOff = await rOff.json();
+    assert.equal(bodyOff.fallback_manual, true);
+  } finally {
+    if (prevDesativado === undefined) delete process.env.OCR_IA_DESATIVADO;
+    else process.env.OCR_IA_DESATIVADO = prevDesativado;
+    server.close();
+  }
 });

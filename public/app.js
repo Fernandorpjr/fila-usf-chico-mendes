@@ -1617,6 +1617,9 @@ async function toggleAdmin() {
 }
 
 function syncAdminManoMenuButton(ativo) {
+  if (typeof window !== 'undefined' && typeof window.sincronizarBarraManoPrevia === 'function') {
+    window.sincronizarBarraManoPrevia();
+  }
   const existente = document.getElementById('btn-admin-mano');
   if (!ativo) {
     if (existente) existente.remove();

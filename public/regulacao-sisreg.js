@@ -1354,8 +1354,165 @@
     document.getElementById('sisreg-dev-lista')?.classList.toggle('expanded', isResp);
   }
 
+  function isAdminManoPermitido() {
+    try {
+      if (typeof isAdmin !== 'undefined' && isAdmin) return true;
+    } catch (_) {}
+    return Boolean(typeof document !== 'undefined' && document.body && document.body.classList && document.body.classList.contains('admin-active'));
+  }
+
+  function mapearRiscoParaCaraterMano(riscoRaw) {
+    const r = normSisregFront(riscoRaw);
+    if (r === 'azul' || r === 'eletivo' || r === 'rotina') return 'Eletivo';
+    if (r === 'verde' || r === 'prioritario' || r === 'prioridade') return 'Prioritário';
+    if (r === 'amarelo' || r === 'urgencia') return 'Urgência';
+    if (r === 'vermelho' || r === 'emergencia') return 'Emergência';
+    return '';
+  }
+
+  function separarSolicitanteCrmPrevia(medicoRaw, crmRaw) {
+    const med = String(medicoRaw || '').trim();
+    let crm = String(crmRaw || '').trim();
+    if (!med) return { nomeprofsol: '', crm };
+    const partes = med.split(/\s*[·|]\s*/).map(p => p.trim()).filter(Boolean);
+    if (partes.length >= 2) {
+      return { nomeprofsol: partes[0], crm: crm || partes.slice(1).join(' ') };
+    }
+    const mCrm = med.match(/^(.*?)\s*[-–]\s*((?:crm|coren|cro|crefito)\b.*)$/i);
+    if (mCrm) {
+      return { nomeprofsol: mCrm[1].trim(), crm: crm || mCrm[2].trim() };
+    }
+    return { nomeprofsol: med, crm };
+  }
+
+  function montarPayloadManoDaPrevia() {
+    const d = _copilotoState.dados || {};
+    const valDom = (id, fallback) => {
+      const el = document.getElementById(id);
+      return el ? String(el.value || '').trim() : String(fallback || '').trim();
+    };
+    const sugTop = _copilotoState.sugestoes?.[0]?.resultados?.[0] || null;
+    const espVal = valDom('sr-especialidade', d.especialidade_ou_exame);
+    const paVal = (sugTop && sugTop.hierarchy) || espVal || '';
+    const procs = Array.isArray(d.procedimentos_pedidos)
+      ? d.procedimentos_pedidos.map(p => String(p || '').trim()).filter(Boolean)
+      : [];
+    const procLista = procs.length > 0 ? procs.join('\n') : (espVal || (sugTop && sugTop.name) || '');
+    const { nomeprofsol, crm } = separarSolicitanteCrmPrevia(
+      valDom('sr-solicitante', d.medico_solicitante),
+      d.crm_conselho
+    );
+    const tipoVaga = valDom('sr-tipo-vaga', d.tipo_vaga).toLowerCase();
+    const risco = valDom('sr-risco', d.risco);
+    const hip = valDom('sr-hipotese', d.hipotese_diagnostica);
+    const obsBase = valDom('sr-observacoes', d.observacoes_revisada || d.observacoes_original);
+    let obsFinal = obsBase;
+    if (hip && obsBase && !obsBase.toLowerCase().includes(hip.toLowerCase())) {
+      obsFinal = `Hipótese diagnóstica: ${hip}\n${obsBase}`;
+    } else if (!obsFinal && hip) {
+      obsFinal = `Hipótese diagnóstica: ${hip}`;
+    }
+
+    return {
+      patient_id: _copilotoState.patientId || null,
+      nu_cns: valDom('sr-cns', d.paciente_cns),
+      nome_paciente: valDom('sr-nome', d.paciente_nome || _copilotoState.patientNomeFila),
+      nome_mae: valDom('sr-mae', d.paciente_mae),
+      dt_nascimento: valDom('sr-dn', d.paciente_dn),
+      pa: paVal,
+      procedimento_nome: procLista,
+      ret: tipoVaga === 'retorno',
+      cid10: valDom('sr-cid', d.cid10),
+      nomeprofsol,
+      crm,
+      carater: mapearRiscoParaCaraterMano(risco),
+      observacao: obsFinal
+    };
+  }
+
+  function sincronizarBarraManoPrevia() {
+    const permitido = isAdminManoPermitido();
+    const existente = document.getElementById('sisreg-mano-admin-bar');
+    if (!permitido) {
+      if (existente) existente.remove();
+      return;
+    }
+    if (existente) return;
+    const ancora = document.getElementById('sisreg-alertas-dinamicos');
+    if (!ancora || !ancora.parentNode) return;
+    const bar = document.createElement('div');
+    bar.id = 'sisreg-mano-admin-bar';
+    bar.className = 'sisreg-box';
+    bar.style.cssText = 'background:#eef2ff;border-color:#818cf8;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;';
+    bar.innerHTML = `
+      <span style="font-size:12px;font-weight:800;color:#3730a3;">📋 Mano SISREG (Admin)</span>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" id="sisreg-btn-enviar-mano-ext" class="btn btn-primary btn-sm" style="background:#15803d;border-color:#15803d;" onclick="enviarPreviaParaExtensaoMano()">🚀 Enviar p/ Extensão SISREG</button>
+        <button type="button" id="sisreg-btn-abrir-mano" class="btn btn-outline btn-sm" onclick="abrirPreviaNoManoAdmin()">📋 Abrir no Mano</button>
+      </div>
+    `;
+    ancora.insertAdjacentElement('afterend', bar);
+  }
+
+  function enviarPreviaParaExtensaoMano() {
+    if (!isAdminManoPermitido()) return;
+    const payload = montarPayloadManoDaPrevia();
+    const temDado = Boolean(
+      payload.nu_cns || payload.nome_paciente || payload.pa ||
+      payload.procedimento_nome || payload.cid10 || payload.observacao
+    );
+    if (!temDado) {
+      if (typeof showToast === 'function') showToast('Leia ou preencha ao menos um dado antes de enviar ao SISREG.', true);
+      return;
+    }
+
+    if (payload.patient_id) {
+      fetch(`${getApiUrlBase()}/admin/mano/atendimentos/${payload.patient_id}/rascunho`, {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ campos: payload })
+      }).catch(() => {});
+    }
+
+    const requestId = `previa_mano_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    let finalizado = false;
+    const onResp = event => {
+      if (event.source !== window || event.origin !== window.location.origin) return;
+      const msg = event.data;
+      if (!msg || msg.source !== 'MANO_EXT_BRIDGE' || msg.type !== 'MANO_EXT_RESULT' || msg.requestId !== requestId) return;
+      finalizado = true;
+      window.removeEventListener('message', onResp);
+      clearTimeout(timer);
+      if (msg.ok) {
+        if (typeof showToast === 'function') showToast('🚀 Dados enviados da Prévia para a Extensão SISREG! Agora vá na aba do SISREG III.');
+      } else if (typeof showToast === 'function') {
+        showToast(msg.error || '⚠️ Extensão Mano não respondeu. Recarregue a extensão em chrome://extensions.', true);
+      }
+    };
+    const timer = setTimeout(() => {
+      if (finalizado) return;
+      window.removeEventListener('message', onResp);
+      if (typeof showToast === 'function') showToast('⚠️ Extensão Mano não detectada nesta aba. Atualize em chrome://extensions e dê F5.', true);
+    }, 2000);
+    window.addEventListener('message', onResp);
+    window.postMessage(
+      { source: 'MANO_PAGE', type: 'MANO_EXT_ENVIAR_PAYLOAD', requestId, payload },
+      window.location.origin
+    );
+  }
+
+  function abrirPreviaNoManoAdmin() {
+    if (!isAdminManoPermitido()) return;
+    const url = _copilotoState.patientId
+      ? `/admin/mano?patient_id=${encodeURIComponent(_copilotoState.patientId)}`
+      : '/admin/mano';
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
   function abrirModalPreviaRegulacao(aba = 'leitor', subFiltroDev = null) {
     garantirModalPreviaRegulacaoMontado();
+    sincronizarBarraManoPrevia();
     const modal = document.getElementById('modal-previa-regulacao');
     if (!modal) return;
     trocarAbaCopilotoRegulacao(aba || 'leitor', subFiltroDev);
@@ -2625,6 +2782,8 @@
         destino_ia: 'sisreg',
         codigo_solicitacao: d.codigo_solicitacao || null,
         especialidade: d.especialidade_ou_exame || null,
+        pa_sisreg: (_copilotoState.sugestoes?.[0]?.resultados?.[0]?.hierarchy || '') || null,
+        procedimentos_pedidos: Array.isArray(d.procedimentos_pedidos) ? d.procedimentos_pedidos : [],
         hipotese_diagnostica: d.hipotese_diagnostica || null,
         cid10: d.cid10 || null,
         justificativa: d.observacoes_original || d.observacoes_revisada || null,
@@ -4823,4 +4982,8 @@
   window.aplicarProcedimentoSisregExterno = aplicarProcedimentoSisregExterno;
   window.transferirLeituraModalMedParaFicha = transferirLeituraModalMedParaFicha;
   window.copiarTextoSisreg = copiarTextoSisreg;
+  window.sincronizarBarraManoPrevia = sincronizarBarraManoPrevia;
+  window.montarPayloadManoDaPrevia = montarPayloadManoDaPrevia;
+  window.enviarPreviaParaExtensaoMano = enviarPreviaParaExtensaoMano;
+  window.abrirPreviaNoManoAdmin = abrirPreviaNoManoAdmin;
 })();
