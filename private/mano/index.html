@@ -38,7 +38,13 @@
           <h2>Encaminhamentos (últimos 7 dias)</h2>
           <span id="mano-total-badge" class="mano-count">0</span>
         </div>
-        <p class="muted">Anexos vindos da Recepção / Regulação (`receitas_previas`). Expira em 7 dias.</p>
+        <p class="muted">Anexos recebidos da Recepção e Regulação. Expiram em 7 dias.</p>
+        <input id="mano-busca" class="mano-busca-input" type="search" placeholder="🔎 Buscar por nome ou CNS..." autocomplete="off" />
+        <div id="mano-filtros-status" class="mano-filtros-status">
+          <button type="button" class="mano-filter-chip active" data-filtro="todos">Todos</button>
+          <button type="button" class="mano-filter-chip" data-filtro="pendente">⏳ Pendentes</button>
+          <button type="button" class="mano-filter-chip" data-filtro="concluido">✅ Concluídos</button>
+        </div>
         <div id="mano-lista" class="mano-lista"></div>
       </div>
     </aside>
@@ -56,6 +62,7 @@
             <div class="viewer-controls">
               <button id="btn-zoom-in" class="btn btn-sm btn-outline" type="button">🔍 +</button>
               <button id="btn-zoom-out" class="btn btn-sm btn-outline" type="button">🔍 -</button>
+              <button id="btn-zoom-reset" class="btn btn-sm btn-outline" type="button" title="Restaurar tamanho e rotação">🎯 100%</button>
               <button id="btn-rotate" class="btn btn-sm btn-outline" type="button">↻ Girar 90°</button>
             </div>
           </div>
@@ -74,100 +81,109 @@
           </div>
 
           <form id="mano-form" class="mano-form">
-            <div class="grid-2">
-              <label>
-                CNS do Paciente (`nu_cns`)
-                <input id="f-nu_cns" name="nu_cns" type="text" maxlength="20" placeholder="15 dígitos" />
-              </label>
-              <label>
-                Data de Nascimento (`dt_nascimento`)
-                <input id="f-dt_nascimento" name="dt_nascimento" type="text" maxlength="15" placeholder="DD/MM/AAAA" />
-              </label>
-            </div>
+            <div class="mano-section">
+              <div class="mano-section-title">👤 1. Identificação do Paciente</div>
+              <div class="grid-2">
+                <label>
+                  Cartão SUS (CNS)
+                  <input id="f-nu_cns" name="nu_cns" type="text" maxlength="20" placeholder="15 dígitos" />
+                </label>
+                <label>
+                  Data de Nascimento
+                  <input id="f-dt_nascimento" name="dt_nascimento" type="text" maxlength="15" placeholder="DD/MM/AAAA" />
+                </label>
+              </div>
 
-            <label>
-              Nome do Paciente (`nome_paciente`)
-              <input id="f-nome_paciente" name="nome_paciente" type="text" maxlength="180" />
-            </label>
-
-            <div class="grid-2">
               <label>
-                Nome da Mãe (`nome_mae`)
+                Nome Completo do Paciente
+                <input id="f-nome_paciente" name="nome_paciente" type="text" maxlength="180" />
+              </label>
+
+              <label>
+                Nome da Mãe
                 <input id="f-nome_mae" name="nome_mae" type="text" maxlength="180" />
               </label>
-              <label>
-                CID-10 (`cid10`)
-                <input id="f-cid10" name="cid10" type="text" maxlength="20" placeholder="Ex.: I10" />
-              </label>
             </div>
 
-            <label>
-              Procedimento Ambulatorial / Grupo (`pa`)
-              <input id="f-pa" name="pa" type="text" list="mano-pa-sugestoes" maxlength="160" placeholder="Ex.: EXAME LABORATORIAL, CARDIOLOGIA, ULTRASSONOGRAFIA" />
-              <datalist id="mano-pa-sugestoes">
-                <option value="GRUPO - PATOLOGIA CLINICA (EXAMES DE LABORATORIO)"></option>
-                <option value="COLETA DE MATERIAL P/ EXAME LABORATORIAL"></option>
-                <option value="GRUPO - EXAMES ULTRA-SONOGRAFICOS (DOPPLER) E ECOGRAFIAS"></option>
-                <option value="CONSULTAS EM CARDIOLOGIA"></option>
-                <option value="CONSULTAS EM GINECOLOGIA"></option>
-                <option value="CONSULTAS EM CIRURGIA GINECOLOGICA"></option>
-                <option value="CONSULTAS EM OFTALMOLOGIA"></option>
-                <option value="CONSULTAS EM TRAUMATO-ORTOPEDIA"></option>
-                <option value="CONSULTAS EM DERMATOLOGIA"></option>
-                <option value="CONSULTAS EM ENDOCRINOLOGIA"></option>
-                <option value="CONSULTAS EM NEUROLOGIA"></option>
-                <option value="CONSULTAS EM OTORRINOLARINGOLOGIA"></option>
-                <option value="CONSULTAS EM UROLOGIA"></option>
-                <option value="DIAGNOSTICO POR RADIOLOGIA"></option>
-                <option value="ATENDIMENTO FISIOTERAPEUTICO"></option>
-                <option value="MAMOGRAFIA BILATERAL PARA RASTREAMENTO"></option>
-                <option value="ELETROCARDIOGRAMA"></option>
-                <option value="ENDOSCOPIA DIGESTIVA"></option>
-              </datalist>
-            </label>
-
-            <label>
-              Exame(s) / Procedimento(s) Solicitado(s) — Passo 2 (`procedimento_nome`)
-              <textarea id="f-procedimento_nome" name="procedimento_nome" rows="3" maxlength="500" placeholder="Digite ou cole 1 exame por linha (ou separados por vírgula). Ex.: Hemograma completo, Glicose, Creatinina"></textarea>
-            </label>
-
-            <div class="grid-2">
+            <div class="mano-section">
+              <div class="mano-section-title">🩺 2. Solicitação SISREG (Passo 1 e Passo 2)</div>
               <label>
-                Profissional Solicitante (`nomeprofsol`)
-                <input id="f-nomeprofsol" name="nomeprofsol" type="text" maxlength="150" />
+                Procedimento Ambulatorial / Grupo
+                <input id="f-pa" name="pa" type="text" list="mano-pa-sugestoes" maxlength="160" placeholder="Ex.: EXAME LABORATORIAL, CARDIOLOGIA, ULTRASSONOGRAFIA" />
+                <datalist id="mano-pa-sugestoes">
+                  <option value="GRUPO - PATOLOGIA CLINICA (EXAMES DE LABORATORIO)"></option>
+                  <option value="COLETA DE MATERIAL P/ EXAME LABORATORIAL"></option>
+                  <option value="GRUPO - EXAMES ULTRA-SONOGRAFICOS (DOPPLER) E ECOGRAFIAS"></option>
+                  <option value="CONSULTAS EM CARDIOLOGIA"></option>
+                  <option value="CONSULTAS EM GINECOLOGIA"></option>
+                  <option value="CONSULTAS EM CIRURGIA GINECOLOGICA"></option>
+                  <option value="CONSULTAS EM OFTALMOLOGIA"></option>
+                  <option value="CONSULTAS EM TRAUMATO-ORTOPEDIA"></option>
+                  <option value="CONSULTAS EM DERMATOLOGIA"></option>
+                  <option value="CONSULTAS EM ENDOCRINOLOGIA"></option>
+                  <option value="CONSULTAS EM NEUROLOGIA"></option>
+                  <option value="CONSULTAS EM OTORRINOLARINGOLOGIA"></option>
+                  <option value="CONSULTAS EM UROLOGIA"></option>
+                  <option value="DIAGNOSTICO POR RADIOLOGIA"></option>
+                  <option value="ATENDIMENTO FISIOTERAPEUTICO"></option>
+                  <option value="MAMOGRAFIA BILATERAL PARA RASTREAMENTO"></option>
+                  <option value="ELETROCARDIOGRAMA"></option>
+                  <option value="ENDOSCOPIA DIGESTIVA"></option>
+                </datalist>
               </label>
+
               <label>
-                CRM / Conselho (`crm`)
-                <input id="f-crm" name="crm" type="text" maxlength="40" />
+                Exame(s) / Procedimento(s) Solicitado(s) — Passo 2
+                <textarea id="f-procedimento_nome" name="procedimento_nome" rows="3" maxlength="500" placeholder="Digite ou cole 1 exame por linha (ou separados por vírgula). Ex.: Hemograma completo, Glicose, Creatinina"></textarea>
               </label>
+
+              <div class="grid-2">
+                <label>
+                  CID-10
+                  <input id="f-cid10" name="cid10" type="text" maxlength="20" placeholder="Ex.: I10" />
+                </label>
+                <label class="mano-check-row" style="align-self:end;">
+                  <input id="f-ret" name="ret" type="checkbox" />
+                  <span>Retorno / Reavaliação</span>
+                </label>
+              </div>
+
+              <div class="grid-2">
+                <label>
+                  Profissional Solicitante
+                  <input id="f-nomeprofsol" name="nomeprofsol" type="text" maxlength="150" />
+                </label>
+                <label>
+                  CRM / Conselho
+                  <input id="f-crm" name="crm" type="text" maxlength="40" />
+                </label>
+              </div>
             </div>
 
-            <label class="mano-check-row">
-              <input id="f-ret" name="ret" type="checkbox" />
-              <span>Retorno / Reavaliação (<code>ret</code>)</span>
-            </label>
+            <div class="mano-section">
+              <div class="mano-section-title">📝 3. Finalização (Formulário Final)</div>
+              <div class="grid-2">
+                <label>
+                  Data Desejada
+                  <input id="f-dt_desejada" name="dt_desejada" type="text" maxlength="20" placeholder="DD/MM/AAAA" />
+                </label>
+                <label>
+                  Caráter
+                  <select id="f-carater" name="carater">
+                    <option value="">(Manter padrão do SISREG)</option>
+                    <option value="Eletivo">Eletivo (Azul)</option>
+                    <option value="Prioritário">Prioritário (Verde)</option>
+                    <option value="Urgência">Urgência (Amarelo)</option>
+                    <option value="Emergência">Emergência (Vermelho)</option>
+                  </select>
+                </label>
+              </div>
 
-            <div class="grid-2">
               <label>
-                Data Desejada (`dt_desejada`)
-                <input id="f-dt_desejada" name="dt_desejada" type="text" maxlength="20" placeholder="DD/MM/AAAA" />
-              </label>
-              <label>
-                Caráter (`carater`)
-                <select id="f-carater" name="carater">
-                  <option value="">(Manter padrão do SISREG)</option>
-                  <option value="Eletivo">Eletivo (Azul)</option>
-                  <option value="Prioritário">Prioritário (Verde)</option>
-                  <option value="Urgência">Urgência (Amarelo)</option>
-                  <option value="Emergência">Emergência (Vermelho)</option>
-                </select>
+                Observações Clínicas / Justificativa
+                <textarea id="f-observacao" name="observacao" rows="5" maxlength="2000" placeholder="Transcreva ou confira do documento ao lado"></textarea>
               </label>
             </div>
-
-            <label>
-              Observações Clínicas / Justificativa (`observacao`)
-              <textarea id="f-observacao" name="observacao" rows="5" maxlength="2000" placeholder="Transcreva do documento ao lado"></textarea>
-            </label>
 
             <div class="mano-actions-row">
               <button id="btn-ler-ia-mano" class="btn btn-ia" type="button" title="Usa a IA Gemini do sistema para ler o documento ao lado e sugerir os campos">✨ Ler com IA</button>
@@ -175,8 +191,6 @@
               <button id="btn-enviar-extensao" class="btn btn-sisreg" type="button">🚀 Enviar para Extensão SISREG</button>
               <button id="btn-limpar-extensao" class="btn btn-outline btn-sm" type="button" hidden>🧹 Limpar Memória</button>
             </div>
-
-            <hr class="sep" />
 
             <div class="mano-concluir-box">
               <label>

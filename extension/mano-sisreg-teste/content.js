@@ -1114,6 +1114,115 @@
     'marcar_final'
   ]);
 
+  const TELAS_AVANCO_PERMITIDO = new Set([
+    'cadweb_busca',
+    'cadweb_confirmacao',
+    'marcar_passo1',
+    'marcar_procedimentos'
+  ]);
+
+  const REGEX_BOTAO_PROIBIDO_AVANCO = /\b(enviar|confirmar|solicitar|finalizar|gravar|salvar|concluir|excluir|apagar|cancelar|voltar|limpar)\b/i;
+  const REGEX_BOTAO_AVANCO_POSITIVO = /\b(continuar|prosseguir|avancar|proximo|proxima|pesquisar)\b/i;
+
+  function botaoEhProibidoParaAvanco(el) {
+    if (!el || el.disabled) return true;
+    const tipo = String(el.getAttribute?.('type') || el.type || '').toLowerCase();
+    if (tipo === 'hidden') return true;
+    if (el.style && el.style.display === 'none') return true;
+    const desc = normTexto([
+      el.id || '',
+      el.getAttribute?.('name') || '',
+      el.value || '',
+      el.textContent || ''
+    ].join(' '));
+    return REGEX_BOTAO_PROIBIDO_AVANCO.test(desc);
+  }
+
+  function localizarBotaoAvancoIntermediario(telaAtual) {
+    if (!TELAS_AVANCO_PERMITIDO.has(telaAtual)) return null;
+    if (
+      document.querySelector('textarea[name="observacao"]') ||
+      document.querySelector('input[name="dt_desejada"]') ||
+      document.querySelector('input#btnSolicitar, input[name="btnSolicitar"]')
+    ) {
+      return null;
+    }
+
+    if (telaAtual === 'cadweb_busca') {
+      const btnPesq = document.querySelector('input[name="btn_pesquisar"]');
+      return (btnPesq && !botaoEhProibidoParaAvanco(btnPesq)) ? btnPesq : null;
+    }
+    if (telaAtual === 'cadweb_confirmacao') {
+      const btnCont = document.querySelector('input[name="btn_continuar"]');
+      return (btnCont && !botaoEhProibidoParaAvanco(btnCont)) ? btnCont : null;
+    }
+
+    const candidatos = Array.from(document.querySelectorAll('input[type="button"], button, input[type="submit"]') || [])
+      .filter(el => !botaoEhProibidoParaAvanco(el));
+    if (candidatos.length === 0) return null;
+
+    const matchPositivo = candidatos.find(el => {
+      const desc = normTexto([el.value || '', el.textContent || '', el.getAttribute?.('name') || '', el.id || ''].join(' '));
+      return REGEX_BOTAO_AVANCO_POSITIVO.test(desc);
+    });
+    if (matchPositivo) return matchPositivo;
+
+    if (telaAtual === 'marcar_passo1' && candidatos.length === 1) {
+      return candidatos[0];
+    }
+    return null;
+  }
+
+  function avancarFaseIntermediariaSisreg() {
+    const telaAtual = detectarTelaSisreg();
+    if (
+      !TELAS_AVANCO_PERMITIDO.has(telaAtual) ||
+      document.querySelector('textarea[name="observacao"]') ||
+      document.querySelector('input[name="dt_desejada"]')
+    ) {
+      return {
+        ok: false,
+        bloqueado: true,
+        tela: telaAtual,
+        motivo: 'Última fase bloqueada: o envio final deve ser feito manualmente pelo operador no SISREG.'
+      };
+    }
+
+    if (telaAtual === 'cadweb_confirmacao') {
+      const vb = aplicarSinalizacaoBairroCadweb();
+      if (vb && (vb.status === 'fora_area' || vb.status === 'vazio')) {
+        return {
+          ok: false,
+          bloqueado: true,
+          tela: telaAtual,
+          motivo: 'Bairro fora da área permitida (Areias, Estância e Caçote). Confira ou clique em Editar.'
+        };
+      }
+    }
+
+    const btn = localizarBotaoAvancoIntermediario(telaAtual);
+    if (!btn) {
+      return {
+        ok: false,
+        bloqueado: false,
+        tela: telaAtual,
+        motivo: 'Botão de avançar não encontrado nesta tela.'
+      };
+    }
+
+    if (typeof btn.click === 'function') {
+      btn.click();
+    } else if (typeof Event === 'function' && typeof btn.dispatchEvent === 'function') {
+      btn.dispatchEvent(new Event('click', { bubbles: true }));
+    }
+
+    return {
+      ok: true,
+      tela: telaAtual,
+      acao: String(btn.value || btn.textContent || btn.getAttribute?.('name') || 'Avançar').trim()
+    };
+  }
+
   function lerPayloadRamSisreg() {
     return new Promise(resolve => {
       try {
@@ -1230,9 +1339,10 @@
       const hdr = document.createElement('div');
       hdr.id = 'mano-float-hdr';
       if (hdr.style) {
+        hdr.style.background = 'linear-gradient(135deg, #0f4c81, #1d4ed8)';
         hdr.style.backgroundColor = '#0f4c81';
         hdr.style.color = '#ffffff';
-        hdr.style.padding = '7px 10px';
+        hdr.style.padding = '8px 10px';
         hdr.style.display = 'flex';
         hdr.style.alignItems = 'center';
         hdr.style.justifyContent = 'space-between';
@@ -1265,6 +1375,19 @@
         corpo.style.display = 'flex';
         corpo.style.flexDirection = 'column';
         corpo.style.gap = '7px';
+      }
+
+      const stepperEl = document.createElement('div');
+      stepperEl.id = 'mano-float-stepper';
+      if (stepperEl.style) {
+        stepperEl.style.fontSize = '10.5px';
+        stepperEl.style.fontWeight = '800';
+        stepperEl.style.color = '#1e3a8a';
+        stepperEl.style.backgroundColor = '#eff6ff';
+        stepperEl.style.border = '1px solid #bfdbfe';
+        stepperEl.style.borderRadius = '6px';
+        stepperEl.style.padding = '4px 7px';
+        stepperEl.style.textAlign = 'center';
       }
 
       const resumoEl = document.createElement('div');
@@ -1347,6 +1470,37 @@
       acoesRow.appendChild(btnPreencher);
       acoesRow.appendChild(btnLimpar);
 
+      const btnAvancar = document.createElement('button');
+      btnAvancar.id = 'mano-float-btn-avancar';
+      btnAvancar.type = 'button';
+      btnAvancar.hidden = true;
+      if (btnAvancar.style) {
+        btnAvancar.style.width = '100%';
+        btnAvancar.style.background = 'linear-gradient(135deg, #1d4ed8, #0f4c81)';
+        btnAvancar.style.backgroundColor = '#1d4ed8';
+        btnAvancar.style.color = '#ffffff';
+        btnAvancar.style.border = '0';
+        btnAvancar.style.borderRadius = '7px';
+        btnAvancar.style.padding = '7px 9px';
+        btnAvancar.style.fontSize = '12px';
+        btnAvancar.style.fontWeight = '800';
+        btnAvancar.style.cursor = 'pointer';
+      }
+
+      const travaFinalEl = document.createElement('div');
+      travaFinalEl.id = 'mano-float-trava-final';
+      travaFinalEl.hidden = true;
+      travaFinalEl.textContent = '🔒 Última fase: botão Passar proibido — confira e envie manualmente no SISREG.';
+      if (travaFinalEl.style) {
+        travaFinalEl.style.fontSize = '11px';
+        travaFinalEl.style.fontWeight = '800';
+        travaFinalEl.style.color = '#78350f';
+        travaFinalEl.style.backgroundColor = '#fef3c7';
+        travaFinalEl.style.border = '1px solid #f59e0b';
+        travaFinalEl.style.borderRadius = '7px';
+        travaFinalEl.style.padding = '6px 8px';
+      }
+
       const feedbackEl = document.createElement('div');
       feedbackEl.id = 'mano-float-feedback';
       feedbackEl.hidden = true;
@@ -1363,10 +1517,13 @@
         rodapeEl.style.color = '#64748b';
       }
 
+      corpo.appendChild(stepperEl);
       corpo.appendChild(resumoEl);
       corpo.appendChild(bairroStatusEl);
       corpo.appendChild(examesEl);
       corpo.appendChild(acoesRow);
+      corpo.appendChild(btnAvancar);
+      corpo.appendChild(travaFinalEl);
       corpo.appendChild(feedbackEl);
       corpo.appendChild(rodapeEl);
 
@@ -1406,6 +1563,20 @@
             if (feedbackEl.style) feedbackEl.style.color = '#b91c1c';
             const av = res && res.avisos && res.avisos.length > 0 ? res.avisos.join('; ') : 'Nenhum campo encontrado nesta tela.';
             feedbackEl.textContent = `⚠️ ${av}`;
+          }
+        });
+      }
+
+      if (typeof btnAvancar.addEventListener === 'function') {
+        btnAvancar.addEventListener('click', () => {
+          const resAv = avancarFaseIntermediariaSisreg();
+          feedbackEl.hidden = false;
+          if (resAv && resAv.ok) {
+            if (feedbackEl.style) feedbackEl.style.color = '#1d4ed8';
+            feedbackEl.textContent = `➡️ Avançando (${resAv.acao || 'Continuar'})...`;
+          } else {
+            if (feedbackEl.style) feedbackEl.style.color = '#b91c1c';
+            feedbackEl.textContent = `⚠️ ${resAv?.motivo || 'Não foi possível passar de fase.'}`;
           }
         });
       }
@@ -1461,11 +1632,25 @@
 
     const corpoEl = typeof document.getElementById === 'function' ? document.getElementById('mano-float-body') : null;
     const minEl = typeof document.getElementById === 'function' ? document.getElementById('mano-float-min') : null;
+    const stepperNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-stepper') : null;
     const resumoNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-resumo') : null;
     const bairroNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-bairro-status') : null;
     const examesNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-exames') : null;
     const btnFillNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-btn-preencher') : null;
     const btnClrNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-btn-limpar') : null;
+    const btnAvNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-btn-avancar') : null;
+    const travaFinalNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-trava-final') : null;
+
+    if (stepperNode) {
+      const mapasEtapas = {
+        cadweb_busca: 'Etapa 1/5 · Busca CADWEB',
+        cadweb_confirmacao: 'Etapa 2/5 · Conferir Bairro',
+        marcar_passo1: 'Etapa 3/5 · Solicitação Passo 1',
+        marcar_procedimentos: 'Etapa 4/5 · Exames Passo 2',
+        marcar_final: 'Etapa 5/5 · Formulário Final 🔒'
+      };
+      stepperNode.textContent = mapasEtapas[telaAtual] || 'Mano SISREG';
+    }
 
     if (corpoEl) corpoEl.hidden = Boolean(st.minimizado);
     if (minEl) minEl.textContent = st.minimizado ? '⬜' : '—';
@@ -1482,9 +1667,11 @@
       }
     }
 
+    let statusBairroAtual = null;
     if (bairroNode) {
       if (telaAtual === 'cadweb_confirmacao') {
         const vb = aplicarSinalizacaoBairroCadweb();
+        statusBairroAtual = vb ? vb.status : null;
         bairroNode.hidden = false;
         if (vb && vb.status === 'permitido') {
           bairroNode.textContent = `✅ Bairro correto (${vb.bairroPermitido}) — Área da USF`;
@@ -1548,6 +1735,30 @@
       }
     }
 
+    if (btnAvNode) {
+      if (telaAtual === 'marcar_final' || !TELAS_AVANCO_PERMITIDO.has(telaAtual)) {
+        btnAvNode.hidden = true;
+        btnAvNode.disabled = true;
+      } else {
+        btnAvNode.hidden = false;
+        const bairroBloq = telaAtual === 'cadweb_confirmacao' &&
+          (statusBairroAtual === 'fora_area' || statusBairroAtual === 'vazio');
+        btnAvNode.disabled = bairroBloq;
+        if (btnAvNode.style) btnAvNode.style.opacity = bairroBloq ? '0.48' : '1';
+        const rotulosAv = {
+          cadweb_busca: '➡️ Pesquisar no SISREG',
+          cadweb_confirmacao: bairroBloq ? '⛔ Bairro fora da área' : '➡️ Continuar (Bairro OK)',
+          marcar_passo1: '➡️ Passar para Exames',
+          marcar_procedimentos: '➡️ Passar para Final'
+        };
+        btnAvNode.textContent = rotulosAv[telaAtual] || '➡️ Passar de Fase';
+      }
+    }
+
+    if (travaFinalNode) {
+      travaFinalNode.hidden = telaAtual !== 'marcar_final';
+    }
+
     return box;
   }
 
@@ -1556,6 +1767,7 @@
   window.__manoPreencherTelaSisreg = preencherTelaSisreg;
   window.__manoVerificarBairroSisreg = aplicarSinalizacaoBairroCadweb;
   window.__manoMontarPainelFlutuante = montarOuAtualizarPainelFlutuanteSisreg;
+  window.__manoAvancarFaseSisreg = avancarFaseIntermediariaSisreg;
 
   try {
     if (detectarTelaSisreg() === 'cadweb_confirmacao') {
@@ -1596,6 +1808,8 @@
         sendResponse(window.__manoColetarDiagnosticoSisreg());
       } else if (msg && msg.type === 'MANO_PREENCHER_TELA') {
         sendResponse(window.__manoPreencherTelaSisreg(msg.payload));
+      } else if (msg && msg.type === 'MANO_AVANCAR_FASE') {
+        sendResponse(window.__manoAvancarFaseSisreg());
       }
       return false;
     });

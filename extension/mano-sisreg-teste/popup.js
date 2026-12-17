@@ -3,6 +3,7 @@
 // do SISREG III e preenche visivelmente apenas os campos da tela aberta, sem clicar em nada.
 const SISREG_ORIGIN_PREFIX = 'https://sisregiii.saude.gov.br/';
 const TELAS_PREENCHIVEIS = new Set(['cadweb_busca', 'marcar_passo1', 'marcar_procedimentos', 'marcar_final']);
+const TELAS_AVANCO_PERMITIDO = new Set(['cadweb_busca', 'cadweb_confirmacao', 'marcar_passo1', 'marcar_procedimentos']);
 const ROTULOS_TELA = {
   login: '🔐 Tela de Login (preenchimento manual obrigatório)',
   moldura_sisreg: '🧭 SISREG conectado (entre em Marcação / Cadastro para preencher)',
@@ -20,6 +21,7 @@ let _ultimoDiagnostico = null;
 let _tabIdAtual = null;
 let _payloadAtivo = null;
 let _telaPrincipal = null;
+let _statusBairroAtual = null;
 
 function definirFeedback(texto, isErro = false) {
   const el = document.getElementById('feedback');
@@ -49,11 +51,39 @@ function atualizarBoxPasso2() {
 
 function atualizarBotaoPreencher() {
   const btn = document.getElementById('btn-preencher');
-  if (!btn) return;
-  const txtPasso2 = String(document.getElementById('popup-exames-passo2')?.value || '').trim();
-  const temPasso2 = _telaPrincipal === 'marcar_procedimentos' && Boolean(txtPasso2 || _payloadAtivo?.procedimento_nome);
-  const pode = Boolean(_tabIdAtual && TELAS_PREENCHIVEIS.has(_telaPrincipal) && (_payloadAtivo || temPasso2));
-  btn.disabled = !pode;
+  if (btn) {
+    const txtPasso2 = String(document.getElementById('popup-exames-passo2')?.value || '').trim();
+    const temPasso2 = _telaPrincipal === 'marcar_procedimentos' && Boolean(txtPasso2 || _payloadAtivo?.procedimento_nome);
+    const pode = Boolean(_tabIdAtual && TELAS_PREENCHIVEIS.has(_telaPrincipal) && (_payloadAtivo || temPasso2));
+    btn.disabled = !pode;
+  }
+  atualizarBotaoAvancar();
+}
+
+function atualizarBotaoAvancar() {
+  const btnAv = document.getElementById('btn-avancar');
+  const travaEl = document.getElementById('popup-trava-final');
+  const ehFinal = _telaPrincipal === 'marcar_final' || _telaPrincipal === 'marcar_resumo';
+  if (travaEl) {
+    travaEl.hidden = !ehFinal;
+  }
+  if (!btnAv) return;
+  if (!_tabIdAtual || !TELAS_AVANCO_PERMITIDO.has(_telaPrincipal)) {
+    btnAv.hidden = true;
+    btnAv.disabled = true;
+    return;
+  }
+  btnAv.hidden = false;
+  const bairroBloqueado = _telaPrincipal === 'cadweb_confirmacao' &&
+    (_statusBairroAtual === 'fora_area' || _statusBairroAtual === 'vazio');
+  btnAv.disabled = bairroBloqueado;
+  const rotulos = {
+    cadweb_busca: '➡️ Pesquisar no SISREG',
+    cadweb_confirmacao: bairroBloqueado ? '⛔ Bairro fora da área (bloqueado)' : '➡️ Passar de Fase (Continuar)',
+    marcar_passo1: '➡️ Passar para Exames',
+    marcar_procedimentos: '➡️ Passar para Formulário Final'
+  };
+  btnAv.textContent = rotulos[_telaPrincipal] || '➡️ Passar de Fase';
 }
 
 async function lerPayloadFallbackPopup() {
@@ -162,6 +192,7 @@ async function inspecionarTabSisreg() {
   _ultimoDiagnostico = null;
   _tabIdAtual = null;
   _telaPrincipal = null;
+  _statusBairroAtual = null;
   atualizarBotaoPreencher();
 
   try {
@@ -218,13 +249,17 @@ async function inspecionarTabSisreg() {
     _telaPrincipal = escolherTelaPrincipal(frames);
     _ultimoDiagnostico = {
       extensao: 'mano-sisreg',
-      versao: '1.1.0',
+      versao: '1.2.0',
       coletadoEm: new Date().toISOString(),
       telaPrincipal: _telaPrincipal,
       totalFrames: frames.length,
       frames
     };
     if (btnCopiar) btnCopiar.disabled = false;
+
+    const fPrincipalBairro = frames.find(f => f.frameName === 'f_principal') ||
+      frames.find(f => f.telaDetectada === 'cadweb_confirmacao');
+    _statusBairroAtual = fPrincipalBairro?.verificacaoBairro?.status || null;
 
     atualizarBoxPasso2();
     const rotulo = ROTULOS_TELA[_telaPrincipal] || _telaPrincipal;
@@ -317,6 +352,36 @@ async function executarPreenchimentoTela() {
   }
 }
 
+async function executarAvancoFase() {
+  if (!_tabIdAtual || !TELAS_AVANCO_PERMITIDO.has(_telaPrincipal)) {
+    definirFeedback('🔒 A última fase é bloqueada: confira e finalize manualmente no SISREG.', true);
+    return;
+  }
+  definirFeedback('Avançando fase...');
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId: _tabIdAtual, allFrames: true },
+      files: ['content.js']
+    });
+    const execResults = await chrome.scripting.executeScript({
+      target: { tabId: _tabIdAtual, allFrames: true },
+      func: () => (typeof window.__manoAvancarFaseSisreg === 'function'
+        ? window.__manoAvancarFaseSisreg()
+        : null)
+    });
+    const resultados = (execResults || []).map(r => r && r.result).filter(Boolean);
+    const sucesso = resultados.find(r => r.ok);
+    if (sucesso) {
+      definirFeedback(`➡️ Fase avançada (${sucesso.acao || 'Continuar'}). Aguarde carregar a próxima tela.`);
+      return;
+    }
+    const bloq = resultados.find(r => r.motivo);
+    definirFeedback(`⚠️ ${bloq ? bloq.motivo : 'Não foi possível avançar nesta tela.'}`, true);
+  } catch (err) {
+    definirFeedback(`Falha ao passar de fase: ${err?.message || 'erro desconhecido'}`, true);
+  }
+}
+
 async function limparMemoriaExtensao() {
   chrome.runtime.sendMessage({ type: 'MANO_BG_CLEAR_PAYLOAD' }, async () => {
     if (chrome.runtime.lastError) {
@@ -341,6 +406,7 @@ async function copiarDiagnostico() {
 
 document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('btn-preencher')?.addEventListener('click', executarPreenchimentoTela);
+  document.getElementById('btn-avancar')?.addEventListener('click', executarAvancoFase);
   document.getElementById('btn-testar')?.addEventListener('click', async () => {
     await carregarPayloadMemoria();
     await inspecionarTabSisreg();

@@ -10,6 +10,8 @@
   let _extVersao = null;
   let _extReqSeq = 0;
   let _lendoIa = false;
+  let _filtroTexto = '';
+  let _filtroStatus = 'todos';
   let _autoSelecaoPendente = (() => {
     try {
       const p = new URLSearchParams(window.location.search).get('patient_id');
@@ -122,21 +124,36 @@
     const box = el('mano-lista');
     const badge = el('mano-total-badge');
     if (!box) return;
-    if (badge) badge.textContent = String(_atendimentos.length);
+    const termo = String(_filtroTexto || '').trim().toLowerCase();
+    const filtrados = _atendimentos.filter(item => {
+      const st = String(item.mano_status || 'pendente').toLowerCase();
+      if (_filtroStatus === 'pendente' && st === 'concluido') return false;
+      if (_filtroStatus === 'concluido' && st !== 'concluido') return false;
+      if (!termo) return true;
+      const nome = String(item.fila_nome || item.paciente_nome_ocr || '').toLowerCase();
+      const cns = String(item.paciente_cns || item.campos_json?.nu_cns || '').toLowerCase();
+      return nome.includes(termo) || cns.includes(termo) || String(item.patient_id).includes(termo);
+    });
+    if (badge) badge.textContent = filtrados.length === _atendimentos.length ? String(_atendimentos.length) : `${filtrados.length}/${_atendimentos.length}`;
     box.innerHTML = '';
 
-    if (_atendimentos.length === 0) {
+    if (filtrados.length === 0) {
       const p = document.createElement('p');
       p.className = 'muted';
-      p.textContent = 'Nenhum encaminhamento recente encontrado nos últimos 7 dias.';
+      p.textContent = _atendimentos.length === 0
+        ? 'Nenhum encaminhamento recente encontrado nos últimos 7 dias.'
+        : 'Nenhum atendimento corresponde ao filtro atual.';
       box.appendChild(p);
       return;
     }
 
-    for (const item of _atendimentos) {
+    for (const item of filtrados) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `mano-item${_selecionado && Number(_selecionado.patient_id) === Number(item.patient_id) ? ' active' : ''}`;
+      const statusCls = item.mano_status === 'concluido'
+        ? 'status-concluido'
+        : (item.mano_status === 'em_revisao' ? 'status-revisao' : 'status-pendente');
+      btn.className = `mano-item ${statusCls}${_selecionado && Number(_selecionado.patient_id) === Number(item.patient_id) ? ' active' : ''}`;
 
       const titulo = document.createElement('div');
       titulo.className = 'mano-item-title';
@@ -379,7 +396,22 @@
     });
     el('btn-zoom-in')?.addEventListener('click', () => { _zoom = Math.min(3, _zoom + 0.25); aplicarTransformViewer(); });
     el('btn-zoom-out')?.addEventListener('click', () => { _zoom = Math.max(0.5, _zoom - 0.25); aplicarTransformViewer(); });
+    el('btn-zoom-reset')?.addEventListener('click', () => { _zoom = 1; _rot = 0; aplicarTransformViewer(); });
     el('btn-rotate')?.addEventListener('click', () => { _rot = (_rot + 90) % 360; aplicarTransformViewer(); });
+
+    el('mano-busca')?.addEventListener('input', ev => {
+      _filtroTexto = String(ev.target?.value || '');
+      renderLista();
+    });
+    el('mano-filtros-status')?.addEventListener('click', ev => {
+      const btn = ev.target?.closest?.('.mano-filter-chip');
+      if (!btn) return;
+      _filtroStatus = btn.getAttribute('data-filtro') || 'todos';
+      document.querySelectorAll('#mano-filtros-status .mano-filter-chip').forEach(b => {
+        b.classList.toggle('active', b === btn);
+      });
+      renderLista();
+    });
 
     el('btn-ler-ia-mano')?.addEventListener('click', async () => {
       if (!_selecionado || _lendoIa) return;

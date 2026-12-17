@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão Mano SISREG III v1.1.0 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
+test('Extensão Mano SISREG III v1.2.0 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e trava estrita na última fase', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.1.0');
+  assert.equal(manifest.version, '1.2.0');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.background?.service_worker, 'background.js');
 
@@ -50,7 +50,16 @@ test('Extensão Mano SISREG III v1.1.0 (Manifest V3): permissões mínimas, esco
   for (const jsName of ['content.js', 'popup.js', 'background.js', 'mano-bridge.js']) {
     const code = fs.readFileSync(path.join(EXT_DIR, jsName), 'utf8');
     new vm.Script(code, { filename: jsName });
-    assert.equal(code.includes('.click('), false, `${jsName} não pode clicar em elementos`);
+    if (jsName === 'content.js') {
+      const clickMatches = code.match(/\.click\s*\(/g) || [];
+      assert.equal(clickMatches.length, 1, 'content.js só pode ter 1 .click() dentro de avancarFaseIntermediariaSisreg');
+      const idxFn = code.indexOf('function avancarFaseIntermediariaSisreg()');
+      assert.ok(idxFn > 0);
+      const idxClick = code.indexOf('.click(');
+      assert.ok(idxClick > idxFn && idxClick < idxFn + 1500, '.click() deve estar isolado em avancarFaseIntermediariaSisreg');
+    } else {
+      assert.equal(code.includes('.click('), false, `${jsName} não pode clicar em elementos`);
+    }
     assert.equal(code.includes('.submit('), false, `${jsName} não pode submeter formulários`);
     assert.equal(/\bfetch\s*\(/.test(code), false, `${jsName} não pode fazer requisições externas`);
     assert.equal(code.includes('XMLHttpRequest'), false, `${jsName} não pode usar XMLHttpRequest`);
@@ -72,6 +81,8 @@ test('Extensão Mano SISREG III v1.1.0 (Manifest V3): permissões mínimas, esco
   assert.equal(html.includes('passo2-exames-box'), true);
   assert.equal(html.includes('popup-exames-passo2'), true);
   assert.equal(html.includes('btn-preencher'), true);
+  assert.equal(html.includes('btn-avancar'), true);
+  assert.equal(html.includes('popup-trava-final'), true);
   assert.equal(html.includes('btn-limpar-memoria'), true);
   assert.equal(html.includes('btn-testar'), true);
   assert.equal(html.includes('btn-copiar'), true);
@@ -654,10 +665,10 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(okRes.attrs['data-mano-ext-version'], '1.1.0');
+  assert.equal(okRes.attrs['data-mano-ext-version'], '1.2.0');
   assert.equal(okRes.posted.length, 1);
   assert.equal(okRes.posted[0].msg.type, 'MANO_EXT_READY');
-  assert.equal(okRes.posted[0].msg.version, '1.1.0');
+  assert.equal(okRes.posted[0].msg.version, '1.2.0');
 
   // 1b) Também conecta na raiz '/' (Prévia Regulação) no domínio oficial
   const raizRes = await executarBridge({
@@ -672,7 +683,7 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.1.0');
+  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.2.0');
   assert.equal(raizRes.posted.length, 1);
   assert.equal(raizRes.posted[0].msg.type, 'MANO_EXT_READY');
   assert.equal(raizRes.posted[0].msg.temDados, true);
@@ -1056,4 +1067,231 @@ test('content.js (v1.1.0): painel flutuante suspenso monta nas telas preenchíve
   const bairroFloat = cadwebRes.doc.getElementById('mano-float-bairro-status');
   assert.equal(bairroFloat.hidden, false);
   assert.match(bairroFloat.textContent, /Areias/i);
+});
+
+test('content.js (v1.2.0): botão Passar de Fase avança nas 4 telas intermediárias e BLOQUEIA estritamente a última fase (marcar_final), login e bairro fora da área', () => {
+  const code = fs.readFileSync(path.join(EXT_DIR, 'content.js'), 'utf8');
+
+  function rodarTelaAvanco({ pathname, elements = {}, all = {} }) {
+    const byId = new Map();
+    const bodyChildren = [];
+    function makeNode(tag) {
+      const listeners = {};
+      return {
+        tagName: String(tag || 'DIV').toUpperCase(),
+        id: '',
+        value: '',
+        textContent: '',
+        hidden: false,
+        disabled: false,
+        style: {},
+        children: [],
+        _listeners: listeners,
+        setAttribute() {},
+        getAttribute(k) { return k === 'id' ? this.id : null; },
+        addEventListener(ev, fn) {
+          if (!listeners[ev]) listeners[ev] = [];
+          listeners[ev].push(fn);
+        },
+        appendChild(ch) {
+          this.children.push(ch);
+          if (ch && ch.id) byId.set(ch.id, ch);
+          return ch;
+        },
+        prepend(ch) {
+          bodyChildren.unshift(ch);
+          if (ch && ch.id) byId.set(ch.id, ch);
+          return ch;
+        },
+        remove() {
+          if (this.id) byId.delete(this.id);
+        }
+      };
+    }
+
+    const doc = {
+      readyState: 'complete',
+      body: {
+        children: bodyChildren,
+        appendChild(ch) {
+          bodyChildren.push(ch);
+          if (ch && ch.id) byId.set(ch.id, ch);
+          return ch;
+        },
+        prepend(ch) {
+          bodyChildren.unshift(ch);
+          if (ch && ch.id) byId.set(ch.id, ch);
+          return ch;
+        }
+      },
+      createElement: makeNode,
+      getElementById(id) { return byId.get(id) || null; },
+      addEventListener() {},
+      querySelector(sel) {
+        for (const p of String(sel).split(',').map(s => s.trim())) {
+          if (elements[p]) return elements[p];
+        }
+        return null;
+      },
+      querySelectorAll(sel) {
+        return all[sel] || [];
+      }
+    };
+
+    const win = {
+      location: { host: 'sisregiii.saude.gov.br', pathname },
+      name: 'f_principal',
+      get top() { return {}; }
+    };
+
+    const ctx = vm.createContext({
+      window: win,
+      document: doc,
+      Set,
+      Array,
+      Boolean,
+      String,
+      Number,
+      Object,
+      Math,
+      RegExp,
+      parseInt,
+      Event: class FakeEvent { constructor(t) { this.type = t; } },
+      chrome: undefined
+    });
+    vm.runInContext(code, ctx);
+    return { win, doc };
+  }
+
+  function makeBtn({ id = null, name = null, value = '', textContent = '' }) {
+    let clicked = 0;
+    return {
+      tagName: 'INPUT',
+      id,
+      value,
+      textContent,
+      disabled: false,
+      style: {},
+      getAttribute(k) {
+        if (k === 'type') return 'button';
+        if (k === 'name') return name;
+        return null;
+      },
+      click() { clicked++; },
+      get clicked() { return clicked; }
+    };
+  }
+
+  // 1) cadweb_busca -> aciona btn_pesquisar
+  const btnPesq = makeBtn({ name: 'btn_pesquisar', value: 'Pesquisar' });
+  const rBusca = rodarTelaAvanco({
+    pathname: '/cgi-bin/cadweb50',
+    elements: {
+      'input[name="nu_cns"]': { tagName: 'INPUT', getAttribute: () => 'nu_cns' },
+      'input[name="btn_pesquisar"]': btnPesq
+    }
+  });
+  const av1 = rBusca.win.__manoAvancarFaseSisreg();
+  assert.equal(av1.ok, true);
+  assert.equal(btnPesq.clicked, 1);
+
+  // 2) cadweb_confirmacao com AREIAS -> aciona btn_continuar
+  const btnContOk = makeBtn({ name: 'btn_continuar', value: 'Continuar' });
+  const tdLblOk = { tagName: 'TD', textContent: 'Bairro:', style: {}, setAttribute() {}, querySelectorAll() { return []; } };
+  const tdValOk = { tagName: 'TD', textContent: 'AREIAS', style: {}, setAttribute() {}, children: [], appendChild(c) { this.children.push(c); } };
+  tdLblOk.nextElementSibling = tdValOk;
+  const rConfOk = rodarTelaAvanco({
+    pathname: '/cgi-bin/cadweb50',
+    elements: { 'input[name="btn_continuar"]': btnContOk },
+    all: { 'td, th, dt, label, b, strong': [tdLblOk, tdValOk] }
+  });
+  const av2 = rConfOk.win.__manoAvancarFaseSisreg();
+  assert.equal(av2.ok, true);
+  assert.equal(btnContOk.clicked, 1);
+
+  // 3) cadweb_confirmacao com IBURA -> BLOQUEIA e NÃO clica em btn_continuar
+  const btnContBad = makeBtn({ name: 'btn_continuar', value: 'Continuar' });
+  const tdLblBad = { tagName: 'TD', textContent: 'Bairro:', style: {}, setAttribute() {}, querySelectorAll() { return []; } };
+  const tdValBad = { tagName: 'TD', textContent: 'IBURA', style: {}, setAttribute() {}, children: [], appendChild(c) { this.children.push(c); } };
+  tdLblBad.nextElementSibling = tdValBad;
+  const rConfBad = rodarTelaAvanco({
+    pathname: '/cgi-bin/cadweb50',
+    elements: { 'input[name="btn_continuar"]': btnContBad },
+    all: { 'td, th, dt, label, b, strong': [tdLblBad, tdValBad] }
+  });
+  const av3 = rConfBad.win.__manoAvancarFaseSisreg();
+  assert.equal(av3.ok, false);
+  assert.equal(av3.bloqueado, true);
+  assert.equal(btnContBad.clicked, 0);
+
+  // 4) marcar_passo1 (botão sem name/id) -> aciona único botão visível não-proibido
+  const btnPasso1 = makeBtn({ value: 'Continuar' });
+  const rPasso1 = rodarTelaAvanco({
+    pathname: '/cgi-bin/marcar',
+    elements: { 'select[name="pa"]': { tagName: 'SELECT', getAttribute: () => 'pa' } },
+    all: { 'input[type="button"], button, input[type="submit"]': [btnPasso1] }
+  });
+  const av4 = rPasso1.win.__manoAvancarFaseSisreg();
+  assert.equal(av4.ok, true);
+  assert.equal(btnPasso1.clicked, 1);
+
+  // 5) marcar_procedimentos (Voltar + Continuar) -> aciona apenas Continuar, nunca Voltar
+  const btnVoltar = makeBtn({ name: 'btnVoltar', value: 'Voltar' });
+  const btnAvProc = makeBtn({ name: 'btnContinuar', value: 'Continuar' });
+  const rProc = rodarTelaAvanco({
+    pathname: '/cgi-bin/marcar',
+    elements: {
+      'input[name="cid10"]': { tagName: 'INPUT', getAttribute: () => 'hidden' },
+      'input[type="checkbox"][name^="pa"]': { tagName: 'INPUT', getAttribute: () => 'checkbox' }
+    },
+    all: {
+      'input[type="button"], button, input[type="submit"]': [btnVoltar, btnAvProc]
+    }
+  });
+  const av5 = rProc.win.__manoAvancarFaseSisreg();
+  assert.equal(av5.ok, true);
+  assert.equal(btnVoltar.clicked, 0);
+  assert.equal(btnAvProc.clicked, 1);
+
+  // 6) marcar_final (última fase) -> BLOQUEIA estritamente, botão Passar oculto/desabilitado e selo de trava visível
+  const btnFinal = makeBtn({ id: 'btn_final_envio', name: 'btn_final_envio', value: 'Enviar Solicitação' });
+  const rFinal = rodarTelaAvanco({
+    pathname: '/cgi-bin/marcar',
+    elements: {
+      'textarea[name="observacao"]': { tagName: 'TEXTAREA', getAttribute: () => 'observacao' },
+      'input[name="dt_desejada"]': { tagName: 'INPUT', getAttribute: () => 'dt_desejada' }
+    },
+    all: { 'input[type="button"], button, input[type="submit"]': [btnFinal] }
+  });
+  assert.equal(rFinal.win.__manoDetectarTelaSisreg(), 'marcar_final');
+  const av6 = rFinal.win.__manoAvancarFaseSisreg();
+  assert.equal(av6.ok, false);
+  assert.equal(av6.bloqueado, true);
+  assert.equal(btnFinal.clicked, 0);
+  assert.equal(rFinal.doc.getElementById('mano-float-btn-avancar').hidden, true);
+  assert.equal(rFinal.doc.getElementById('mano-float-btn-avancar').disabled, true);
+  assert.equal(rFinal.doc.getElementById('mano-float-trava-final').hidden, false);
+
+  // 7) marcar_resumo e login -> BLOQUEIA estritamente
+  const btnSolic = makeBtn({ id: 'btnSolicitar', name: 'btnSolicitar', value: 'Solicitar' });
+  const rResumo = rodarTelaAvanco({
+    pathname: '/cgi-bin/marcar',
+    elements: { 'input#btnSolicitar': btnSolic },
+    all: { 'input[type="button"], button, input[type="submit"]': [btnSolic] }
+  });
+  const av7 = rResumo.win.__manoAvancarFaseSisreg();
+  assert.equal(av7.ok, false);
+  assert.equal(av7.bloqueado, true);
+  assert.equal(btnSolic.clicked, 0);
+
+  const btnEntrar = makeBtn({ name: 'entrar', value: 'Entrar' });
+  const rLogin = rodarTelaAvanco({
+    pathname: '/cgi-bin/index',
+    elements: { 'input#usuario': { tagName: 'INPUT', getAttribute: () => 'usuario' } },
+    all: { 'input[type="button"], button, input[type="submit"]': [btnEntrar] }
+  });
+  const av8 = rLogin.win.__manoAvancarFaseSisreg();
+  assert.equal(av8.ok, false);
+  assert.equal(av8.bloqueado, true);
+  assert.equal(btnEntrar.clicked, 0);
 });

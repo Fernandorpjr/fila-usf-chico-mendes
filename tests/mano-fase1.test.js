@@ -194,6 +194,10 @@ test('Mano Fase 1 (Segurança Admin & Privacidade): bloqueia 401/403 para não-a
   assert.equal(libManoSrc.includes('multer'), false);
   assert.equal(frontHtml.includes('type="file"'), false);
   assert.equal(frontHtml.includes('id="btn-ler-ia-mano"'), true);
+  assert.equal(frontHtml.includes('id="mano-busca"'), true);
+  assert.equal(frontHtml.includes('id="mano-filtros-status"'), true);
+  assert.equal(frontHtml.includes('class="mano-section"'), true);
+  assert.equal(frontHtml.includes('id="btn-zoom-reset"'), true);
   const regSisregSrc = fs.readFileSync(path.join(ROOT, 'public', 'regulacao-sisreg.js'), 'utf8');
   assert.equal(regSisregSrc.includes('enviarPreviaParaExtensaoMano'), true);
   assert.equal(regSisregSrc.includes('isAdminManoPermitido'), true);

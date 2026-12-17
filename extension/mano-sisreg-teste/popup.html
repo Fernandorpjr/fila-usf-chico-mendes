@@ -112,6 +112,20 @@
       color: #fff;
     }
     .btn-write:hover { background: #166534; }
+    .btn-next {
+      background: linear-gradient(135deg, #1d4ed8, #0f4c81);
+      color: #fff;
+    }
+    .btn-next:hover { filter: brightness(1.07); }
+    .trava-final-note {
+      background: #fef3c7;
+      border: 1px solid #f59e0b;
+      color: #78350f;
+      border-radius: 8px;
+      padding: 7px 9px;
+      font-size: 11px;
+      font-weight: 800;
+    }
     .btn-primary {
       background: #0f4c81;
       color: #fff;
@@ -147,7 +161,7 @@
 </head>
 <body>
   <div class="header">
-    <h1>Mano SISREG III · v1.1</h1>
+    <h1>Mano SISREG III · v1.2</h1>
     <p>USF Chico Mendes · Preenchimento Assistido (sem senha)</p>
   </div>
 
@@ -176,11 +190,13 @@
     </div>
 
     <div class="safe-note">
-      🔒 <b>Trava de segurança:</b> usa somente a sua sessão já aberta, nunca pede senha e <b>nunca clica no botão Enviar</b>. Você sempre confere antes de confirmar.
+      🔒 <b>Trava de segurança:</b> usa somente a sua sessão já aberta, nunca pede senha e <b>é proibido na última fase (envio manual obrigatório)</b>.
     </div>
 
     <div class="actions">
       <button id="btn-preencher" class="btn-write" type="button" disabled>✍️ Preencher esta tela do SISREG</button>
+      <button id="btn-avancar" class="btn-next" type="button" hidden disabled>➡️ Passar de Fase</button>
+      <div id="popup-trava-final" class="trava-final-note" hidden>🔒 Última fase: Passar de Fase proibido — confira e envie manualmente no SISREG.</div>
       <div class="row-2">
         <button id="btn-testar" class="btn-primary" type="button">🔄 Atualizar tela</button>
         <button id="btn-copiar" class="btn-secondary" type="button" disabled>📋 Diagnóstico</button>
