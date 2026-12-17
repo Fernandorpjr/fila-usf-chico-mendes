@@ -1616,6 +1616,27 @@ async function toggleAdmin() {
   }
 }
 
+function syncAdminManoMenuButton(ativo) {
+  const existente = document.getElementById('btn-admin-mano');
+  if (!ativo) {
+    if (existente) existente.remove();
+    return;
+  }
+  const pod = document.getElementById('admin-system-pod');
+  if (!pod || existente) return;
+  const link = document.createElement('a');
+  link.id = 'btn-admin-mano';
+  link.href = '/admin/mano';
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.className = 'admin-tb-btn admin-tb-btn--purple admin-strict-only';
+  link.title = 'Área sigilosa de apoio ao SISREG III (Somente Administrador)';
+  link.textContent = '📋 Mano SISREG';
+  const btnReset = pod.querySelector('button[onclick="resetData()"]');
+  if (btnReset) pod.insertBefore(link, btnReset);
+  else pod.appendChild(link);
+}
+
 function updateAdminUI() {
   const btn = document.getElementById('btn-admin');
   if (btn) {
@@ -1633,6 +1654,7 @@ function updateAdminUI() {
   }
   document.body.classList.toggle('admin-active', isAdmin);
   document.body.classList.toggle('manager-active', isGerente);
+  syncAdminManoMenuButton(Boolean(isAdmin));
 
   document.querySelectorAll('.admin-only-tab').forEach(t => {
     t.style.display = isAdmin ? 'inline-flex' : 'none';

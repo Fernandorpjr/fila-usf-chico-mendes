@@ -1420,8 +1420,8 @@ test('Fase 1 (#2 Reset Transacional): POST /api/reset executa em BEGIN/COMMIT co
             target.patients = [];
             return { rows: [] };
           }
-          if (s === 'DELETE FROM receitas_previas') {
-            target.receitas_previas = [];
+          if (s.startsWith('DELETE FROM receitas_previas')) {
+            target.receitas_previas = target.receitas_previas.filter(r => r.eh_encaminhamento && !r.expirado_7d);
             return { rows: [] };
           }
           if (s.startsWith('DELETE FROM call_history WHERE')) {
@@ -1482,6 +1482,7 @@ test('Fase 1 (#2 Reset Transacional): POST /api/reset executa em BEGIN/COMMIT co
     pool: fakePool,
     io: { emit: (ev, data) => emittedEvents.push({ ev, data }) },
     SQL_HOJE_RECIFE_RANGE: sqlHojeRecifeRange,
+    SQL_EH_ENCAMINHAMENTO_PREVIA: require('../lib/receitas').SQL_EH_ENCAMINHAMENTO_PREVIA,
     isValidAdminPass: (senha) => senha === 'admin-ok',
     registrarAuditoriaFila: async (db, _req, payload) => {
       if (typeof db._pushAudit === 'function') db._pushAudit(payload);

@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mano SISREG — Teste v0.2</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 370px;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: #f1f5f9;
+      color: #0f172a;
+    }
+    .header {
+      background: linear-gradient(135deg, #0f4c81, #1d4ed8);
+      color: #fff;
+      padding: 12px 14px;
+    }
+    .header h1 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.2px;
+    }
+    .header p {
+      margin: 3px 0 0;
+      font-size: 11px;
+      opacity: 0.9;
+    }
+    .body {
+      padding: 12px 14px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card {
+      background: #fff;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 12.5px;
+      line-height: 1.45;
+    }
+    .status-ok {
+      background: #ecfdf5;
+      border-color: #6ee7b7;
+      color: #065f46;
+      font-weight: 700;
+    }
+    .status-warn {
+      background: #fffbeb;
+      border-color: #fcd34d;
+      color: #92400e;
+      font-weight: 700;
+    }
+    .status-err {
+      background: #fef2f2;
+      border-color: #fca5a5;
+      color: #991b1b;
+      font-weight: 700;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }
+    .metric {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 6px 8px;
+      font-size: 11.5px;
+    }
+    .metric b {
+      display: block;
+      font-size: 15px;
+      color: #0f4c81;
+    }
+    .safe-note {
+      font-size: 11px;
+      color: #475569;
+      background: #e2e8f0;
+      border-radius: 8px;
+      padding: 7px 9px;
+      line-height: 1.4;
+    }
+    .hint-box {
+      font-size: 11.5px;
+      color: #1e3a8a;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      border-radius: 8px;
+      padding: 8px 10px;
+      display: none;
+    }
+    .actions {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    button {
+      border: 0;
+      border-radius: 8px;
+      padding: 9px 11px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-write {
+      background: #15803d;
+      color: #fff;
+    }
+    .btn-write:hover { background: #166534; }
+    .btn-primary {
+      background: #0f4c81;
+      color: #fff;
+    }
+    .btn-primary:hover { background: #0c3d68; }
+    .btn-secondary {
+      background: #fff;
+      color: #0f4c81;
+      border: 1px solid #93c5fd;
+    }
+    .btn-secondary:hover { background: #eff6ff; }
+    button:disabled {
+      opacity: 0.48;
+      cursor: not-allowed;
+    }
+    .feedback {
+      font-size: 11.5px;
+      color: #047857;
+      font-weight: 700;
+      min-height: 16px;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>Mano SISREG — Teste v0.2</h1>
+    <p>USF Chico Mendes · Diagnóstico + Teste Observação</p>
+  </div>
+
+  <div class="body">
+    <div id="status-box" class="card">Verificando aba atual...</div>
+
+    <div id="metrics-box" class="metrics" style="display:none;">
+      <div class="metric"><b id="m-frames">0</b>Telas/Frames</div>
+      <div class="metric"><b id="m-forms">0</b>Formulários</div>
+      <div class="metric"><b id="m-campos">0</b>Campos visíveis</div>
+      <div class="metric"><b id="m-botoes">0</b>Botões</div>
+    </div>
+
+    <div id="obs-hint" class="hint-box"></div>
+
+    <div class="safe-note">
+      🔒 <b>Trava de segurança:</b> nenhum dado de paciente é lido, nenhuma senha é pedida, e o teste escreve apenas <code>TESTE</code> no campo <b>Observação</b> sem clicar em nenhum botão.
+    </div>
+
+    <div class="actions">
+      <button id="btn-escrever-teste" class="btn-write" type="button" disabled>✍️ Escrever "TESTE" em Observação</button>
+      <button id="btn-testar" class="btn-primary" type="button">🔄 Testar novamente</button>
+      <button id="btn-copiar" class="btn-secondary" type="button" disabled>📋 Copiar diagnóstico técnico (sem dados)</button>
+    </div>
+
+    <div id="copy-feedback" class="feedback"></div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

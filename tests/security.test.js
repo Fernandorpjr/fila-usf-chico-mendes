@@ -240,7 +240,7 @@ test('Cookies and CORS allow only clinic origin, localhost, and same-origin requ
   });
 });
 
-test('limparPreviasExpiradas deletes receitas_previas older than 24h safely', async () => {
+test('limparPreviasExpiradas deletes recipes >24h and encaminhamentos >7d (168h) safely', async () => {
   const queries = [];
   const mockDb = {
     async query(sql, params) {
@@ -250,12 +250,14 @@ test('limparPreviasExpiradas deletes receitas_previas older than 24h safely', as
       return { rows: [], rowCount: 0 };
     }
   };
-  const removed = await limparPreviasExpiradas(mockDb, 24);
+  const removed = await limparPreviasExpiradas(mockDb, 24, 168);
   assert.equal(removed, 4);
   const delCall = queries.find(q => q.sql.startsWith('DELETE FROM receitas_previas'));
   assert.ok(delCall);
-  assert.match(delCall.sql, /COALESCE\(updated_at, created_at\) < \(CURRENT_TIMESTAMP - \(\$1 \|\| ' hours'\)::interval\)/);
-  assert.deepEqual(delCall.params, [24]);
+  assert.match(delCall.sql, /NOT\s*\(/);
+  assert.match(delCall.sql, /\(\$1 \|\| ' hours'\)::interval/);
+  assert.match(delCall.sql, /\(\$2 \|\| ' hours'\)::interval/);
+  assert.deepEqual(delCall.params, [24, 168]);
 });
 
 test('Static security audit verifies secrets and insecure patterns are removed', () => {

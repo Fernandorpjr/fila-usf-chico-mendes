@@ -38,9 +38,11 @@ const {
 const {
   setupReceitas,
   anexarResumoPrevias,
-  salvarPreviaReceita
+  salvarPreviaReceita,
+  SQL_EH_ENCAMINHAMENTO_PREVIA
 } = require('./lib/receitas');
 const { setupSisreg } = require('./lib/sisreg');
+const { setupMano } = require('./lib/mano');
 const { setupMobileScan } = require('./lib/mobile-scan');
 const {
   normalizarPayloadExamesColeta,
@@ -4380,7 +4382,11 @@ app.post('/api/reset', async (req, res) => {
     await client.query('DELETE FROM patients');
     await client.query('SAVEPOINT sp_reset_receitas');
     try {
-      await client.query('DELETE FROM receitas_previas');
+      await client.query(
+        `DELETE FROM receitas_previas
+         WHERE NOT ${SQL_EH_ENCAMINHAMENTO_PREVIA}
+            OR COALESCE(updated_at, created_at) < (CURRENT_TIMESTAMP - INTERVAL '7 days')`
+      );
       await client.query('RELEASE SAVEPOINT sp_reset_receitas');
     } catch (_) {
       await client.query('ROLLBACK TO SAVEPOINT sp_reset_receitas');
@@ -8540,6 +8546,8 @@ app.get('/api/admin/relatorio-prioridade-busca', async (req, res) => {
  * //   // 4. Descartar dados ao final do expediente seguindo a rotina de limpeza diária (/api/reset)
  * // });
  * ============================================================================ */
+
+setupMano(app, pool, { getSessionFromRequest, isValidAdminPass });
 
 // Serve dashboard page
 app.get('/dashboard', (req, res) => {
