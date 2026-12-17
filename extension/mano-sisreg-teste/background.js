@@ -1,8 +1,26 @@
-// Service Worker da Extensão Mano SISREG III (v1.0.0)
+// Service Worker da Extensão Mano SISREG III (v1.0.2)
 // Armazena o payload ativo SOMENTE em memória RAM (chrome.storage.session),
 // com expiração automática de 30 minutos e allowlist estrita de campos.
+const EXT_VERSION = '1.0.2';
 const STORAGE_KEY = 'mano_payload_ativo';
 const PAYLOAD_TTL_MS = 30 * 60 * 1000;
+
+function habilitarAcessoSessao() {
+  try {
+    if (
+      typeof chrome !== 'undefined' &&
+      chrome.storage &&
+      chrome.storage.session &&
+      typeof chrome.storage.session.setAccessLevel === 'function'
+    ) {
+      Promise.resolve(
+        chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_AND_UNTRUSTED_CONTEXTS' })
+      ).catch(() => {});
+    }
+  } catch (_) {}
+}
+
+habilitarAcessoSessao();
 
 function limparStr(v, maxLen) {
   if (v === undefined || v === null) return '';
@@ -101,9 +119,31 @@ async function limparPayloadSessao() {
 globalThis.__manoSanitizarPayload = sanitizarPayloadMano;
 globalThis.__manoCriarResumoPayload = criarResumoPayload;
 
+if (typeof chrome !== 'undefined' && chrome.runtime) {
+  if (chrome.runtime.onInstalled) {
+    chrome.runtime.onInstalled.addListener(() => habilitarAcessoSessao());
+  }
+  if (chrome.runtime.onStartup) {
+    chrome.runtime.onStartup.addListener(() => habilitarAcessoSessao());
+  }
+}
+
 if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg || typeof msg.type !== 'string') return false;
+
+    if (msg.type === 'MANO_BG_PING') {
+      habilitarAcessoSessao();
+      lerPayloadSessao()
+        .then(payload => sendResponse({
+          ok: true,
+          version: EXT_VERSION,
+          temDados: Boolean(payload),
+          resumo: criarResumoPayload(payload)
+        }))
+        .catch(() => sendResponse({ ok: true, version: EXT_VERSION, temDados: false, resumo: null }));
+      return true;
+    }
 
     if (msg.type === 'MANO_BG_SET_PAYLOAD') {
       salvarPayloadSessao(msg.payload)

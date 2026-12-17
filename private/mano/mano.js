@@ -10,17 +10,17 @@
   let _extReqSeq = 0;
   const _extPending = new Map();
 
-  function atualizarSeloExtensao(conectada, versao, temDados) {
+  function atualizarSeloExtensao(conectada, versao, temDados, extraAviso = '') {
     _extensaoConectada = Boolean(conectada);
     if (versao) _extVersao = versao;
     const pill = el('mano-ext-pill');
     if (pill) {
       if (_extensaoConectada) {
         pill.className = 'mano-pill mano-pill-ok';
-        pill.textContent = `✅ Extensão conectada (v${_extVersao || '1.0.0'})`;
+        pill.textContent = `✅ Extensão conectada (v${_extVersao || '1.0.2'})`;
       } else {
         pill.className = 'mano-pill mano-pill-warn';
-        pill.textContent = '⚠️ Extensão não detectada';
+        pill.textContent = extraAviso || '⚠️ Extensão não detectada';
       }
     }
     const btnLimpar = el('btn-limpar-extensao');
@@ -277,28 +277,31 @@
 
   async function verificarConexaoExtensao() {
     const attrVer = document.documentElement?.getAttribute('data-mano-ext-version');
-    if (attrVer && !_extensaoConectada) {
-      atualizarSeloExtensao(true, attrVer, false);
-    }
-    const ping = await enviarMensagemExtensao('MANO_EXT_PING', null, 1500);
+    const ping = await enviarMensagemExtensao('MANO_EXT_PING', null, 1800);
     if (ping && ping.ok) {
-      atualizarSeloExtensao(true, ping.version || attrVer || '1.0.1', Boolean(ping.temDados));
-      return true;
+      atualizarSeloExtensao(true, ping.version || attrVer || '1.0.2', Boolean(ping.temDados));
+      return { ok: true };
     }
-    if (!attrVer && !_extensaoConectada) {
-      atualizarSeloExtensao(false, null, false);
+    if (ping && ping.serviceWorkerOff) {
+      atualizarSeloExtensao(false, null, false, '⚠️ Reinstale a extensão (Remover → Carregar)');
+      definirFeedback(ping.error, true);
+      return { ok: false, serviceWorkerOff: true, error: ping.error };
     }
-    return Boolean(attrVer || _extensaoConectada);
+    atualizarSeloExtensao(false, null, false);
+    return {
+      ok: false,
+      error: ping?.error || '⚠️ Extensão ainda não detectada. Recarregue em chrome://extensions e clique no ícone do Mano nesta aba.'
+    };
   }
 
   document.addEventListener('DOMContentLoaded', () => {
     el('btn-atualizar-lista')?.addEventListener('click', carregarTudo);
     el('mano-ext-pill')?.addEventListener('click', async () => {
-      const ok = await verificarConexaoExtensao();
-      if (ok) {
+      const res = await verificarConexaoExtensao();
+      if (res && res.ok) {
         definirFeedback('✅ Extensão Mano conectada.');
       } else {
-        definirFeedback('⚠️ Extensão ainda não detectada. Recarregue em chrome://extensions e clique no ícone do Mano nesta aba.', true);
+        definirFeedback(res?.error || '⚠️ Extensão não detectada.', true);
       }
     });
     el('btn-zoom-in')?.addEventListener('click', () => { _zoom = Math.min(3, _zoom + 0.25); aplicarTransformViewer(); });
@@ -341,12 +344,15 @@
         ...campos
       });
       if (respExt && respExt.ok) {
-        atualizarSeloExtensao(true, _extVersao || '1.0.0', true);
+        atualizarSeloExtensao(true, respExt.version || _extVersao || '1.0.2', true);
         definirFeedback('✅ Dados enviados para a memória da Extensão! Vá na aba do SISREG III e clique no ícone do Mano para preencher.');
+      } else if (respExt && respExt.serviceWorkerOff) {
+        atualizarSeloExtensao(false, _extVersao, false, '⚠️ Reinstale a extensão (Remover → Carregar)');
+        definirFeedback(respExt.error, true);
       } else {
         atualizarSeloExtensao(false, _extVersao, false);
         definirFeedback(
-          respExt?.error || '⚠️ Extensão não detectada. Abra chrome://extensions, recarregue o Mano SISREG e atualize esta página.',
+          respExt?.error || '⚠️ Extensão não detectada. Abra chrome://extensions, remova e carregue novamente a pasta extension/mano-sisreg-teste e atualize esta página.',
           true
         );
       }

@@ -1,7 +1,11 @@
-// Ponte segura entre a página /admin/mano e o Service Worker da extensão (v1.0.1).
+// Ponte segura entre a página /admin/mano e o Service Worker da extensão (v1.0.2).
 // Aceita mensagens exclusivamente da mesma origem e do próprio projeto FILA.
 (function () {
-  const EXT_VERSION = '1.0.1';
+  const EXT_VERSION = '1.0.2';
+  const STORAGE_KEY = 'mano_payload_ativo';
+  const PAYLOAD_TTL_MS = 30 * 60 * 1000;
+  const MSG_REINSTALAR =
+    'O serviço em segundo plano da extensão não iniciou no Chrome. Abra chrome://extensions, clique em REMOVER no Mano SISREG III, clique em "Carregar sem compactação" apontando para extension/mano-sisreg-teste e depois dê F5 nesta página.';
 
   function isHostPermitidoMano(hostname) {
     const h = String(hostname || '').toLowerCase();
@@ -24,6 +28,48 @@
     document.documentElement.setAttribute('data-mano-ext-version', EXT_VERSION);
   }
 
+  function limparStr(v, maxLen) {
+    if (v === undefined || v === null) return '';
+    return String(v).trim().slice(0, maxLen);
+  }
+
+  function sanitizarPayloadFallback(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const now = Date.now();
+    const patientIdNum = Number(raw.patient_id);
+    const patient_id = Number.isInteger(patientIdNum) && patientIdNum > 0 ? patientIdNum : null;
+    const sanitizado = {
+      patient_id,
+      nu_cns: limparStr(raw.nu_cns, 25),
+      nome_paciente: limparStr(raw.nome_paciente, 180),
+      nome_mae: limparStr(raw.nome_mae, 180),
+      dt_nascimento: limparStr(raw.dt_nascimento, 15),
+      ret: Boolean(raw.ret === true || raw.ret === 'true' || raw.ret === 1 || raw.ret === '1'),
+      cid10: limparStr(raw.cid10, 20),
+      nomeprofsol: limparStr(raw.nomeprofsol, 150),
+      crm: limparStr(raw.crm, 40),
+      dt_desejada: limparStr(raw.dt_desejada, 20),
+      carater: limparStr(raw.carater, 40),
+      observacao: limparStr(raw.observacao, 2000),
+      enviado_em: now,
+      expira_em: now + PAYLOAD_TTL_MS
+    };
+    const temDado = Boolean(sanitizado.nu_cns || sanitizado.nome_paciente || sanitizado.cid10 || sanitizado.observacao);
+    return temDado ? sanitizado : null;
+  }
+
+  function criarResumo(payload) {
+    if (!payload) return null;
+    return {
+      patient_id: payload.patient_id || null,
+      nome_paciente: payload.nome_paciente || '',
+      nu_cns: payload.nu_cns || '',
+      cid10: payload.cid10 || '',
+      enviado_em: payload.enviado_em,
+      expira_em: payload.expira_em
+    };
+  }
+
   function emitirReady(temDados = false, resumo = null) {
     window.postMessage(
       {
@@ -37,28 +83,107 @@
     );
   }
 
-  function responderErro(requestId, error) {
+  function postarResultado(payloadObj) {
     window.postMessage(
       {
         source: 'MANO_EXT_BRIDGE',
         type: 'MANO_EXT_RESULT',
-        requestId: requestId || null,
-        ok: false,
-        error: String(error || 'Erro ao comunicar com a extensão.')
+        version: EXT_VERSION,
+        ...payloadObj
       },
       window.location.origin
     );
   }
 
-  function consultarStatusInicial() {
-    if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) return;
-    chrome.runtime.sendMessage({ type: 'MANO_BG_GET_PAYLOAD' }, resp => {
-      if (chrome.runtime.lastError) {
-        emitirReady(false, null);
+  function enviarUmaVezRuntime(msg) {
+    return new Promise(resolve => {
+      if (typeof chrome === 'undefined' || !chrome.runtime || typeof chrome.runtime.sendMessage !== 'function') {
+        resolve({ ok: false, noRuntime: true, error: MSG_REINSTALAR });
         return;
       }
-      emitirReady(Boolean(resp && resp.payload), resp ? resp.resumo : null);
+      try {
+        chrome.runtime.sendMessage(msg, resp => {
+          const lastErr = chrome.runtime.lastError ? chrome.runtime.lastError.message : '';
+          if (lastErr) {
+            resolve({ ok: false, lastError: lastErr });
+            return;
+          }
+          resolve(resp || { ok: false, error: 'Resposta vazia do serviço da extensão.' });
+        });
+      } catch (err) {
+        resolve({ ok: false, lastError: err?.message || 'Exceção ao enviar mensagem.' });
+      }
     });
+  }
+
+  async function tentarFallbackSession(msg) {
+    try {
+      const store = typeof chrome !== 'undefined' && chrome.storage ? chrome.storage.session : null;
+      if (!store || typeof store.get !== 'function' || typeof store.set !== 'function') {
+        return null;
+      }
+      if (msg.type === 'MANO_BG_GET_PAYLOAD' || msg.type === 'MANO_BG_PING') {
+        const res = await store.get(STORAGE_KEY);
+        const atual = res ? res[STORAGE_KEY] : null;
+        if (atual && (!atual.expira_em || Date.now() > Number(atual.expira_em))) {
+          await store.remove(STORAGE_KEY).catch(() => {});
+          return { ok: true, version: EXT_VERSION, payload: null, temDados: false, resumo: null };
+        }
+        return {
+          ok: true,
+          version: EXT_VERSION,
+          payload: atual || null,
+          temDados: Boolean(atual),
+          resumo: criarResumo(atual)
+        };
+      }
+      if (msg.type === 'MANO_BG_SET_PAYLOAD') {
+        const limpo = sanitizarPayloadFallback(msg.payload);
+        if (!limpo) {
+          return { ok: false, error: 'Preencha ao menos CNS, Nome, CID-10 ou Observação antes de enviar para a extensão.' };
+        }
+        await store.set({ [STORAGE_KEY]: limpo });
+        return { ok: true, temDados: true, resumo: criarResumo(limpo) };
+      }
+      if (msg.type === 'MANO_BG_CLEAR_PAYLOAD') {
+        await store.remove(STORAGE_KEY);
+        return { ok: true, temDados: false };
+      }
+    } catch (_) {
+      return null;
+    }
+    return null;
+  }
+
+  async function enviarParaBackgroundComRetry(msg) {
+    let resp = await enviarUmaVezRuntime(msg);
+    const errTxt = String(resp && resp.lastError ? resp.lastError : '');
+    const ehFalhaConexao = /receiving end does not exist|could not establish connection|context invalidated/i.test(errTxt);
+
+    if (ehFalhaConexao) {
+      await new Promise(r => setTimeout(r, 250));
+      resp = await enviarUmaVezRuntime(msg);
+    }
+
+    if (resp && !resp.lastError && !resp.noRuntime) {
+      return resp;
+    }
+
+    const fb = await tentarFallbackSession(msg);
+    if (fb) return fb;
+
+    return {
+      ok: false,
+      serviceWorkerOff: true,
+      error: MSG_REINSTALAR
+    };
+  }
+
+  async function consultarStatusInicial() {
+    const resp = await enviarParaBackgroundComRetry({ type: 'MANO_BG_GET_PAYLOAD' });
+    if (resp && resp.ok) {
+      emitirReady(Boolean(resp.payload || resp.temDados), resp.resumo || null);
+    }
   }
 
   if (!window.__manoBridgeListenerAtivo) {
@@ -71,92 +196,51 @@
       const requestId = msg.requestId || null;
 
       if (msg.type === 'MANO_EXT_PING') {
-        if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) {
-          responderErro(requestId, 'Extensão indisponível neste contexto.');
-          return;
-        }
-        chrome.runtime.sendMessage({ type: 'MANO_BG_GET_PAYLOAD' }, resp => {
-          if (chrome.runtime.lastError) {
-            emitirReady(false, null);
-            window.postMessage(
-              {
-                source: 'MANO_EXT_BRIDGE',
-                type: 'MANO_EXT_RESULT',
-                requestId,
-                ok: true,
-                version: EXT_VERSION,
-                temDados: false,
-                resumo: null
-              },
-              window.location.origin
-            );
-            return;
-          }
-          const temDados = Boolean(resp && resp.payload);
-          const resumo = resp ? resp.resumo : null;
-          emitirReady(temDados, resumo);
-          window.postMessage(
-            {
-              source: 'MANO_EXT_BRIDGE',
-              type: 'MANO_EXT_RESULT',
+        void enviarParaBackgroundComRetry({ type: 'MANO_BG_GET_PAYLOAD' }).then(resp => {
+          if (resp && resp.ok) {
+            const temDados = Boolean(resp.payload || resp.temDados);
+            const resumo = resp.resumo || null;
+            emitirReady(temDados, resumo);
+            postarResultado({ requestId, ok: true, temDados, resumo });
+          } else {
+            postarResultado({
               requestId,
-              ok: true,
-              version: EXT_VERSION,
-              temDados,
-              resumo
-            },
-            window.location.origin
-          );
+              ok: false,
+              serviceWorkerOff: Boolean(resp && resp.serviceWorkerOff),
+              error: (resp && resp.error) || MSG_REINSTALAR
+            });
+          }
         });
         return;
       }
 
       if (msg.type === 'MANO_EXT_ENVIAR_PAYLOAD') {
-        chrome.runtime.sendMessage({ type: 'MANO_BG_SET_PAYLOAD', payload: msg.payload }, resp => {
-          if (chrome.runtime.lastError) {
-            responderErro(requestId, chrome.runtime.lastError.message || 'Falha ao enviar para extensão.');
-            return;
-          }
-          window.postMessage(
-            {
-              source: 'MANO_EXT_BRIDGE',
-              type: 'MANO_EXT_RESULT',
-              requestId,
-              ok: Boolean(resp && resp.ok),
-              version: EXT_VERSION,
-              temDados: Boolean(resp && resp.ok),
-              resumo: resp ? resp.resumo : null,
-              error: resp && !resp.ok ? (resp.error || 'Falha ao salvar dados.') : null
-            },
-            window.location.origin
-          );
+        void enviarParaBackgroundComRetry({ type: 'MANO_BG_SET_PAYLOAD', payload: msg.payload }).then(resp => {
+          postarResultado({
+            requestId,
+            ok: Boolean(resp && resp.ok),
+            temDados: Boolean(resp && resp.ok),
+            resumo: resp ? resp.resumo : null,
+            serviceWorkerOff: Boolean(resp && resp.serviceWorkerOff),
+            error: resp && !resp.ok ? (resp.error || MSG_REINSTALAR) : null
+          });
         });
         return;
       }
 
       if (msg.type === 'MANO_EXT_LIMPAR_PAYLOAD') {
-        chrome.runtime.sendMessage({ type: 'MANO_BG_CLEAR_PAYLOAD' }, resp => {
-          if (chrome.runtime.lastError) {
-            responderErro(requestId, chrome.runtime.lastError.message || 'Falha ao limpar memória.');
-            return;
-          }
-          window.postMessage(
-            {
-              source: 'MANO_EXT_BRIDGE',
-              type: 'MANO_EXT_RESULT',
-              requestId,
-              ok: Boolean(resp && resp.ok),
-              version: EXT_VERSION,
-              temDados: false,
-              error: resp && !resp.ok ? (resp.error || 'Falha ao limpar memória.') : null
-            },
-            window.location.origin
-          );
+        void enviarParaBackgroundComRetry({ type: 'MANO_BG_CLEAR_PAYLOAD' }).then(resp => {
+          postarResultado({
+            requestId,
+            ok: Boolean(resp && resp.ok),
+            temDados: false,
+            serviceWorkerOff: Boolean(resp && resp.serviceWorkerOff),
+            error: resp && !resp.ok ? (resp.error || MSG_REINSTALAR) : null
+          });
         });
       }
     });
   }
 
-  emitirReady(false, null);
-  consultarStatusInicial();
+  void consultarStatusInicial();
 })();

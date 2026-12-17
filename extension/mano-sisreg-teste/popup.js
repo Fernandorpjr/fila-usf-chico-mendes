@@ -43,39 +43,71 @@ function atualizarBotaoPreencher() {
   btn.disabled = !pode;
 }
 
+async function lerPayloadFallbackPopup() {
+  try {
+    const store = chrome?.storage?.session;
+    if (!store || typeof store.get !== 'function') return null;
+    const res = await store.get('mano_payload_ativo');
+    const atual = res ? res.mano_payload_ativo : null;
+    if (!atual) return null;
+    if (!atual.expira_em || Date.now() > Number(atual.expira_em)) {
+      await store.remove('mano_payload_ativo').catch(() => {});
+      return null;
+    }
+    return atual;
+  } catch {
+    return null;
+  }
+}
+
+function renderizarCardPayload(payload) {
+  const card = document.getElementById('payload-card');
+  const texto = document.getElementById('payload-texto');
+  const meta = document.getElementById('payload-meta');
+  const btnLimpar = document.getElementById('btn-limpar-memoria');
+
+  _payloadAtivo = payload || null;
+
+  if (_payloadAtivo) {
+    if (card) card.className = 'card status-ok';
+    const nome = _payloadAtivo.nome_paciente || '(Sem nome)';
+    const cns = _payloadAtivo.nu_cns ? `CNS ${ _payloadAtivo.nu_cns }` : 'Sem CNS';
+    const cid = _payloadAtivo.cid10 ? ` · CID ${ _payloadAtivo.cid10 }` : '';
+    if (texto) texto.textContent = `${nome} (${cns}${cid})`;
+    const hora = _payloadAtivo.enviado_em
+      ? new Date(_payloadAtivo.enviado_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+      : '';
+    if (meta) meta.textContent = hora ? `Na memória RAM desde ${hora} (expira em 30 min)` : 'Pronto para preencher';
+    if (btnLimpar) btnLimpar.hidden = false;
+  } else {
+    if (card) card.className = 'card status-warn';
+    if (texto) texto.textContent = 'Nenhum paciente carregado na memória.';
+    if (meta) meta.textContent = 'Abra /admin/mano, escolha um encaminhamento e clique em "🚀 Enviar para Extensão SISREG".';
+    if (btnLimpar) btnLimpar.hidden = true;
+  }
+
+  atualizarBotaoPreencher();
+}
+
 function carregarPayloadMemoria() {
   return new Promise(resolve => {
     if (!chrome?.runtime?.sendMessage) {
-      resolve(null);
+      void lerPayloadFallbackPopup().then(p => {
+        renderizarCardPayload(p);
+        resolve(_payloadAtivo);
+      });
       return;
     }
     chrome.runtime.sendMessage({ type: 'MANO_BG_GET_PAYLOAD' }, resp => {
-      const card = document.getElementById('payload-card');
-      const texto = document.getElementById('payload-texto');
-      const meta = document.getElementById('payload-meta');
-      const btnLimpar = document.getElementById('btn-limpar-memoria');
-
-      _payloadAtivo = resp && resp.ok && resp.payload ? resp.payload : null;
-
-      if (_payloadAtivo) {
-        if (card) card.className = 'card status-ok';
-        const nome = _payloadAtivo.nome_paciente || '(Sem nome)';
-        const cns = _payloadAtivo.nu_cns ? `CNS ${ _payloadAtivo.nu_cns }` : 'Sem CNS';
-        const cid = _payloadAtivo.cid10 ? ` · CID ${ _payloadAtivo.cid10 }` : '';
-        if (texto) texto.textContent = `${nome} (${cns}${cid})`;
-        const hora = _payloadAtivo.enviado_em
-          ? new Date(_payloadAtivo.enviado_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-          : '';
-        if (meta) meta.textContent = hora ? `Na memória RAM desde ${hora} (expira em 30 min)` : 'Pronto para preencher';
-        if (btnLimpar) btnLimpar.hidden = false;
-      } else {
-        if (card) card.className = 'card status-warn';
-        if (texto) texto.textContent = 'Nenhum paciente carregado na memória.';
-        if (meta) meta.textContent = 'Abra /admin/mano, escolha um encaminhamento e clique em "🚀 Enviar para Extensão SISREG".';
-        if (btnLimpar) btnLimpar.hidden = true;
+      const lastErr = chrome.runtime.lastError;
+      if (lastErr || !resp) {
+        void lerPayloadFallbackPopup().then(p => {
+          renderizarCardPayload(p);
+          resolve(_payloadAtivo);
+        });
+        return;
       }
-
-      atualizarBotaoPreencher();
+      renderizarCardPayload(resp.ok && resp.payload ? resp.payload : null);
       resolve(_payloadAtivo);
     });
   });
@@ -167,7 +199,7 @@ async function inspecionarTabSisreg() {
     _telaPrincipal = escolherTelaPrincipal(frames);
     _ultimoDiagnostico = {
       extensao: 'mano-sisreg',
-      versao: '1.0.1',
+      versao: '1.0.2',
       coletadoEm: new Date().toISOString(),
       telaPrincipal: _telaPrincipal,
       totalFrames: frames.length,
@@ -234,6 +266,11 @@ async function executarPreenchimentoTela() {
 
 async function limparMemoriaExtensao() {
   chrome.runtime.sendMessage({ type: 'MANO_BG_CLEAR_PAYLOAD' }, async () => {
+    if (chrome.runtime.lastError) {
+      try {
+        await chrome?.storage?.session?.remove('mano_payload_ativo');
+      } catch {}
+    }
     await carregarPayloadMemoria();
     definirFeedback('🧹 Memória da extensão limpa.');
   });

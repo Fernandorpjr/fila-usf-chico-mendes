@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão Mano SISREG III v1.0.1 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
+test('Extensão Mano SISREG III v1.0.2 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.0.1');
+  assert.equal(manifest.version, '1.0.2');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.background?.service_worker, 'background.js');
 
@@ -59,6 +59,8 @@ test('Extensão Mano SISREG III v1.0.1 (Manifest V3): permissões mínimas, esco
 
   const bgCode = fs.readFileSync(path.join(EXT_DIR, 'background.js'), 'utf8');
   assert.equal(bgCode.includes('chrome.storage.session'), true);
+  assert.equal(bgCode.includes('onInstalled'), true);
+  assert.equal(bgCode.includes('setAccessLevel'), true);
 
   const html = fs.readFileSync(path.join(EXT_DIR, 'popup.html'), 'utf8');
   assert.equal(html.includes('popup.js'), true);
@@ -298,12 +300,13 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
   assert.equal(assEl.value, 'ASSINATURA_SISREG');
 });
 
-test('mano-bridge.js conecta imediatamente em /admin/mano autorizado e ignora hosts externos', () => {
+test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWorkerOff se worker falhar e ignora hosts externos', async () => {
   const bridgeCode = fs.readFileSync(path.join(EXT_DIR, 'mano-bridge.js'), 'utf8');
 
-  function executarBridge(hostname, pathname) {
+  async function executarBridge({ hostname, pathname, chromeMock }) {
     const attrs = {};
     const posted = [];
+    let messageHandler = null;
     const win = {
       location: {
         hostname,
@@ -313,7 +316,9 @@ test('mano-bridge.js conecta imediatamente em /admin/mano autorizado e ignora ho
       postMessage(msg, targetOrigin) {
         posted.push({ msg, targetOrigin });
       },
-      addEventListener() {}
+      addEventListener(ev, fn) {
+        if (ev === 'message') messageHandler = fn;
+      }
     };
     const doc = {
       documentElement: {
@@ -325,23 +330,67 @@ test('mano-bridge.js conecta imediatamente em /admin/mano autorizado e ignora ho
       document: doc,
       Boolean,
       String,
+      Number,
       Object,
-      chrome: undefined
+      Date,
+      Math,
+      Promise,
+      setTimeout: (fn) => { fn(); return 0; },
+      chrome: chromeMock
     });
     vm.runInContext(bridgeCode, ctx);
-    return { attrs, posted };
+    await new Promise(r => setImmediate(r));
+    return { attrs, posted, messageHandler, win };
   }
 
-  // Host autorizado do Preview + /admin/mano -> marca atributo e envia MANO_EXT_READY
-  const okRes = executarBridge('fila-usf-chico-mendes-teste.vercel.app', '/admin/mano');
-  assert.equal(okRes.attrs['data-mano-ext-version'], '1.0.1');
+  // 1) Host autorizado + SW ativo -> anuncia MANO_EXT_READY v1.0.2
+  const okRes = await executarBridge({
+    hostname: 'fila-usf-chico-mendes-teste.vercel.app',
+    pathname: '/admin/mano',
+    chromeMock: {
+      runtime: {
+        lastError: null,
+        sendMessage(msg, cb) {
+          cb({ ok: true, payload: null, resumo: null });
+        }
+      }
+    }
+  });
+  assert.equal(okRes.attrs['data-mano-ext-version'], '1.0.2');
   assert.equal(okRes.posted.length, 1);
   assert.equal(okRes.posted[0].msg.type, 'MANO_EXT_READY');
-  assert.equal(okRes.posted[0].msg.version, '1.0.1');
-  assert.equal(okRes.posted[0].targetOrigin, 'https://fila-usf-chico-mendes-teste.vercel.app');
+  assert.equal(okRes.posted[0].msg.version, '1.0.2');
 
-  // Host externo não autorizado -> não injeta atributo nem envia mensagem
-  const badRes = executarBridge('site-externo-qualquer.vercel.app', '/admin/mano');
+  // 2) Receiving end does not exist (SW inativo após reload de v0.2.0) -> NÃO finge ok; retorna serviceWorkerOff=true ao ping
+  const offRes = await executarBridge({
+    hostname: 'fila-usf-chico-mendes-teste.vercel.app',
+    pathname: '/admin/mano',
+    chromeMock: {
+      runtime: {
+        lastError: { message: 'Could not establish connection. Receiving end does not exist.' },
+        sendMessage(_msg, cb) { cb(undefined); }
+      }
+    }
+  });
+  assert.equal(offRes.posted.length, 0);
+  offRes.messageHandler({
+    source: offRes.win,
+    origin: 'https://fila-usf-chico-mendes-teste.vercel.app',
+    data: { source: 'MANO_PAGE', type: 'MANO_EXT_PING', requestId: 'req_1' }
+  });
+  await new Promise(r => setImmediate(r));
+  const pingReply = offRes.posted.find(p => p.msg.requestId === 'req_1');
+  assert.ok(pingReply);
+  assert.equal(pingReply.msg.ok, false);
+  assert.equal(pingReply.msg.serviceWorkerOff, true);
+  assert.match(pingReply.msg.error, /REMOVER/i);
+
+  // 3) Host externo não autorizado -> não injeta atributo nem envia mensagem
+  const badRes = await executarBridge({
+    hostname: 'site-externo-qualquer.vercel.app',
+    pathname: '/admin/mano',
+    chromeMock: undefined
+  });
   assert.equal(badRes.attrs['data-mano-ext-version'], undefined);
   assert.equal(badRes.posted.length, 0);
 });
