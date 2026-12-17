@@ -8,38 +8,40 @@
 </head>
 <body>
   <header class="mano-topbar">
-    <div class="mano-topbar-left">
-      <div class="mano-badge-admin">🔒 ÁREA RESTRITA · ADMIN</div>
-      <div>
+    <div class="mano-topbar-inner">
+      <div class="mano-topbar-left">
+        <div class="mano-badge-admin">🔒 ADMIN</div>
         <h1>Mano · Regulação Assistida SISREG III</h1>
+        <div class="mano-topbar-pills">
+          <span id="mano-ext-pill" class="mano-pill">🔌 Extensão: verificando...</span>
+          <span id="mano-db-pill" class="mano-pill">Conectando...</span>
+        </div>
       </div>
-    </div>
-    <div class="mano-topbar-actions">
-      <span id="mano-ext-pill" class="mano-pill">🔌 Extensão: verificando...</span>
-      <span id="mano-db-pill" class="mano-pill">Conectando...</span>
-      <button id="btn-atualizar-lista" class="btn btn-outline" type="button">🔄 Atualizar Lista</button>
-      <a class="btn btn-outline" href="/">← Voltar ao Sistema de Filas</a>
-      <button id="btn-fechar-pagina" class="btn btn-close-topbar" type="button" title="Fechar esta aba ou voltar ao Sistema de Filas">✕ Fechar</button>
+      <div class="mano-topbar-actions">
+        <button id="btn-atualizar-lista" class="btn btn-topbar-ghost" type="button">🔄 Atualizar</button>
+        <a class="btn btn-topbar-ghost" href="/">← Voltar à Fila</a>
+        <button id="btn-fechar-pagina" class="btn btn-close-topbar" type="button" title="Fechar esta aba ou voltar ao Sistema de Filas">✕ Fechar</button>
+      </div>
     </div>
   </header>
 
   <div id="mano-aviso-bairros" class="mano-territorio-banner" role="alert">
     <strong>⚠️ Atenção — Área de Abrangência (USF Chico Mendes):</strong>
     regule apenas usuários dos bairros
-    <span class="bairro-tag">Areias</span>,
-    <span class="bairro-tag">Estância</span> ou
+    <span class="bairro-tag">Areias</span>
+    <span class="bairro-tag">Estância</span>
     <span class="bairro-tag">Caçote</span>
     — solicitações de outros bairros voltam da regulação.
   </div>
 
   <main class="mano-layout">
     <aside class="mano-sidebar">
-      <div class="card">
+      <div class="card mano-sidebar-card">
         <div class="card-head">
-          <h2>Encaminhamentos (últimos 7 dias)</h2>
+          <h2>Encaminhamentos (7 dias)</h2>
           <span id="mano-total-badge" class="mano-count">0</span>
         </div>
-        <p class="muted">Anexos recebidos da Recepção e Regulação. Expiram em 7 dias.</p>
+        <p class="muted">Recepção e Regulação · expiração em 7 dias.</p>
         <input id="mano-busca" class="mano-busca-input" type="search" placeholder="🔎 Buscar por nome ou CNS..." autocomplete="off" />
         <div id="mano-filtros-status" class="mano-filtros-status">
           <button type="button" class="mano-filter-chip active" data-filtro="todos">Todos</button>
@@ -75,6 +77,8 @@
         <div class="card mano-viewer-card">
           <div class="card-head">
             <h2 id="viewer-title">Documento do Atendimento</h2>
+          </div>
+          <div class="viewer-toolbar">
             <div class="viewer-controls">
               <button id="btn-zoom-in" class="btn btn-sm btn-outline" type="button">🔍 +</button>
               <button id="btn-zoom-out" class="btn btn-sm btn-outline" type="button">🔍 -</button>
@@ -82,7 +86,7 @@
               <button id="btn-rotate" class="btn btn-sm btn-outline" type="button">↻ Girar 90°</button>
             </div>
           </div>
-          <div id="viewer-meta" class="muted"></div>
+          <div id="viewer-meta" class="muted viewer-meta-bar"></div>
           <div id="viewer-stage" class="viewer-stage">
             <img id="viewer-img" alt="Encaminhamento" hidden />
             <iframe id="viewer-pdf" title="PDF do Encaminhamento" hidden></iframe>
@@ -93,7 +97,7 @@
         <div class="card mano-form-card">
           <div class="card-head">
             <h2>Dados para o SISREG III</h2>
-            <div style="display:flex;align-items:center;gap:8px;">
+            <div class="card-head-actions">
               <span id="form-status-pill" class="mano-pill pill-pendente">Pendente</span>
               <button id="btn-fechar-editor" class="btn btn-sm btn-close-soft" type="button" title="Fechar este atendimento e voltar à lista">✕ Fechar</button>
             </div>
@@ -161,7 +165,7 @@
                   CID-10
                   <input id="f-cid10" name="cid10" type="text" maxlength="20" placeholder="Ex.: I10" />
                 </label>
-                <label class="mano-check-row" style="align-self:end;">
+                <label class="mano-check-row">
                   <input id="f-ret" name="ret" type="checkbox" />
                   <span>Retorno / Reavaliação</span>
                 </label>
@@ -200,23 +204,25 @@
 
               <label>
                 Observações Clínicas / Justificativa
-                <textarea id="f-observacao" name="observacao" rows="5" maxlength="2000" placeholder="Transcreva ou confira do documento ao lado"></textarea>
+                <textarea id="f-observacao" name="observacao" rows="4" maxlength="2000" placeholder="Transcreva ou confira do documento ao lado"></textarea>
               </label>
             </div>
 
             <div class="mano-actions-row">
               <button id="btn-ler-ia-mano" class="btn btn-ia" type="button" title="Usa a IA Gemini do sistema para ler o documento ao lado e sugerir os campos">✨ Ler com IA</button>
               <button id="btn-salvar-rascunho" class="btn btn-primary" type="button">💾 Salvar Rascunho</button>
-              <button id="btn-enviar-extensao" class="btn btn-sisreg" type="button">🚀 Enviar para Extensão SISREG</button>
-              <button id="btn-limpar-extensao" class="btn btn-outline btn-sm" type="button" hidden>🧹 Limpar Memória</button>
+              <button id="btn-enviar-extensao" class="btn btn-sisreg btn-span-2" type="button">🚀 Enviar para Extensão SISREG</button>
+              <button id="btn-limpar-extensao" class="btn btn-outline btn-sm btn-span-2" type="button" hidden>🧹 Limpar Memória da Extensão</button>
             </div>
 
             <div class="mano-concluir-box">
-              <label>
-                Código da Solicitação no SISREG III (obrigatório para concluir)
-                <input id="f-codigo_solicitacao" name="codigo_solicitacao" type="text" maxlength="40" placeholder="Ex.: 999888777" />
-              </label>
-              <button id="btn-concluir" class="btn btn-success" type="button">✅ Concluir com Código da Solicitação</button>
+              <div class="mano-concluir-row">
+                <label>
+                  Código da Solicitação no SISREG III (obrigatório para concluir)
+                  <input id="f-codigo_solicitacao" name="codigo_solicitacao" type="text" maxlength="40" placeholder="Ex.: 999888777" />
+                </label>
+                <button id="btn-concluir" class="btn btn-success" type="button">✅ Concluir</button>
+              </div>
             </div>
 
             <div id="mano-aviso-ativo" class="aviso-ativo" hidden></div>

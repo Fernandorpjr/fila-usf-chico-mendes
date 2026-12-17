@@ -1411,11 +1411,16 @@
       btnMin.textContent = '—';
       btnMin.title = 'Minimizar';
       if (btnMin.style) {
+        btnMin.style.width = '26px';
+        btnMin.style.height = '24px';
+        btnMin.style.padding = '0';
+        btnMin.style.display = 'inline-flex';
+        btnMin.style.alignItems = 'center';
+        btnMin.style.justifyContent = 'center';
         btnMin.style.background = 'rgba(255,255,255,0.18)';
         btnMin.style.color = '#ffffff';
         btnMin.style.border = '0';
         btnMin.style.borderRadius = '6px';
-        btnMin.style.padding = '2px 8px';
         btnMin.style.cursor = 'pointer';
         btnMin.style.fontWeight = '800';
       }
@@ -1425,11 +1430,16 @@
       btnClose.textContent = '✕';
       btnClose.title = 'Fechar painel (pode reabrir a qualquer momento)';
       if (btnClose.style) {
+        btnClose.style.width = '26px';
+        btnClose.style.height = '24px';
+        btnClose.style.padding = '0';
+        btnClose.style.display = 'inline-flex';
+        btnClose.style.alignItems = 'center';
+        btnClose.style.justifyContent = 'center';
         btnClose.style.background = 'rgba(239,68,68,0.85)';
         btnClose.style.color = '#ffffff';
         btnClose.style.border = '0';
         btnClose.style.borderRadius = '6px';
-        btnClose.style.padding = '2px 8px';
         btnClose.style.cursor = 'pointer';
         btnClose.style.fontWeight = '800';
       }
@@ -1511,11 +1521,16 @@
       btnPreencher.type = 'button';
       if (btnPreencher.style) {
         btnPreencher.style.flex = '1';
+        btnPreencher.style.height = '34px';
+        btnPreencher.style.boxSizing = 'border-box';
+        btnPreencher.style.display = 'inline-flex';
+        btnPreencher.style.alignItems = 'center';
+        btnPreencher.style.justifyContent = 'center';
         btnPreencher.style.backgroundColor = '#15803d';
         btnPreencher.style.color = '#ffffff';
         btnPreencher.style.border = '0';
         btnPreencher.style.borderRadius = '7px';
-        btnPreencher.style.padding = '7px 9px';
+        btnPreencher.style.padding = '0 10px';
         btnPreencher.style.fontSize = '12px';
         btnPreencher.style.fontWeight = '800';
         btnPreencher.style.cursor = 'pointer';
@@ -1527,11 +1542,17 @@
       btnLimpar.textContent = '🧹';
       btnLimpar.title = 'Limpar paciente da memória RAM';
       if (btnLimpar.style) {
+        btnLimpar.style.width = '36px';
+        btnLimpar.style.height = '34px';
+        btnLimpar.style.boxSizing = 'border-box';
+        btnLimpar.style.display = 'inline-flex';
+        btnLimpar.style.alignItems = 'center';
+        btnLimpar.style.justifyContent = 'center';
         btnLimpar.style.backgroundColor = '#fee2e2';
         btnLimpar.style.color = '#991b1b';
         btnLimpar.style.border = '1px solid #fca5a5';
         btnLimpar.style.borderRadius = '7px';
-        btnLimpar.style.padding = '6px 8px';
+        btnLimpar.style.padding = '0';
         btnLimpar.style.fontSize = '12px';
         btnLimpar.style.fontWeight = '800';
         btnLimpar.style.cursor = 'pointer';
@@ -1546,12 +1567,17 @@
       btnAvancar.hidden = true;
       if (btnAvancar.style) {
         btnAvancar.style.width = '100%';
+        btnAvancar.style.height = '34px';
+        btnAvancar.style.boxSizing = 'border-box';
+        btnAvancar.style.display = 'inline-flex';
+        btnAvancar.style.alignItems = 'center';
+        btnAvancar.style.justifyContent = 'center';
         btnAvancar.style.background = 'linear-gradient(135deg, #1d4ed8, #0f4c81)';
         btnAvancar.style.backgroundColor = '#1d4ed8';
         btnAvancar.style.color = '#ffffff';
         btnAvancar.style.border = '0';
         btnAvancar.style.borderRadius = '7px';
-        btnAvancar.style.padding = '7px 9px';
+        btnAvancar.style.padding = '0 10px';
         btnAvancar.style.fontSize = '12px';
         btnAvancar.style.fontWeight = '800';
         btnAvancar.style.cursor = 'pointer';
