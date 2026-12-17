@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão Mano SISREG III v1.0.8 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
+test('Extensão Mano SISREG III v1.0.9 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.0.8');
+  assert.equal(manifest.version, '1.0.9');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.background?.service_worker, 'background.js');
 
@@ -649,10 +649,10 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(okRes.attrs['data-mano-ext-version'], '1.0.8');
+  assert.equal(okRes.attrs['data-mano-ext-version'], '1.0.9');
   assert.equal(okRes.posted.length, 1);
   assert.equal(okRes.posted[0].msg.type, 'MANO_EXT_READY');
-  assert.equal(okRes.posted[0].msg.version, '1.0.8');
+  assert.equal(okRes.posted[0].msg.version, '1.0.9');
 
   // 2) Receiving end does not exist (SW inativo após reload de v0.2.0) -> NÃO finge ok; retorna serviceWorkerOff=true ao ping
   const offRes = await executarBridge({
@@ -686,4 +686,181 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
   });
   assert.equal(badRes.attrs['data-mano-ext-version'], undefined);
   assert.equal(badRes.posted.length, 0);
+});
+
+test('content.js (v1.0.9): sinaliza bairro permitido (Areias, Estância, Caçote) e alerta bairro fora da área em cadweb_confirmacao sem vazar PII no diagnóstico', () => {
+  const code = fs.readFileSync(path.join(EXT_DIR, 'content.js'), 'utf8');
+
+  function rodarCadwebBairro({ setupDom }) {
+    const bodyChildren = [];
+    const byId = new Map();
+    const btnContinuar = { tagName: 'INPUT', style: {}, getAttribute: k => (k === 'name' ? 'btn_continuar' : (k === 'type' ? 'button' : null)) };
+    const btnEditar = { tagName: 'INPUT', style: {}, getAttribute: k => (k === 'name' ? 'btn_editar' : (k === 'type' ? 'button' : null)) };
+
+    function criarNo(tagName) {
+      const no = {
+        tagName: String(tagName || '').toUpperCase(),
+        id: '',
+        textContent: '',
+        style: {},
+        children: [],
+        setAttribute() {},
+        appendChild(ch) {
+          this.children.push(ch);
+          if (ch && ch.id) byId.set(ch.id, ch);
+          return ch;
+        },
+        remove() {
+          if (this.id) byId.delete(this.id);
+          const idx = bodyChildren.indexOf(this);
+          if (idx >= 0) bodyChildren.splice(idx, 1);
+          for (const td of (candidatos || [])) {
+            if (Array.isArray(td.children)) {
+              const ci = td.children.indexOf(this);
+              if (ci >= 0) td.children.splice(ci, 1);
+            }
+          }
+        }
+      };
+      return no;
+    }
+
+    const candidatos = setupDom(criarNo) || [];
+
+    const doc = {
+      readyState: 'complete',
+      body: {
+        children: bodyChildren,
+        prepend(el) {
+          bodyChildren.unshift(el);
+          if (el && el.id) byId.set(el.id, el);
+        }
+      },
+      createElement(tag) {
+        return criarNo(tag);
+      },
+      getElementById(id) {
+        if (byId.has(id)) return byId.get(id);
+        return bodyChildren.find(c => c.id === id) || null;
+      },
+      querySelector(sel) {
+        const s = String(sel || '');
+        if (s.includes('btn_continuar')) return btnContinuar;
+        if (s.includes('btn_editar')) return btnEditar;
+        return null;
+      },
+      querySelectorAll(sel) {
+        const s = String(sel || '');
+        if (s.includes('td')) return candidatos;
+        if (s.includes('button')) return [btnContinuar, btnEditar];
+        return [];
+      }
+    };
+
+    const win = {
+      location: { host: 'sisregiii.saude.gov.br', pathname: '/cgi-bin/cadweb50' },
+      name: 'f_principal',
+      get top() { return {}; }
+    };
+
+    const ctx = vm.createContext({
+      window: win,
+      document: doc,
+      Set,
+      Array,
+      Boolean,
+      String,
+      Number,
+      Object,
+      Math,
+      RegExp,
+      parseInt,
+      Event: class FakeEvent { constructor(t) { this.type = t; } },
+      chrome: undefined
+    });
+
+    vm.runInContext(code, ctx);
+    return { win, doc, btnEditar, bodyChildren, candidatos };
+  }
+
+  // 1) <td>Bairro:</td><td>AREIAS</td> -> verde permitido
+  const r1 = rodarCadwebBairro({
+    setupDom(criarNo) {
+      const tdLbl = Object.assign(criarNo('TD'), { textContent: 'Bairro:' });
+      const tdVal = Object.assign(criarNo('TD'), { textContent: 'AREIAS' });
+      tdLbl.nextElementSibling = tdVal;
+      return [tdLbl, tdVal];
+    }
+  });
+  const diag1 = r1.win.__manoColetarDiagnosticoSisreg();
+  assert.equal(diag1.telaDetectada, 'cadweb_confirmacao');
+  assert.equal(diag1.verificacaoBairro.status, 'permitido');
+  assert.equal(diag1.verificacaoBairro.bairroPermitido, 'Areias');
+  assert.equal(r1.candidatos[1].style.backgroundColor, '#dcfce7');
+  assert.equal(r1.doc.getElementById('mano-alerta-bairro').style.backgroundColor, '#dcfce7');
+
+  // 2) Mesma célula <td>Bairro: ESTÂNCIA</td> -> verde permitido
+  const r2 = rodarCadwebBairro({
+    setupDom(criarNo) {
+      return [Object.assign(criarNo('TD'), { textContent: 'Bairro: ESTÂNCIA' })];
+    }
+  });
+  const res2 = r2.win.__manoVerificarBairroSisreg();
+  assert.equal(res2.status, 'permitido');
+  assert.equal(res2.bairroPermitido, 'Estância');
+
+  // 3) Cabeçalho <th>Bairro</th> linha 1 + <td>CAÇOTE</td> linha 2 -> verde permitido
+  const r3 = rodarCadwebBairro({
+    setupDom(criarNo) {
+      const thLbl = Object.assign(criarNo('TH'), { textContent: 'Bairro', cellIndex: 1 });
+      const tdVal = Object.assign(criarNo('TD'), { textContent: 'CAÇOTE' });
+      const tr2 = { cells: [Object.assign(criarNo('TD'), { textContent: 'RECIFE' }), tdVal] };
+      const tr1 = { nextElementSibling: tr2 };
+      thLbl.closest = (s) => (s && s.includes('tr') ? tr1 : null);
+      return [thLbl, tdVal];
+    }
+  });
+  const res3 = r3.win.__manoVerificarBairroSisreg();
+  assert.equal(res3.status, 'permitido');
+  assert.equal(res3.bairroPermitido, 'Caçote');
+
+  // 4) Bairro fora da área (IBURA) -> vermelho, outline âmbar em btn_editar, zero PII no diagnóstico
+  const r4 = rodarCadwebBairro({
+    setupDom(criarNo) {
+      const tdLbl = Object.assign(criarNo('TD'), { textContent: 'Bairro:' });
+      const tdVal = Object.assign(criarNo('TD'), { textContent: 'IBURA' });
+      tdLbl.nextElementSibling = tdVal;
+      return [tdLbl, tdVal];
+    }
+  });
+  const diag4 = r4.win.__manoColetarDiagnosticoSisreg();
+  assert.equal(diag4.verificacaoBairro.status, 'fora_area');
+  assert.equal(diag4.verificacaoBairro.bairroPermitido, null);
+  assert.equal(r4.candidatos[1].style.backgroundColor, '#fee2e2');
+  assert.equal(r4.btnEditar.style.outline, '2px solid #d97706');
+  assert.equal(JSON.stringify(diag4).includes('IBURA'), false);
+
+  // 5) Bairro vazio -> vermelho
+  const r5 = rodarCadwebBairro({
+    setupDom(criarNo) {
+      const tdLbl = Object.assign(criarNo('TD'), { textContent: 'Bairro:' });
+      const tdVal = Object.assign(criarNo('TD'), { textContent: ' ' });
+      tdLbl.nextElementSibling = tdVal;
+      return [tdLbl, tdVal];
+    }
+  });
+  const res5 = r5.win.__manoVerificarBairroSisreg();
+  assert.equal(res5.status, 'vazio');
+  assert.equal(r5.doc.getElementById('mano-alerta-bairro').style.backgroundColor, '#fee2e2');
+
+  // 6) Sem célula de bairro -> nao_identificado, banner âmbar
+  const r6 = rodarCadwebBairro({ setupDom: () => [] });
+  const res6 = r6.win.__manoVerificarBairroSisreg();
+  assert.equal(res6.status, 'nao_identificado');
+  assert.equal(r6.doc.getElementById('mano-alerta-bairro').style.backgroundColor, '#fef3c7');
+
+  // 7) Idempotência: chamar 2x mantém apenas 1 banner e 1 badge
+  r1.win.__manoVerificarBairroSisreg();
+  assert.equal(r1.bodyChildren.filter(el => el.id === 'mano-alerta-bairro').length, 1);
+  assert.equal(r1.candidatos[1].children.filter(el => el.id === 'mano-badge-bairro').length, 1);
 });

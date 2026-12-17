@@ -28,6 +28,225 @@
     return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
+  const BAIRROS_PERMITIDOS_USF = {
+    areias: 'Areias',
+    estancia: 'Estância',
+    cacote: 'Caçote'
+  };
+
+  function normalizarNomeBairro(raw) {
+    let s = normTexto(raw).replace(/\s+/g, ' ').trim();
+    if (!s) return '';
+    s = s.replace(/^bairro\s*[:\-]?\s*/i, '').trim();
+    s = s.replace(/^(?:de|da|do)\s+/i, '').trim();
+    s = s.replace(/\s*[-–/,]\s*recife(?:\s*[-–/]\s*pe)?$/i, '').trim();
+    s = s.replace(/\s*\(\s*recife(?:\s*[-–/]\s*pe)?\s*\)$/i, '').trim();
+    s = s.replace(/[.,;:]+$/g, '').trim();
+    return s;
+  }
+
+  function classificarBairroUsf(raw) {
+    const norm = normalizarNomeBairro(raw);
+    if (!norm || norm === '-' || norm === 'nao informado' || norm === 'sem informacao') {
+      return { status: 'vazio', bairroPermitido: null };
+    }
+    if (Object.prototype.hasOwnProperty.call(BAIRROS_PERMITIDOS_USF, norm)) {
+      return { status: 'permitido', bairroPermitido: BAIRROS_PERMITIDOS_USF[norm] };
+    }
+    return { status: 'fora_area', bairroPermitido: null };
+  }
+
+  function localizarElementoBairroCadweb() {
+    const camposForm = Array.from(document.querySelectorAll('input, select') || []);
+    for (const el of camposForm) {
+      if (!el) continue;
+      const tipo = String(el.getAttribute?.('type') || el.type || '').toLowerCase();
+      if (tipo === 'hidden') continue;
+      const nomeCampo = String(el.getAttribute?.('name') || el.name || el.id || '');
+      if (/bairro/i.test(nomeCampo)) {
+        return { valorEl: el, valorBruto: String(el.value || '').trim() };
+      }
+    }
+
+    const candidatos = Array.from(document.querySelectorAll('td, th, dt, label, b, strong') || []);
+    for (const el of candidatos) {
+      if (!el) continue;
+      const tag = String(el.tagName || '').toUpperCase();
+      const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!txt) continue;
+      const n = normTexto(txt);
+
+      if (tag === 'TD' || tag === 'TH') {
+        const mMesmaCel = txt.match(/^\s*bairro\s*[:\-]\s*(.+)$/i);
+        if (mMesmaCel && mMesmaCel[1].trim()) {
+          return { valorEl: el, valorBruto: mMesmaCel[1].trim() };
+        }
+        if (n === 'bairro' || n === 'bairro:') {
+          const prox = el.nextElementSibling;
+          if (prox) {
+            const proxTxt = String(prox.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!/:\s*$/.test(proxTxt)) {
+              return { valorEl: prox, labelEl: el, valorBruto: proxTxt };
+            }
+          }
+          const tr = typeof el.closest === 'function' ? el.closest('tr') : null;
+          const proxTr = tr ? tr.nextElementSibling : null;
+          const idx = typeof el.cellIndex === 'number' ? el.cellIndex : -1;
+          if (proxTr && idx >= 0 && proxTr.cells && proxTr.cells[idx]) {
+            const celAbaixo = proxTr.cells[idx];
+            return {
+              valorEl: celAbaixo,
+              labelEl: el,
+              valorBruto: String(celAbaixo.textContent || '').replace(/\s+/g, ' ').trim()
+            };
+          }
+        }
+      } else if (tag === 'DT') {
+        if (n === 'bairro' || n === 'bairro:') {
+          const dd = el.nextElementSibling;
+          if (dd) {
+            return {
+              valorEl: dd,
+              labelEl: el,
+              valorBruto: String(dd.textContent || '').replace(/\s+/g, ' ').trim()
+            };
+          }
+        }
+      } else if (tag === 'LABEL' || tag === 'B' || tag === 'STRONG') {
+        if (n === 'bairro' || n === 'bairro:') {
+          if (el.nextSibling && el.nextSibling.nodeType === 3) {
+            const tSib = String(el.nextSibling.textContent || '').replace(/\s+/g, ' ').trim();
+            if (tSib) return { valorEl: el.parentElement || el, labelEl: el, valorBruto: tSib };
+          }
+          if (el.parentElement) {
+            const txtPai = String(el.parentElement.textContent || '').replace(/\s+/g, ' ').trim();
+            const semRotulo = txtPai.replace(/^bairro\s*[:\-]?\s*/i, '').trim();
+            return { valorEl: el.parentElement, labelEl: el, valorBruto: semRotulo };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  function aplicarSinalizacaoBairroCadweb() {
+    const telaAtual = detectarTelaSisreg();
+    if (telaAtual !== 'cadweb_confirmacao') {
+      const temInputBairro = telaAtual === 'cadweb_outro' && Array.from(document.querySelectorAll('input, select') || []).some(el => {
+        const tipo = String(el?.getAttribute?.('type') || el?.type || '').toLowerCase();
+        const nomeCampo = String(el?.getAttribute?.('name') || el?.name || '');
+        return tipo !== 'hidden' && /bairro/i.test(nomeCampo);
+      });
+      if (!temInputBairro) return null;
+    }
+
+    if (typeof document.getElementById === 'function') {
+      const oldBadge = document.getElementById('mano-badge-bairro');
+      if (oldBadge && typeof oldBadge.remove === 'function') oldBadge.remove();
+      const oldBanner = document.getElementById('mano-alerta-bairro');
+      if (oldBanner && typeof oldBanner.remove === 'function') oldBanner.remove();
+    }
+
+    const encontrado = localizarElementoBairroCadweb();
+    const classif = encontrado
+      ? classificarBairroUsf(encontrado.valorBruto)
+      : { status: 'nao_identificado', bairroPermitido: null };
+
+    if (encontrado && encontrado.valorEl && encontrado.valorEl.style) {
+      const vEl = encontrado.valorEl;
+      const vTag = String(vEl.tagName || '').toUpperCase();
+      if (classif.status === 'permitido') {
+        vEl.style.backgroundColor = '#dcfce7';
+        vEl.style.border = '2px solid #16a34a';
+        vEl.style.color = '#14532d';
+        vEl.style.fontWeight = '800';
+        vEl.style.padding = '4px 8px';
+      } else {
+        vEl.style.backgroundColor = '#fee2e2';
+        vEl.style.border = '3px solid #dc2626';
+        vEl.style.color = '#991b1b';
+        vEl.style.fontWeight = '800';
+        vEl.style.padding = '4px 8px';
+        const btnEditar = document.querySelector('input[name="btn_editar"]');
+        if (btnEditar && btnEditar.style) {
+          btnEditar.style.outline = '2px solid #d97706';
+        }
+      }
+
+      if (typeof document.createElement === 'function' && typeof vEl.appendChild === 'function' && vTag !== 'INPUT' && vTag !== 'SELECT') {
+        const badge = document.createElement('span');
+        badge.id = 'mano-badge-bairro';
+        badge.textContent = classif.status === 'permitido'
+          ? ' ✅ ÁREA DA USF'
+          : ' ⛔ FORA DA ÁREA (REGULAÇÃO VOLTA)';
+        if (badge.style) {
+          badge.style.display = 'inline-block';
+          badge.style.marginLeft = '8px';
+          badge.style.padding = '2px 7px';
+          badge.style.borderRadius = '6px';
+          badge.style.fontSize = '11px';
+          badge.style.fontWeight = '800';
+          badge.style.backgroundColor = classif.status === 'permitido' ? '#16a34a' : '#dc2626';
+          badge.style.color = '#ffffff';
+        }
+        vEl.appendChild(badge);
+      }
+    }
+
+    if (document.body && typeof document.createElement === 'function') {
+      const banner = document.createElement('div');
+      banner.id = 'mano-alerta-bairro';
+      banner.setAttribute?.('role', 'alert');
+      if (classif.status === 'permitido') {
+        banner.textContent = `✅ BAIRRO CORRETO (${classif.bairroPermitido}) — Área da USF Chico Mendes (Areias, Estância e Caçote). Pode continuar.`;
+        if (banner.style) {
+          banner.style.backgroundColor = '#dcfce7';
+          banner.style.border = '2px solid #16a34a';
+          banner.style.color = '#14532d';
+        }
+      } else if (classif.status === 'fora_area') {
+        banner.textContent = '⛔ ATENÇÃO: BAIRRO FORA DA ÁREA! Somente usuários dos bairros AREIAS, ESTÂNCIA ou CAÇOTE podem ser regulados pela USF Chico Mendes, senão a regulação volta. Confira o cadastro ou clique em Editar.';
+        if (banner.style) {
+          banner.style.backgroundColor = '#fee2e2';
+          banner.style.border = '2px solid #dc2626';
+          banner.style.color = '#991b1b';
+        }
+      } else if (classif.status === 'vazio') {
+        banner.textContent = '⛔ ATENÇÃO: BAIRRO NÃO INFORMADO NO CADASTRO! Somente usuários de AREIAS, ESTÂNCIA ou CAÇOTE podem ser regulados pela USF Chico Mendes, senão a regulação volta. Clique em Editar para conferir.';
+        if (banner.style) {
+          banner.style.backgroundColor = '#fee2e2';
+          banner.style.border = '2px solid #dc2626';
+          banner.style.color = '#991b1b';
+        }
+      } else {
+        banner.textContent = '⚠️ CONFERIR BAIRRO: somente usuários dos bairros AREIAS, ESTÂNCIA ou CAÇOTE podem ser regulados pela USF Chico Mendes (outros bairros voltam da regulação).';
+        if (banner.style) {
+          banner.style.backgroundColor = '#fef3c7';
+          banner.style.border = '2px solid #f59e0b';
+          banner.style.color = '#78350f';
+        }
+      }
+      if (banner.style) {
+        banner.style.padding = '10px 14px';
+        banner.style.margin = '8px 8px 12px';
+        banner.style.borderRadius = '8px';
+        banner.style.fontFamily = 'Segoe UI, Arial, sans-serif';
+        banner.style.fontSize = '13px';
+        banner.style.fontWeight = '800';
+      }
+      if (typeof document.body.prepend === 'function') {
+        document.body.prepend(banner);
+      } else if (typeof document.body.insertBefore === 'function') {
+        document.body.insertBefore(banner, document.body.firstChild || null);
+      }
+    }
+
+    return {
+      status: classif.status,
+      bairroPermitido: classif.bairroPermitido
+    };
+  }
+
   function detectarTelaSisreg() {
     const host = String(window.location.host || '');
     const pathname = String(window.location.pathname || '');
@@ -108,13 +327,19 @@
       visible: el.style ? el.style.display !== 'none' : true
     }));
 
+    const telaDetectada = detectarTelaSisreg();
+    const verificacaoBairro = telaDetectada === 'cadweb_confirmacao'
+      ? aplicarSinalizacaoBairroCadweb()
+      : null;
+
     return {
       ok: true,
       isTopFrame: window === window.top,
       host: window.location.host || '',
       pathname: window.location.pathname || '',
       frameName: window.name || null,
-      telaDetectada: detectarTelaSisreg(),
+      telaDetectada,
+      verificacaoBairro,
       readyState: document.readyState,
       counts: {
         forms,
@@ -884,6 +1109,13 @@
   window.__manoColetarDiagnosticoSisreg = coletarDiagnosticoSomenteLeitura;
   window.__manoDetectarTelaSisreg = detectarTelaSisreg;
   window.__manoPreencherTelaSisreg = preencherTelaSisreg;
+  window.__manoVerificarBairroSisreg = aplicarSinalizacaoBairroCadweb;
+
+  try {
+    if (detectarTelaSisreg() === 'cadweb_confirmacao') {
+      aplicarSinalizacaoBairroCadweb();
+    }
+  } catch {}
 
   if (!window.__manoTesteSisregListenerAtivo && typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
     window.__manoTesteSisregListenerAtivo = true;

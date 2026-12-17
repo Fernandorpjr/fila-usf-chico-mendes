@@ -218,7 +218,7 @@ async function inspecionarTabSisreg() {
     _telaPrincipal = escolherTelaPrincipal(frames);
     _ultimoDiagnostico = {
       extensao: 'mano-sisreg',
-      versao: '1.0.8',
+      versao: '1.0.9',
       coletadoEm: new Date().toISOString(),
       telaPrincipal: _telaPrincipal,
       totalFrames: frames.length,
@@ -236,6 +236,31 @@ async function inspecionarTabSisreg() {
       );
     } else if (_telaPrincipal === 'login') {
       definirCardTela('status-warn', rotulo);
+    } else if (_telaPrincipal === 'cadweb_confirmacao') {
+      const fPrincipal = frames.find(f => f.frameName === 'f_principal') ||
+        frames.find(f => f.telaDetectada === 'cadweb_confirmacao');
+      const vb = fPrincipal ? fPrincipal.verificacaoBairro : null;
+      if (vb && vb.status === 'permitido') {
+        definirCardTela(
+          'status-ok',
+          `✅ Bairro correto (${vb.bairroPermitido}) — Área da USF Chico Mendes (Areias, Estância e Caçote). Pode continuar no SISREG.`
+        );
+      } else if (vb && vb.status === 'fora_area') {
+        definirCardTela(
+          'status-err',
+          '⛔ BAIRRO FORA DA ÁREA! Somente Areias, Estância ou Caçote podem ser regulados pela USF Chico Mendes, senão a regulação volta. Clique em Editar no SISREG.'
+        );
+      } else if (vb && vb.status === 'vazio') {
+        definirCardTela(
+          'status-err',
+          '⛔ BAIRRO EM BRANCO no cadastro! Somente Areias, Estância ou Caçote podem ser regulados. Clique em Editar no SISREG.'
+        );
+      } else {
+        definirCardTela(
+          'status-warn',
+          '⚠️ Confirmação do Paciente (CADWEB): confira se o bairro é Areias, Estância ou Caçote (outros bairros voltam da regulação).'
+        );
+      }
     } else {
       definirCardTela('', `${rotulo}. Avance até Busca (CADWEB), Solicitação Passo 1 ou Formulário Final para preencher.`);
     }

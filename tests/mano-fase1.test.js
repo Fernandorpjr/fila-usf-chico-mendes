@@ -197,7 +197,13 @@ test('Mano Fase 1 (Segurança Admin & Privacidade): bloqueia 401/403 para não-a
   assert.equal(frontHtml.includes('id="f-ret"'), true);
   assert.equal(frontHtml.includes('id="btn-enviar-extensao"'), true);
   assert.equal(frontHtml.includes('id="mano-ext-pill"'), true);
-  assert.equal(frontHtml.includes('Custo Zero (sem IA externa'), false);
+  assert.equal(frontHtml.includes('id="mano-aviso-bairros"'), true);
+  assert.equal(frontHtml.includes('Areias'), true);
+  assert.equal(frontHtml.includes('Estância'), true);
+  assert.equal(frontHtml.includes('Caçote'), true);
+  assert.equal(frontHtml.includes('Custo Zero'), false);
+  assert.equal(frontHtml.includes('sem IA externa'), false);
+  assert.equal(frontHtml.includes('IAs externas'), false);
   assert.equal(frontJs.includes('MANO_EXT_ENVIAR_PAYLOAD'), true);
   assert.equal(frontJs.includes('MANO_EXT_LIMPAR_PAYLOAD'), true);
   assert.equal(frontJs.includes('generativelanguage'), false);
