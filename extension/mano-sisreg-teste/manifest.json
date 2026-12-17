@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Mano SISREG III — USF Chico Mendes",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Preenchimento assistido e visível no SISREG III a partir de /admin/mano (sem senha, sem IA externa, nunca clica em Enviar).",
   "permissions": [
     "activeTab",

@@ -333,14 +333,27 @@
 
     el('btn-salvar-rascunho')?.addEventListener('click', async () => {
       if (!_selecionado) return;
+      const campos = coletarCamposFormulario();
       try {
         const res = await apiJson(`/api/admin/mano/atendimentos/${_selecionado.patient_id}/rascunho`, {
           method: 'PUT',
-          body: JSON.stringify({ campos: coletarCamposFormulario() })
+          body: JSON.stringify({ campos })
         });
         _selecionado.mano_status = res.solicitacao.status;
-        definirFeedback('💾 Rascunho salvo com sucesso.');
+        _selecionado.campos_json = res.solicitacao.campos_json || campos;
         renderLista();
+        if (_extensaoConectada) {
+          const respExt = await enviarMensagemExtensao('MANO_EXT_ENVIAR_PAYLOAD', {
+            patient_id: _selecionado.patient_id,
+            ...campos
+          }, 1200);
+          if (respExt && respExt.ok) {
+            atualizarSeloExtensao(true, respExt.version || _extVersao || '1.0.7', true);
+            definirFeedback('💾 Rascunho salvo e sincronizado com a extensão.');
+            return;
+          }
+        }
+        definirFeedback('💾 Rascunho salvo com sucesso.');
       } catch (err) {
         definirFeedback(err.message, true);
       }

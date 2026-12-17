@@ -36,10 +36,23 @@ function definirCardTela(classeExtra, texto) {
   box.textContent = texto;
 }
 
+function atualizarBoxPasso2() {
+  const box = document.getElementById('passo2-exames-box');
+  const txt = document.getElementById('popup-exames-passo2');
+  if (!box) return;
+  const ehPasso2 = _telaPrincipal === 'marcar_procedimentos';
+  box.hidden = !ehPasso2;
+  if (ehPasso2 && txt && !String(txt.value || '').trim() && _payloadAtivo?.procedimento_nome) {
+    txt.value = _payloadAtivo.procedimento_nome;
+  }
+}
+
 function atualizarBotaoPreencher() {
   const btn = document.getElementById('btn-preencher');
   if (!btn) return;
-  const pode = Boolean(_payloadAtivo && _tabIdAtual && TELAS_PREENCHIVEIS.has(_telaPrincipal));
+  const txtPasso2 = String(document.getElementById('popup-exames-passo2')?.value || '').trim();
+  const temPasso2 = _telaPrincipal === 'marcar_procedimentos' && Boolean(txtPasso2 || _payloadAtivo?.procedimento_nome);
+  const pode = Boolean(_tabIdAtual && TELAS_PREENCHIVEIS.has(_telaPrincipal) && (_payloadAtivo || temPasso2));
   btn.disabled = !pode;
 }
 
@@ -205,7 +218,7 @@ async function inspecionarTabSisreg() {
     _telaPrincipal = escolherTelaPrincipal(frames);
     _ultimoDiagnostico = {
       extensao: 'mano-sisreg',
-      versao: '1.0.6',
+      versao: '1.0.7',
       coletadoEm: new Date().toISOString(),
       telaPrincipal: _telaPrincipal,
       totalFrames: frames.length,
@@ -213,11 +226,13 @@ async function inspecionarTabSisreg() {
     };
     if (btnCopiar) btnCopiar.disabled = false;
 
+    atualizarBoxPasso2();
     const rotulo = ROTULOS_TELA[_telaPrincipal] || _telaPrincipal;
     if (TELAS_PREENCHIVEIS.has(_telaPrincipal)) {
+      const temTxtPasso2 = Boolean(String(document.getElementById('popup-exames-passo2')?.value || '').trim());
       definirCardTela(
         'status-ok',
-        `${rotulo}. ${_payloadAtivo ? 'Clique no botão verde abaixo para preencher.' : 'Envie os dados pelo /admin/mano primeiro.'}`
+        `${rotulo}. ${(_payloadAtivo || (_telaPrincipal === 'marcar_procedimentos' && temTxtPasso2)) ? 'Clique no botão verde abaixo para preencher.' : (_telaPrincipal === 'marcar_procedimentos' ? 'Digite/cole os exames abaixo ou envie pelo /admin/mano.' : 'Envie os dados pelo /admin/mano primeiro.')}`
       );
     } else if (_telaPrincipal === 'login') {
       definirCardTela('status-warn', rotulo);
@@ -232,7 +247,15 @@ async function inspecionarTabSisreg() {
 }
 
 async function executarPreenchimentoTela() {
-  if (!_tabIdAtual || !_payloadAtivo) return;
+  const txtPasso2 = String(document.getElementById('popup-exames-passo2')?.value || '').trim();
+  const payload = _telaPrincipal === 'marcar_procedimentos'
+    ? {
+        ...(_payloadAtivo || {}),
+        procedimento_nome: txtPasso2 || _payloadAtivo?.procedimento_nome || ''
+      }
+    : _payloadAtivo;
+
+  if (!_tabIdAtual || !payload) return;
   definirFeedback('Preenchendo tela...');
 
   try {
@@ -241,7 +264,6 @@ async function executarPreenchimentoTela() {
       files: ['content.js']
     });
 
-    const payload = _payloadAtivo;
     const execResults = await chrome.scripting.executeScript({
       target: { tabId: _tabIdAtual, allFrames: true },
       func: dados => (typeof window.__manoPreencherTelaSisreg === 'function'
@@ -300,6 +322,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   document.getElementById('btn-limpar-memoria')?.addEventListener('click', limparMemoriaExtensao);
   document.getElementById('btn-copiar')?.addEventListener('click', copiarDiagnostico);
+  document.getElementById('popup-exames-passo2')?.addEventListener('input', atualizarBotaoPreencher);
 
   await carregarPayloadMemoria();
   await inspecionarTabSisreg();

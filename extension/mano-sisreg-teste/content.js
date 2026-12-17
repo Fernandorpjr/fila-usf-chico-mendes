@@ -736,6 +736,23 @@
         preenchidos.push(rotCurto || match.name || item);
       }
 
+      const elCount = document.querySelector('input[name="count"]');
+      if (elCount) {
+        const countAtual = parseInt(String(elCount.value || '').trim(), 10);
+        if (!Number.isFinite(countAtual) || countAtual !== totalMarcados) {
+          const protoIn = window.HTMLInputElement ? window.HTMLInputElement.prototype : null;
+          const descIn = protoIn ? Object.getOwnPropertyDescriptor(protoIn, 'value') : null;
+          if (descIn && typeof descIn.set === 'function') {
+            descIn.set.call(elCount, String(totalMarcados));
+          } else {
+            elCount.value = String(totalMarcados);
+          }
+          if (typeof Event === 'function') {
+            elCount.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        }
+      }
+
       if (primeiroMarcado && typeof primeiroMarcado.scrollIntoView === 'function') {
         primeiroMarcado.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }

@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão Mano SISREG III v1.0.6 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
+test('Extensão Mano SISREG III v1.0.7 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.0.6');
+  assert.equal(manifest.version, '1.0.7');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.background?.service_worker, 'background.js');
 
@@ -64,6 +64,8 @@ test('Extensão Mano SISREG III v1.0.6 (Manifest V3): permissões mínimas, esco
 
   const html = fs.readFileSync(path.join(EXT_DIR, 'popup.html'), 'utf8');
   assert.equal(html.includes('popup.js'), true);
+  assert.equal(html.includes('passo2-exames-box'), true);
+  assert.equal(html.includes('popup-exames-passo2'), true);
   assert.equal(html.includes('btn-preencher'), true);
   assert.equal(html.includes('btn-limpar-memoria'), true);
   assert.equal(html.includes('btn-testar'), true);
@@ -379,13 +381,15 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
   const cbUsg = makeCb('pa1670012', 'ULTRA-SONOGRAFIA DOPPLER DE ABDOMEN SUPERIOR');
   const cbExtra = makeCb('pa1101004', 'DOSAGEM DE UREIA');
   const maxEl = makeEl('input', { name: 'max_count', type: 'text' }, { value: '4' });
+  const countEl = makeEl('input', { name: 'count', type: 'text' }, { value: '0' });
   const passo2Box = montarSandbox({
     host: 'sisregiii.saude.gov.br',
     pathname: '/cgi-bin/marcar',
     elementsMap: {
       'input[name="cid10"]': cidHiddenEl,
       'input[type="checkbox"][name^="pa"]': cbHemo,
-      'input[name="max_count"]': maxEl
+      'input[name="max_count"]': maxEl,
+      'input[name="count"]': countEl
     },
     allMap: {
       'input[type="checkbox"][name^="pa"]': [cbHemo, cbGlic, cbCreat, cbUsg, cbExtra]
@@ -400,6 +404,7 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
   assert.equal(cbGlic.checked, true);
   assert.equal(cbCreat.checked, true);
   assert.equal(cbExtra.checked, false);
+  assert.equal(countEl.value, '3');
   assert.deepEqual(cbHemo.eventos, ['input', 'change']);
   assert.equal(cbHemo._row.style.outline, '3px solid #16a34a');
   assert.ok(rP2.avisos.some(a => a.includes('Exame Inexistente XYZ')));
@@ -409,6 +414,7 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
     procedimento_nome: 'Ultrassonografia Doppler de Abdomen Superior'
   });
   assert.equal(cbUsg.checked, true);
+  assert.equal(countEl.value, '4');
   assert.equal(rP2Usg.preenchidos.length, 1);
 
   // Respeita max_count = 4 (já tem 4 marcados, não marca o 5º)
@@ -417,6 +423,29 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
   });
   assert.equal(cbExtra.checked, false);
   assert.ok(rP2Max.avisos.some(a => a.includes('Limite máximo (4)')));
+
+  // Colagem multilinha (1 por linha) com nomes idênticos aos enviados pelo usuário
+  const cbCeto = makeCb('pa1101957', '17-CETOSTEROIDES TOTAIS ( 17-CTS ) (0202060055)');
+  const cbAsc = makeCb('pa1101935', 'ACIDO ASCORBICO (0202010112)');
+  const countMultiEl = makeEl('input', { name: 'count', type: 'text' }, { value: '0' });
+  const multiBox = montarSandbox({
+    host: 'sisregiii.saude.gov.br',
+    pathname: '/cgi-bin/marcar',
+    elementsMap: {
+      'input[type="checkbox"][name^="pa"]': cbCeto,
+      'input[name="count"]': countMultiEl
+    },
+    allMap: {
+      'input[type="checkbox"][name^="pa"]': [cbCeto, cbAsc]
+    }
+  });
+  const rMulti = multiBox.win.__manoPreencherTelaSisreg({
+    procedimento_nome: '17-CETOSTEROIDES TOTAIS ( 17-CTS ) (0202060055)\nACIDO ASCORBICO (0202010112)'
+  });
+  assert.equal(rMulti.ok, true);
+  assert.equal(cbCeto.checked, true);
+  assert.equal(cbAsc.checked, true);
+  assert.equal(countMultiEl.value, '2');
 
   // 4) Formulário final (/cgi-bin/marcar) -> dt_desejada (por name), carater (normalizado), crm, observacao; assinatura readOnly intacta
   const dtEl = makeEl('input', { id: 'dp1797503957264', name: 'dt_desejada', type: 'text' });
@@ -515,10 +544,10 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(okRes.attrs['data-mano-ext-version'], '1.0.6');
+  assert.equal(okRes.attrs['data-mano-ext-version'], '1.0.7');
   assert.equal(okRes.posted.length, 1);
   assert.equal(okRes.posted[0].msg.type, 'MANO_EXT_READY');
-  assert.equal(okRes.posted[0].msg.version, '1.0.6');
+  assert.equal(okRes.posted[0].msg.version, '1.0.7');
 
   // 2) Receiving end does not exist (SW inativo após reload de v0.2.0) -> NÃO finge ok; retorna serviceWorkerOff=true ao ping
   const offRes = await executarBridge({
