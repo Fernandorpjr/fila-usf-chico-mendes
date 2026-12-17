@@ -1,6 +1,8 @@
-// Ponte segura entre a página /admin/mano e o Service Worker da extensão.
+// Ponte segura entre a página /admin/mano e o Service Worker da extensão (v1.0.1).
 // Aceita mensagens exclusivamente da mesma origem e do próprio projeto FILA.
 (function () {
+  const EXT_VERSION = '1.0.1';
+
   function isHostPermitidoMano(hostname) {
     const h = String(hostname || '').toLowerCase();
     if (!h) return false;
@@ -18,12 +20,16 @@
     return;
   }
 
+  if (document && document.documentElement && typeof document.documentElement.setAttribute === 'function') {
+    document.documentElement.setAttribute('data-mano-ext-version', EXT_VERSION);
+  }
+
   function emitirReady(temDados = false, resumo = null) {
     window.postMessage(
       {
         source: 'MANO_EXT_BRIDGE',
         type: 'MANO_EXT_READY',
-        version: '1.0.0',
+        version: EXT_VERSION,
         temDados: Boolean(temDados),
         resumo: resumo || null
       },
@@ -78,7 +84,7 @@
                 type: 'MANO_EXT_RESULT',
                 requestId,
                 ok: true,
-                version: '1.0.0',
+                version: EXT_VERSION,
                 temDados: false,
                 resumo: null
               },
@@ -95,7 +101,7 @@
               type: 'MANO_EXT_RESULT',
               requestId,
               ok: true,
-              version: '1.0.0',
+              version: EXT_VERSION,
               temDados,
               resumo
             },
@@ -117,6 +123,8 @@
               type: 'MANO_EXT_RESULT',
               requestId,
               ok: Boolean(resp && resp.ok),
+              version: EXT_VERSION,
+              temDados: Boolean(resp && resp.ok),
               resumo: resp ? resp.resumo : null,
               error: resp && !resp.ok ? (resp.error || 'Falha ao salvar dados.') : null
             },
@@ -138,6 +146,8 @@
               type: 'MANO_EXT_RESULT',
               requestId,
               ok: Boolean(resp && resp.ok),
+              version: EXT_VERSION,
+              temDados: false,
               error: resp && !resp.ok ? (resp.error || 'Falha ao limpar memória.') : null
             },
             window.location.origin
@@ -147,5 +157,6 @@
     });
   }
 
+  emitirReady(false, null);
   consultarStatusInicial();
 })();

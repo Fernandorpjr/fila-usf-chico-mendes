@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão Mano SISREG III v1.0.0 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
+test('Extensão Mano SISREG III v1.0.1 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.0.0');
+  assert.equal(manifest.version, '1.0.1');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.background?.service_worker, 'background.js');
 
@@ -33,6 +33,7 @@ test('Extensão Mano SISREG III v1.0.0 (Manifest V3): permissões mínimas, esco
   const bridgeCs = manifest.content_scripts[1];
   assert.deepEqual(bridgeCs.js, ['mano-bridge.js']);
   assert.equal(bridgeCs.all_frames, false);
+  assert.equal(bridgeCs.run_at, 'document_end');
   assert.ok(bridgeCs.matches.every(m => m.includes('/admin/mano')));
 
   for (const size of [16, 48, 128]) {
@@ -295,4 +296,52 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
   assert.deepEqual(obsEl.eventos, ['input', 'change']);
   assert.equal(obsEl.style.outline, '3px solid #16a34a');
   assert.equal(assEl.value, 'ASSINATURA_SISREG');
+});
+
+test('mano-bridge.js conecta imediatamente em /admin/mano autorizado e ignora hosts externos', () => {
+  const bridgeCode = fs.readFileSync(path.join(EXT_DIR, 'mano-bridge.js'), 'utf8');
+
+  function executarBridge(hostname, pathname) {
+    const attrs = {};
+    const posted = [];
+    const win = {
+      location: {
+        hostname,
+        pathname,
+        origin: `https://${hostname}`
+      },
+      postMessage(msg, targetOrigin) {
+        posted.push({ msg, targetOrigin });
+      },
+      addEventListener() {}
+    };
+    const doc = {
+      documentElement: {
+        setAttribute(k, v) { attrs[k] = v; }
+      }
+    };
+    const ctx = vm.createContext({
+      window: win,
+      document: doc,
+      Boolean,
+      String,
+      Object,
+      chrome: undefined
+    });
+    vm.runInContext(bridgeCode, ctx);
+    return { attrs, posted };
+  }
+
+  // Host autorizado do Preview + /admin/mano -> marca atributo e envia MANO_EXT_READY
+  const okRes = executarBridge('fila-usf-chico-mendes-teste.vercel.app', '/admin/mano');
+  assert.equal(okRes.attrs['data-mano-ext-version'], '1.0.1');
+  assert.equal(okRes.posted.length, 1);
+  assert.equal(okRes.posted[0].msg.type, 'MANO_EXT_READY');
+  assert.equal(okRes.posted[0].msg.version, '1.0.1');
+  assert.equal(okRes.posted[0].targetOrigin, 'https://fila-usf-chico-mendes-teste.vercel.app');
+
+  // Host externo não autorizado -> não injeta atributo nem envia mensagem
+  const badRes = executarBridge('site-externo-qualquer.vercel.app', '/admin/mano');
+  assert.equal(badRes.attrs['data-mano-ext-version'], undefined);
+  assert.equal(badRes.posted.length, 0);
 });

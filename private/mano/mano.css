@@ -340,6 +340,10 @@ body {
   color: #fef3c7;
 }
 
+#mano-ext-pill {
+  cursor: pointer;
+}
+
 .btn-success {
   background: #15803d;
   color: #fff;

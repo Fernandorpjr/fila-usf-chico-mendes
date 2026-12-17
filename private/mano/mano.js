@@ -275,8 +275,32 @@
     }
   }
 
+  async function verificarConexaoExtensao() {
+    const attrVer = document.documentElement?.getAttribute('data-mano-ext-version');
+    if (attrVer && !_extensaoConectada) {
+      atualizarSeloExtensao(true, attrVer, false);
+    }
+    const ping = await enviarMensagemExtensao('MANO_EXT_PING', null, 1500);
+    if (ping && ping.ok) {
+      atualizarSeloExtensao(true, ping.version || attrVer || '1.0.1', Boolean(ping.temDados));
+      return true;
+    }
+    if (!attrVer && !_extensaoConectada) {
+      atualizarSeloExtensao(false, null, false);
+    }
+    return Boolean(attrVer || _extensaoConectada);
+  }
+
   document.addEventListener('DOMContentLoaded', () => {
     el('btn-atualizar-lista')?.addEventListener('click', carregarTudo);
+    el('mano-ext-pill')?.addEventListener('click', async () => {
+      const ok = await verificarConexaoExtensao();
+      if (ok) {
+        definirFeedback('✅ Extensão Mano conectada.');
+      } else {
+        definirFeedback('⚠️ Extensão ainda não detectada. Recarregue em chrome://extensions e clique no ícone do Mano nesta aba.', true);
+      }
+    });
     el('btn-zoom-in')?.addEventListener('click', () => { _zoom = Math.min(3, _zoom + 0.25); aplicarTransformViewer(); });
     el('btn-zoom-out')?.addEventListener('click', () => { _zoom = Math.max(0.5, _zoom - 0.25); aplicarTransformViewer(); });
     el('btn-rotate')?.addEventListener('click', () => { _rot = (_rot + 90) % 360; aplicarTransformViewer(); });
@@ -365,14 +389,16 @@
       }
     });
 
-    void (async () => {
-      const ping = await enviarMensagemExtensao('MANO_EXT_PING', null, 1200);
-      if (ping && ping.ok) {
-        atualizarSeloExtensao(true, ping.version || '1.0.0', Boolean(ping.temDados));
-      } else if (!_extensaoConectada) {
-        atualizarSeloExtensao(false, null, false);
-      }
-    })();
+    void verificarConexaoExtensao();
+    setTimeout(() => { if (!_extensaoConectada) void verificarConexaoExtensao(); }, 700);
+    setTimeout(() => { if (!_extensaoConectada) void verificarConexaoExtensao(); }, 1800);
+
+    window.addEventListener('focus', () => {
+      if (!_extensaoConectada) void verificarConexaoExtensao();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && !_extensaoConectada) void verificarConexaoExtensao();
+    });
 
     void carregarTudo();
   });

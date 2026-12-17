@@ -90,6 +90,20 @@ function escolherTelaPrincipal(frames) {
   return (naoBarra && naoBarra.telaDetectada) || 'sisreg_outra';
 }
 
+function isUrlPainelMano(urlStr) {
+  try {
+    const u = new URL(String(urlStr || ''));
+    const h = u.hostname.toLowerCase();
+    const hostOk = h === 'fila-usf-chico-mendes.vercel.app' ||
+      (h.startsWith('fila-usf-chico-mendes-') && h.endsWith('.vercel.app')) ||
+      h === 'localhost' ||
+      h === '127.0.0.1';
+    return hostOk && u.pathname.startsWith('/admin/mano');
+  } catch {
+    return false;
+  }
+}
+
 async function inspecionarTabSisreg() {
   const btnCopiar = document.getElementById('btn-copiar');
   if (btnCopiar) btnCopiar.disabled = true;
@@ -105,9 +119,28 @@ async function inspecionarTabSisreg() {
     const url = tab && tab.url ? String(tab.url) : '';
 
     if (!tab || !url.startsWith(SISREG_ORIGIN_PREFIX)) {
+      if (tab && isUrlPainelMano(url)) {
+        try {
+          await chrome.scripting.executeScript({
+            target: { tabId: tab.id },
+            files: ['mano-bridge.js']
+          });
+          definirCardTela(
+            'status-ok',
+            '✅ Conectado ao painel /admin/mano! Agora clique em "🚀 Enviar para Extensão SISREG" na página.'
+          );
+          definirFeedback('Ponte com /admin/mano reconectada.');
+        } catch (errBridge) {
+          definirCardTela(
+            'status-warn',
+            `Não foi possível reconectar ao /admin/mano (${errBridge?.message || 'atualize a página'}).`
+          );
+        }
+        return;
+      }
       definirCardTela(
         'status-warn',
-        'Abra a aba do SISREG III (https://sisregiii.saude.gov.br/), faça login normalmente e clique aqui de novo.'
+        'Abra a aba do SISREG III (https://sisregiii.saude.gov.br/) ou o painel /admin/mano e clique aqui de novo.'
       );
       return;
     }
@@ -134,7 +167,7 @@ async function inspecionarTabSisreg() {
     _telaPrincipal = escolherTelaPrincipal(frames);
     _ultimoDiagnostico = {
       extensao: 'mano-sisreg',
-      versao: '1.0.0',
+      versao: '1.0.1',
       coletadoEm: new Date().toISOString(),
       telaPrincipal: _telaPrincipal,
       totalFrames: frames.length,
