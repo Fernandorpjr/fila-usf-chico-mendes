@@ -3,31 +3,77 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Mano SISREG III — v1.0</title>
+  <title>Mano SISREG III — v1.4</title>
   <style>
+    :root {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-muted: #f8fafc;
+      --border: #cbd5e1;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --primary: #0f4c81;
+      --primary-strong: #0b3d6b;
+      --accent: #1d4ed8;
+      --clinical: #0f766e;
+      --clinical-hover: #0d5c55;
+      --danger: #b91c1c;
+      --danger-bg: #fef2f2;
+      --danger-border: #fecaca;
+    }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      width: 390px;
+      width: 396px;
       font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-      background: #f1f5f9;
-      color: #0f172a;
+      background: var(--bg);
+      color: var(--text);
     }
+    [hidden] { display: none !important; }
     .header {
-      background: linear-gradient(135deg, #0f4c81, #1d4ed8);
+      background: linear-gradient(135deg, var(--primary-strong) 0%, var(--primary) 58%, var(--accent) 100%);
       color: #fff;
-      padding: 12px 14px;
+      padding: 13px 15px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .header-brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .header-ico {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
     }
     .header h1 {
       margin: 0;
       font-size: 14px;
-      font-weight: 800;
-      letter-spacing: 0.2px;
+      font-weight: 700;
+      letter-spacing: 0.1px;
     }
     .header p {
-      margin: 3px 0 0;
+      margin: 2px 0 0;
       font-size: 11px;
-      opacity: 0.9;
+      color: #dbeafe;
+    }
+    .header-ver {
+      font-size: 10.5px;
+      font-weight: 700;
+      background: rgba(255, 255, 255, 0.18);
+      padding: 2px 8px;
+      border-radius: 999px;
+      color: #e0f2fe;
+      flex-shrink: 0;
     }
     .body {
       padding: 12px 14px 14px;
@@ -36,44 +82,47 @@
       gap: 10px;
     }
     .card {
-      background: #fff;
-      border: 1px solid #cbd5e1;
-      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 11px;
       padding: 10px 12px;
       font-size: 12px;
       line-height: 1.45;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
     }
     .card-title {
       font-size: 11px;
-      font-weight: 800;
+      font-weight: 700;
       text-transform: uppercase;
-      color: #475569;
+      letter-spacing: 0.35px;
+      color: var(--text-muted);
       margin-bottom: 5px;
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 8px;
     }
     .status-ok {
       background: #ecfdf5;
       border-color: #6ee7b7;
       color: #065f46;
-      font-weight: 700;
+      font-weight: 600;
     }
     .status-warn {
       background: #fffbeb;
       border-color: #fcd34d;
       color: #92400e;
-      font-weight: 700;
+      font-weight: 600;
     }
     .status-err {
       background: #fef2f2;
       border-color: #fca5a5;
       color: #991b1b;
-      font-weight: 700;
+      font-weight: 600;
     }
     .payload-line {
       font-size: 12px;
-      color: #0f172a;
+      color: var(--text);
       word-break: break-word;
     }
     .payload-meta {
@@ -82,66 +131,101 @@
       margin-top: 3px;
     }
     .safe-note {
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
       font-size: 11px;
-      color: #475569;
+      color: #334155;
       background: #e2e8f0;
-      border-radius: 8px;
-      padding: 7px 9px;
+      border-radius: 9px;
+      padding: 8px 10px;
       line-height: 1.4;
+    }
+    .safe-note svg {
+      flex-shrink: 0;
+      margin-top: 1px;
+      color: var(--primary);
     }
     .actions {
       display: flex;
       flex-direction: column;
-      gap: 7px;
+      gap: 8px;
     }
-    .row-2 {
+    .nav-row, .row-2 {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 7px;
+      gap: 8px;
+    }
+    .nav-row {
+      grid-template-columns: 1fr 1.3fr;
     }
     button {
-      border: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border: 1px solid transparent;
       border-radius: 8px;
-      padding: 9px 11px;
+      min-height: 36px;
+      padding: 8px 11px;
       font-size: 12.5px;
       font-weight: 700;
       cursor: pointer;
+      transition: background-color 150ms ease, filter 150ms ease, transform 100ms ease;
+    }
+    button:active:not(:disabled) { transform: scale(0.985); }
+    button:focus-visible, textarea:focus-visible {
+      outline: 2px solid #2563eb;
+      outline-offset: 2px;
     }
     .btn-write {
-      background: #15803d;
+      background: var(--clinical);
       color: #fff;
     }
-    .btn-write:hover { background: #166534; }
+    .btn-write:hover:not(:disabled) { background: var(--clinical-hover); }
+    .btn-back {
+      background: #fff;
+      color: #334155;
+      border-color: var(--border);
+    }
+    .btn-back:hover:not(:disabled) { background: #f8fafc; }
     .btn-next {
-      background: linear-gradient(135deg, #1d4ed8, #0f4c81);
+      background: linear-gradient(135deg, var(--primary-strong) 0%, var(--accent) 100%);
       color: #fff;
     }
-    .btn-next:hover { filter: brightness(1.07); }
+    .btn-next:hover:not(:disabled) { filter: brightness(1.06); }
+    .span-2 { grid-column: 1 / -1; }
     .trava-final-note {
-      background: #fef3c7;
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
+      background: #fffbeb;
       border: 1px solid #f59e0b;
       color: #78350f;
-      border-radius: 8px;
-      padding: 7px 9px;
+      border-radius: 9px;
+      padding: 8px 10px;
       font-size: 11px;
-      font-weight: 800;
+      font-weight: 700;
     }
+    .trava-final-note svg { flex-shrink: 0; margin-top: 1px; color: #d97706; }
     .btn-primary {
-      background: #0f4c81;
+      background: var(--primary);
       color: #fff;
     }
-    .btn-primary:hover { background: #0c3d68; }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-strong); }
     .btn-secondary {
       background: #fff;
-      color: #0f4c81;
-      border: 1px solid #93c5fd;
+      color: var(--primary);
+      border-color: #93c5fd;
     }
-    .btn-secondary:hover { background: #eff6ff; }
+    .btn-secondary:hover:not(:disabled) { background: #eff6ff; }
     .btn-mini {
-      padding: 3px 8px;
+      min-height: 24px;
+      padding: 2px 8px;
       font-size: 11px;
-      background: #fee2e2;
-      color: #991b1b;
+      background: var(--danger-bg);
+      color: var(--danger);
+      border-color: var(--danger-border);
       border-radius: 6px;
     }
     button:disabled {
@@ -155,21 +239,35 @@
       min-height: 16px;
     }
     .feedback.erro {
-      color: #b91c1c;
+      color: var(--danger);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      button { transition: none; }
     }
   </style>
 </head>
 <body>
   <div class="header">
-    <h1>Mano SISREG III · v1.3</h1>
-    <p>USF Chico Mendes · Preenchimento Assistido (sem senha)</p>
+    <div class="header-brand">
+      <div class="header-ico" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6"/><path d="M9 16h4"/></svg>
+      </div>
+      <div>
+        <h1>Mano SISREG III</h1>
+        <p>USF Chico Mendes · Preenchimento Assistido</p>
+      </div>
+    </div>
+    <span class="header-ver">v1.4</span>
   </div>
 
   <div class="body">
     <div id="payload-card" class="card">
       <div class="card-title">
         <span>1) Dados do Mano na memória</span>
-        <button id="btn-limpar-memoria" class="btn-mini" type="button" hidden>🗑️ Limpar</button>
+        <button id="btn-limpar-memoria" class="btn-mini" type="button" hidden>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+          <span>Limpar</span>
+        </button>
       </div>
       <div id="payload-texto" class="payload-line">Verificando memória da extensão...</div>
       <div id="payload-meta" class="payload-meta"></div>
@@ -190,16 +288,38 @@
     </div>
 
     <div class="safe-note">
-      🔒 <b>Trava de segurança:</b> usa somente a sua sessão já aberta, nunca pede senha e <b>é proibido na última fase (envio manual obrigatório)</b>.
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      <span><b>Trava de segurança:</b> usa somente a sua sessão aberta, nunca pede senha e <b>é proibido na última fase (envio manual obrigatório)</b>.</span>
     </div>
 
     <div class="actions">
-      <button id="btn-preencher" class="btn-write" type="button" disabled>✍️ Preencher esta tela do SISREG</button>
-      <button id="btn-avancar" class="btn-next" type="button" hidden disabled>➡️ Passar de Fase</button>
-      <div id="popup-trava-final" class="trava-final-note" hidden>🔒 Última fase: Passar de Fase proibido — confira e envie manualmente no SISREG.</div>
+      <button id="btn-preencher" class="btn-write" type="button" disabled>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        <span>Preencher esta tela do SISREG</span>
+      </button>
+      <div id="popup-nav-row" class="nav-row" hidden>
+        <button id="btn-voltar" class="btn-back" type="button" hidden disabled>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+          <span>Voltar Etapa</span>
+        </button>
+        <button id="btn-avancar" class="btn-next" type="button" hidden disabled>
+          <span id="btn-avancar-lbl">Passar de Fase</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+        </button>
+      </div>
+      <div id="popup-trava-final" class="trava-final-note" hidden>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        <span>Última fase: Passar de Fase proibido — confira e envie manualmente no SISREG.</span>
+      </div>
       <div class="row-2">
-        <button id="btn-testar" class="btn-primary" type="button">🔄 Atualizar tela</button>
-        <button id="btn-copiar" class="btn-secondary" type="button" disabled>📋 Diagnóstico</button>
+        <button id="btn-testar" class="btn-primary" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          <span>Atualizar tela</span>
+        </button>
+        <button id="btn-copiar" class="btn-secondary" type="button" disabled>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          <span>Diagnóstico</span>
+        </button>
       </div>
     </div>
 

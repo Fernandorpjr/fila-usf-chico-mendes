@@ -1,11 +1,30 @@
-// Content script do Mano SISREG III (v1.0.0)
+// Content script do Mano SISREG III (v1.4.0)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
-// 3. Nunca clica em botões nem aciona envio automático de formulário.
+// 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
+  const MANO_EXT_VERSION = '1.4.0';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
+
+  function ehElementoDoMano(el) {
+    if (!el) return false;
+    const id = String(el.id || '');
+    if (id.startsWith('mano-')) return true;
+    if (typeof el.closest === 'function' && el.closest('#mano-float-widget, #mano-float-reabrir, #mano-alerta-bairro, #mano-float-styles')) {
+      return true;
+    }
+    let cur = el.parentElement || el.parentNode || null;
+    while (cur) {
+      const cid = String(cur.id || '');
+      if (cid === 'mano-float-widget' || cid === 'mano-float-reabrir' || cid === 'mano-alerta-bairro') {
+        return true;
+      }
+      cur = cur.parentElement || cur.parentNode || null;
+    }
+    return false;
+  }
 
   function normTexto(v) {
     return String(v || '')
@@ -305,14 +324,15 @@
 
   function coletarDiagnosticoSomenteLeitura() {
     const forms = document.querySelectorAll('form').length;
-    const allInputs = Array.from(document.querySelectorAll('input'));
+    const allInputs = Array.from(document.querySelectorAll('input')).filter(el => !ehElementoDoMano(el));
     const visibleInputs = allInputs.filter(el => {
       const t = String(el.getAttribute('type') || 'text').toLowerCase();
       return t !== 'hidden' && !TIPOS_BOTAO.has(t);
     });
-    const selects = Array.from(document.querySelectorAll('select'));
-    const textareas = Array.from(document.querySelectorAll('textarea'));
-    const buttons = Array.from(document.querySelectorAll('button, input[type="submit"], input[type="button"], input[type="reset"]'));
+    const selects = Array.from(document.querySelectorAll('select')).filter(el => !ehElementoDoMano(el));
+    const textareas = Array.from(document.querySelectorAll('textarea')).filter(el => !ehElementoDoMano(el));
+    const buttons = Array.from(document.querySelectorAll('button, input[type="submit"], input[type="button"], input[type="reset"]'))
+      .filter(el => !ehElementoDoMano(el));
     const iframes = document.querySelectorAll('iframe, frame').length;
 
     const elementos = [...visibleInputs, ...selects, ...textareas, ...buttons].slice(0, 120);
@@ -1130,21 +1150,48 @@
     'marcar_procedimentos'
   ]);
 
-  const REGEX_BOTAO_PROIBIDO_AVANCO = /\b(enviar|solicitar|finalizar|gravar|salvar|concluir|excluir|apagar|cancelar|voltar|limpar|editar|sair|fechar|imprimir)\b/i;
-  const REGEX_BOTAO_AVANCO_POSITIVO = /\b(continuar|prosseguir|avancar|proximo|proxima|pesquisar|procurar|confirmar|selecionar|incluir|seguir|agendar)\b/i;
+  const TELAS_VOLTAR_PERMITIDO = new Set([
+    'cadweb_confirmacao',
+    'marcar_passo1',
+    'marcar_procedimentos',
+    'marcar_final',
+    'marcar_resumo'
+  ]);
 
-  function botaoEhProibidoParaAvanco(el) {
-    if (!el || el.disabled) return true;
+  const REGEX_BOTAO_PROIBIDO_SEM_VOLTAR = /\b(enviar|solicitar|finalizar|gravar|salvar|concluir|excluir|apagar|cancelar|limpar|editar|sair|fechar|imprimir)\b/i;
+  const REGEX_BOTAO_PROIBIDO_AVANCO = /\b(enviar|solicitar|finalizar|gravar|salvar|concluir|excluir|apagar|cancelar|voltar|limpar|editar|sair|fechar|imprimir)\b/i;
+  const REGEX_BOTAO_AVANCO_PRIORITARIO = /\b(continuar|prosseguir|avancar|proximo|proxima|ok|confirmar)\b/i;
+  const REGEX_BOTAO_AVANCO_POSITIVO = /\b(continuar|prosseguir|avancar|proximo|proxima|pesquisar|procurar|confirmar|ok|selecionar|incluir|seguir|agendar)\b/i;
+  const REGEX_BOTAO_VOLTAR_POSITIVO = /\b(voltar|anterior|retornar)\b/i;
+
+  function obterDescricaoBotao(el) {
+    if (!el) return '';
+    return normTexto([
+      el.id || '',
+      el.getAttribute?.('name') || '',
+      el.getAttribute?.('value') || '',
+      el.value || '',
+      el.title || '',
+      el.textContent || ''
+    ].join(' '));
+  }
+
+  function botaoEstaOcultoOuDesabilitado(el) {
+    if (!el || el.disabled || ehElementoDoMano(el)) return true;
     const tipo = String(el.getAttribute?.('type') || el.type || '').toLowerCase();
     if (tipo === 'hidden') return true;
     if (el.style && el.style.display === 'none') return true;
-    const desc = normTexto([
-      el.id || '',
-      el.getAttribute?.('name') || '',
-      el.value || '',
-      el.textContent || ''
-    ].join(' '));
-    return REGEX_BOTAO_PROIBIDO_AVANCO.test(desc);
+    return false;
+  }
+
+  function botaoEhProibidoParaAvanco(el) {
+    if (botaoEstaOcultoOuDesabilitado(el)) return true;
+    return REGEX_BOTAO_PROIBIDO_AVANCO.test(obterDescricaoBotao(el));
+  }
+
+  function botaoEhProibidoParaVoltar(el) {
+    if (botaoEstaOcultoOuDesabilitado(el)) return true;
+    return REGEX_BOTAO_PROIBIDO_SEM_VOLTAR.test(obterDescricaoBotao(el));
   }
 
   function localizarBotaoAvancoIntermediario(telaAtual) {
@@ -1170,16 +1217,37 @@
       .filter(el => !botaoEhProibidoParaAvanco(el));
     if (candidatos.length === 0) return null;
 
-    const matchPositivo = candidatos.find(el => {
-      const desc = normTexto([el.value || '', el.textContent || '', el.getAttribute?.('name') || '', el.id || ''].join(' '));
-      return REGEX_BOTAO_AVANCO_POSITIVO.test(desc);
-    });
+    const matchPrioritario = candidatos.find(el => REGEX_BOTAO_AVANCO_PRIORITARIO.test(obterDescricaoBotao(el)));
+    if (matchPrioritario) return matchPrioritario;
+
+    const matchPositivo = candidatos.find(el => REGEX_BOTAO_AVANCO_POSITIVO.test(obterDescricaoBotao(el)));
     if (matchPositivo) return matchPositivo;
 
     if ((telaAtual === 'marcar_passo1' || telaAtual === 'marcar_procedimentos') && candidatos.length === 1) {
       return candidatos[0];
     }
     return null;
+  }
+
+  function localizarBotaoVoltarSisreg() {
+    const diretos = Array.from(
+      document.querySelectorAll('input[name="btn_voltar"], input[name="btnVoltar"], input#btn_voltar, input#btnVoltar, button[name="btn_voltar"], button[name="btnVoltar"]') || []
+    );
+    for (const direto of diretos) {
+      if (!botaoEhProibidoParaVoltar(direto)) return direto;
+    }
+    const candidatos = Array.from(document.querySelectorAll('input[type="button"], button, input[type="submit"]') || [])
+      .filter(el => !botaoEhProibidoParaVoltar(el));
+    return candidatos.find(el => REGEX_BOTAO_VOLTAR_POSITIVO.test(obterDescricaoBotao(el))) || null;
+  }
+
+  function acionarElementoIntermediarioSeguro(btn) {
+    if (!btn) return;
+    if (typeof btn.click === 'function') {
+      btn.click();
+    } else if (typeof Event === 'function' && typeof btn.dispatchEvent === 'function') {
+      btn.dispatchEvent(new Event('click', { bubbles: true }));
+    }
   }
 
   function avancarFaseIntermediariaSisreg() {
@@ -1210,7 +1278,7 @@
     }
 
     const btn = localizarBotaoAvancoIntermediario(telaAtual);
-    if (!btn) {
+    if (!btn || botaoEhProibidoParaAvanco(btn)) {
       return {
         ok: false,
         bloqueado: false,
@@ -1219,16 +1287,50 @@
       };
     }
 
-    if (typeof btn.click === 'function') {
-      btn.click();
-    } else if (typeof Event === 'function' && typeof btn.dispatchEvent === 'function') {
-      btn.dispatchEvent(new Event('click', { bubbles: true }));
-    }
+    acionarElementoIntermediarioSeguro(btn);
 
     return {
       ok: true,
       tela: telaAtual,
-      acao: String(btn.value || btn.textContent || btn.getAttribute?.('name') || 'Avançar').trim()
+      acao: String(btn.value || btn.getAttribute?.('value') || btn.textContent || btn.getAttribute?.('name') || 'Avançar').trim()
+    };
+  }
+
+  function voltarFaseSisreg() {
+    const telaAtual = detectarTelaSisreg();
+    if (!TELAS_VOLTAR_PERMITIDO.has(telaAtual)) {
+      return {
+        ok: false,
+        bloqueado: true,
+        tela: telaAtual,
+        motivo: 'Voltar etapa não disponível nesta tela.'
+      };
+    }
+
+    const btnVoltar = localizarBotaoVoltarSisreg();
+    if (btnVoltar && !botaoEhProibidoParaVoltar(btnVoltar)) {
+      acionarElementoIntermediarioSeguro(btnVoltar);
+      return {
+        ok: true,
+        tela: telaAtual,
+        acao: String(btnVoltar.value || btnVoltar.getAttribute?.('value') || btnVoltar.textContent || 'Voltar').trim()
+      };
+    }
+
+    if (typeof window !== 'undefined' && window.history && typeof window.history.back === 'function') {
+      window.history.back();
+      return {
+        ok: true,
+        tela: telaAtual,
+        acao: 'Voltar (histórico)'
+      };
+    }
+
+    return {
+      ok: false,
+      bloqueado: false,
+      tela: telaAtual,
+      motivo: 'Botão Voltar não encontrado nesta tela.'
     };
   }
 
@@ -1293,6 +1395,306 @@
     }
   }
 
+  function definirConteudoEstaticoSvg(el, svgMarkup) {
+    if (!el) return;
+    try {
+      if ('innerHTML' in el || typeof document.createElementNS === 'function') {
+        el.innerHTML = svgMarkup;
+      }
+    } catch (_) {}
+  }
+
+  const MANO_SVG = {
+    clipboard: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6"/><path d="M9 16h4"/></svg>',
+    minus: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+    expand: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+    close: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
+    user: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
+    fill: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+    trash: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+    arrowLeft: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>',
+    arrowRight: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>',
+    lock: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>'
+  };
+
+  const MANO_FLOAT_CSS = `
+    #mano-float-widget, #mano-float-widget *, #mano-float-reabrir, #mano-float-reabrir * {
+      box-sizing: border-box !important;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif !important;
+      letter-spacing: normal !important;
+      line-height: 1.35 !important;
+    }
+    #mano-float-widget {
+      position: fixed !important;
+      right: 16px !important;
+      bottom: 16px !important;
+      width: 318px !important;
+      z-index: 2147483000 !important;
+      background: #ffffff !important;
+      border: 1px solid #cbd5e1 !important;
+      border-radius: 14px !important;
+      box-shadow: 0 18px 40px -10px rgba(15, 23, 42, 0.28), 0 0 0 1px rgba(15, 76, 129, 0.12) !important;
+      color: #0f172a !important;
+      font-size: 12px !important;
+      overflow: hidden !important;
+      margin: 0 !important;
+      padding: 0 !important;
+    }
+    #mano-float-widget[hidden], #mano-float-reabrir[hidden], #mano-float-body[hidden],
+    #mano-float-bairro-status[hidden], #mano-float-exames[hidden],
+    #mano-float-btn-preencher[hidden], #mano-float-btn-limpar[hidden],
+    #mano-float-btn-voltar[hidden], #mano-float-btn-avancar[hidden],
+    #mano-float-nav-row[hidden], #mano-float-trava-final[hidden], #mano-float-feedback[hidden] {
+      display: none !important;
+    }
+    #mano-float-hdr {
+      background: linear-gradient(135deg, #0b3d6b 0%, #0f4c81 60%, #1d4ed8 100%) !important;
+      color: #ffffff !important;
+      padding: 9px 11px !important;
+      display: flex !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      gap: 8px !important;
+      cursor: move !important;
+      user-select: none !important;
+    }
+    .mf-hdr-brand {
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 7px !important;
+      font-size: 12.5px !important;
+      font-weight: 700 !important;
+      color: #ffffff !important;
+    }
+    .mf-hdr-badge {
+      font-size: 10px !important;
+      font-weight: 700 !important;
+      background: rgba(255, 255, 255, 0.18) !important;
+      padding: 1px 6px !important;
+      border-radius: 999px !important;
+      color: #e0f2fe !important;
+    }
+    .mf-hdr-btns {
+      display: flex !important;
+      align-items: center !important;
+      gap: 5px !important;
+    }
+    .mf-icon-btn {
+      width: 26px !important;
+      height: 26px !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      background: rgba(255, 255, 255, 0.16) !important;
+      color: #ffffff !important;
+      border: 1px solid rgba(255, 255, 255, 0.18) !important;
+      border-radius: 7px !important;
+      cursor: pointer !important;
+      transition: background-color 150ms ease, transform 120ms ease !important;
+    }
+    .mf-icon-btn:hover { background: rgba(255, 255, 255, 0.28) !important; }
+    .mf-icon-btn-close:hover { background: #dc2626 !important; border-color: #ef4444 !important; }
+    .mf-icon-btn:focus-visible, .mf-btn:focus-visible, #mano-float-reabrir:focus-visible, #mano-float-exames:focus-visible {
+      outline: 2px solid #2563eb !important;
+      outline-offset: 2px !important;
+    }
+    #mano-float-body {
+      padding: 10px 11px !important;
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 8px !important;
+      background: #ffffff !important;
+    }
+    #mano-float-stepper {
+      background: #f0f7ff !important;
+      border: 1px solid #bfdbfe !important;
+      border-radius: 9px !important;
+      padding: 6px 8px !important;
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 5px !important;
+    }
+    .mf-stepper-dots {
+      display: grid !important;
+      grid-template-columns: repeat(5, 1fr) !important;
+      gap: 4px !important;
+    }
+    .mf-step-bar {
+      height: 4px !important;
+      border-radius: 999px !important;
+      background: #cbd5e1 !important;
+      transition: background-color 160ms ease !important;
+    }
+    .mf-step-bar.done { background: #10b981 !important; }
+    .mf-step-bar.active { background: #0f4c81 !important; }
+    #mano-float-stepper-label {
+      font-size: 11px !important;
+      font-weight: 700 !important;
+      color: #1e3a8a !important;
+      text-align: center !important;
+    }
+    #mano-float-resumo {
+      display: flex !important;
+      align-items: flex-start !important;
+      gap: 7px !important;
+      font-size: 11.5px !important;
+      font-weight: 600 !important;
+      color: #1e293b !important;
+      background: #f8fafc !important;
+      border: 1px solid #e2e8f0 !important;
+      border-radius: 9px !important;
+      padding: 7px 9px !important;
+      word-break: break-word !important;
+    }
+    .mf-resumo-ico { color: #0f4c81 !important; flex-shrink: 0 !important; margin-top: 1px !important; display: inline-flex !important; }
+    #mano-float-bairro-status {
+      font-size: 11.5px !important;
+      font-weight: 700 !important;
+      border-radius: 9px !important;
+      padding: 7px 9px !important;
+      border: 1px solid rgba(15, 23, 42, 0.08) !important;
+    }
+    #mano-float-exames {
+      width: 100% !important;
+      min-height: 54px !important;
+      padding: 7px 9px !important;
+      border: 1px solid #cbd5e1 !important;
+      border-radius: 9px !important;
+      font-size: 11.5px !important;
+      color: #0f172a !important;
+      background: #ffffff !important;
+      resize: vertical !important;
+    }
+    #mano-float-actions {
+      display: flex !important;
+      gap: 6px !important;
+      align-items: center !important;
+    }
+    #mano-float-nav-row {
+      display: grid !important;
+      grid-template-columns: 1fr 1.3fr !important;
+      gap: 6px !important;
+      align-items: stretch !important;
+    }
+    .mf-btn {
+      height: 36px !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      gap: 6px !important;
+      border-radius: 8px !important;
+      padding: 0 10px !important;
+      margin: 0 !important;
+      font-size: 12px !important;
+      font-weight: 700 !important;
+      cursor: pointer !important;
+      border: 1px solid transparent !important;
+      text-decoration: none !important;
+      transition: background-color 150ms ease, filter 150ms ease, transform 100ms ease !important;
+    }
+    .mf-btn:hover:not(:disabled) { filter: brightness(0.95) !important; }
+    .mf-btn:active:not(:disabled) { transform: scale(0.98) !important; }
+    .mf-btn:disabled { opacity: 0.48 !important; cursor: not-allowed !important; }
+    .mf-btn-fill {
+      flex: 1 !important;
+      background: #0f766e !important;
+      color: #ffffff !important;
+      border-color: #0d9488 !important;
+    }
+    .mf-btn-clear {
+      width: 36px !important;
+      flex: 0 0 36px !important;
+      padding: 0 !important;
+      background: #fef2f2 !important;
+      color: #b91c1c !important;
+      border-color: #fecaca !important;
+    }
+    .mf-btn-back {
+      background: #ffffff !important;
+      color: #334155 !important;
+      border-color: #cbd5e1 !important;
+    }
+    .mf-btn-back:hover:not(:disabled) { background: #f1f5f9 !important; filter: none !important; }
+    .mf-btn-next {
+      background: linear-gradient(135deg, #0b3d6b 0%, #1d4ed8 100%) !important;
+      color: #ffffff !important;
+      border-color: #1e40af !important;
+      grid-column: auto !important;
+    }
+    .mf-btn-next.mf-span-2 {
+      grid-column: 1 / -1 !important;
+    }
+    .mf-btn-back.mf-span-2 {
+      grid-column: 1 / -1 !important;
+    }
+    #mano-float-trava-final {
+      display: flex !important;
+      align-items: flex-start !important;
+      gap: 7px !important;
+      font-size: 11px !important;
+      font-weight: 700 !important;
+      color: #78350f !important;
+      background: #fffbeb !important;
+      border: 1px solid #f59e0b !important;
+      border-radius: 9px !important;
+      padding: 7px 9px !important;
+    }
+    .mf-trava-ico { color: #d97706 !important; flex-shrink: 0 !important; margin-top: 1px !important; display: inline-flex !important; }
+    #mano-float-feedback {
+      font-size: 11px !important;
+      font-weight: 700 !important;
+      padding: 4px 2px 0 !important;
+    }
+    #mano-float-footer {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      gap: 5px !important;
+      font-size: 10.5px !important;
+      font-weight: 600 !important;
+      color: #64748b !important;
+      border-top: 1px solid #f1f5f9 !important;
+      padding-top: 6px !important;
+    }
+    #mano-float-reabrir {
+      position: fixed !important;
+      right: 16px !important;
+      bottom: 16px !important;
+      z-index: 2147483000 !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 7px !important;
+      background: linear-gradient(135deg, #0b3d6b 0%, #1d4ed8 100%) !important;
+      color: #ffffff !important;
+      border: 1.5px solid #93c5fd !important;
+      border-radius: 999px !important;
+      padding: 8px 15px !important;
+      font-size: 12px !important;
+      font-weight: 700 !important;
+      cursor: pointer !important;
+      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.28) !important;
+      transition: transform 150ms ease, filter 150ms ease !important;
+    }
+    #mano-float-reabrir:hover { filter: brightness(1.06) !important; transform: translateY(-1px) !important; }
+    @media (prefers-reduced-motion: reduce) {
+      #mano-float-widget *, #mano-float-reabrir { transition: none !important; }
+    }
+  `;
+
+  function injetarEstilosPainelFlutuante() {
+    try {
+      if (typeof document.getElementById === 'function' && document.getElementById('mano-float-styles')) return;
+      const parent = document.head || document.body;
+      if (!parent || typeof parent.appendChild !== 'function' || typeof document.createElement !== 'function') return;
+      const styleEl = document.createElement('style');
+      styleEl.id = 'mano-float-styles';
+      styleEl.textContent = MANO_FLOAT_CSS;
+      parent.appendChild(styleEl);
+    } catch (_) {}
+  }
+
   function obterEstadoPainelFlutuante() {
     if (!window.__manoFloatUiState) {
       window.__manoFloatUiState = {
@@ -1324,6 +1726,8 @@
       return null;
     }
 
+    injetarEstilosPainelFlutuante();
+
     const st = obterEstadoPainelFlutuante();
     if (payloadForcado !== undefined) {
       st.payload = payloadForcado || null;
@@ -1334,25 +1738,13 @@
       reabrirBtn = document.createElement('button');
       reabrirBtn.id = 'mano-float-reabrir';
       reabrirBtn.type = 'button';
-      reabrirBtn.textContent = '📋 Abrir Mano';
       reabrirBtn.hidden = true;
-      if (reabrirBtn.style) {
-        reabrirBtn.style.position = 'fixed';
-        reabrirBtn.style.right = '16px';
-        reabrirBtn.style.bottom = '16px';
-        reabrirBtn.style.zIndex = '2147483000';
-        reabrirBtn.style.background = 'linear-gradient(135deg, #0b3d6b, #1d4ed8)';
-        reabrirBtn.style.backgroundColor = '#0f4c81';
-        reabrirBtn.style.color = '#ffffff';
-        reabrirBtn.style.border = '2px solid #93c5fd';
-        reabrirBtn.style.borderRadius = '999px';
-        reabrirBtn.style.padding = '8px 14px';
-        reabrirBtn.style.fontFamily = 'Segoe UI, Arial, sans-serif';
-        reabrirBtn.style.fontSize = '12px';
-        reabrirBtn.style.fontWeight = '800';
-        reabrirBtn.style.cursor = 'pointer';
-        reabrirBtn.style.boxShadow = '0 8px 20px rgba(15, 23, 42, 0.25)';
-      }
+      const reabrirIco = document.createElement('span');
+      definirConteudoEstaticoSvg(reabrirIco, MANO_SVG.clipboard);
+      const reabrirLbl = document.createElement('span');
+      reabrirLbl.textContent = 'Abrir Mano';
+      reabrirBtn.appendChild(reabrirIco);
+      reabrirBtn.appendChild(reabrirLbl);
       if (typeof reabrirBtn.addEventListener === 'function') {
         reabrirBtn.addEventListener('click', () => {
           st.fechado = false;
@@ -1367,82 +1759,41 @@
       box = document.createElement('div');
       box.id = 'mano-float-widget';
       box.setAttribute?.('data-mano-tela', telaAtual);
-      if (box.style) {
-        box.style.position = 'fixed';
-        box.style.right = '16px';
-        box.style.bottom = '16px';
-        box.style.width = '308px';
-        box.style.zIndex = '2147483000';
-        box.style.backgroundColor = '#ffffff';
-        box.style.border = '1.5px solid #1e40af';
-        box.style.borderRadius = '14px';
-        box.style.boxShadow = '0 14px 34px rgba(15, 23, 42, 0.26)';
-        box.style.fontFamily = 'Segoe UI, Arial, sans-serif';
-        box.style.fontSize = '12px';
-        box.style.color = '#0f172a';
-        box.style.overflow = 'hidden';
-      }
 
       const hdr = document.createElement('div');
       hdr.id = 'mano-float-hdr';
-      if (hdr.style) {
-        hdr.style.background = 'linear-gradient(135deg, #0b3d6b, #1d4ed8)';
-        hdr.style.backgroundColor = '#0f4c81';
-        hdr.style.color = '#ffffff';
-        hdr.style.padding = '8px 10px';
-        hdr.style.display = 'flex';
-        hdr.style.alignItems = 'center';
-        hdr.style.justifyContent = 'space-between';
-        hdr.style.cursor = 'move';
-        hdr.style.fontWeight = '800';
-        hdr.style.userSelect = 'none';
-      }
-      const hdrTitle = document.createElement('span');
-      hdrTitle.textContent = '📋 Mano SISREG · v1.3';
+      const hdrTitle = document.createElement('div');
+      hdrTitle.className = 'mf-hdr-brand';
+      const hdrIco = document.createElement('span');
+      definirConteudoEstaticoSvg(hdrIco, MANO_SVG.clipboard);
+      const hdrName = document.createElement('span');
+      hdrName.textContent = 'Mano SISREG';
+      const hdrBadge = document.createElement('span');
+      hdrBadge.className = 'mf-hdr-badge';
+      hdrBadge.textContent = 'v1.4';
+      hdrTitle.appendChild(hdrIco);
+      hdrTitle.appendChild(hdrName);
+      hdrTitle.appendChild(hdrBadge);
+
       const hdrBtns = document.createElement('div');
-      if (hdrBtns.style) {
-        hdrBtns.style.display = 'flex';
-        hdrBtns.style.alignItems = 'center';
-        hdrBtns.style.gap = '4px';
-      }
+      hdrBtns.className = 'mf-hdr-btns';
+
       const btnMin = document.createElement('button');
       btnMin.id = 'mano-float-min';
       btnMin.type = 'button';
-      btnMin.textContent = '—';
-      btnMin.title = 'Minimizar';
-      if (btnMin.style) {
-        btnMin.style.width = '26px';
-        btnMin.style.height = '24px';
-        btnMin.style.padding = '0';
-        btnMin.style.display = 'inline-flex';
-        btnMin.style.alignItems = 'center';
-        btnMin.style.justifyContent = 'center';
-        btnMin.style.background = 'rgba(255,255,255,0.18)';
-        btnMin.style.color = '#ffffff';
-        btnMin.style.border = '0';
-        btnMin.style.borderRadius = '6px';
-        btnMin.style.cursor = 'pointer';
-        btnMin.style.fontWeight = '800';
-      }
+      btnMin.className = 'mf-icon-btn';
+      btnMin.title = 'Minimizar ou expandir';
+      btnMin.setAttribute?.('aria-label', 'Minimizar painel');
+      definirConteudoEstaticoSvg(btnMin, MANO_SVG.minus);
+
       const btnClose = document.createElement('button');
       btnClose.id = 'mano-float-close';
       btnClose.type = 'button';
-      btnClose.textContent = '✕';
+      btnClose.className = 'mf-icon-btn mf-icon-btn-close';
       btnClose.title = 'Fechar painel (pode reabrir a qualquer momento)';
-      if (btnClose.style) {
-        btnClose.style.width = '26px';
-        btnClose.style.height = '24px';
-        btnClose.style.padding = '0';
-        btnClose.style.display = 'inline-flex';
-        btnClose.style.alignItems = 'center';
-        btnClose.style.justifyContent = 'center';
-        btnClose.style.background = 'rgba(239,68,68,0.85)';
-        btnClose.style.color = '#ffffff';
-        btnClose.style.border = '0';
-        btnClose.style.borderRadius = '6px';
-        btnClose.style.cursor = 'pointer';
-        btnClose.style.fontWeight = '800';
-      }
+      btnClose.setAttribute?.('aria-label', 'Fechar painel');
+      definirConteudoEstaticoSvg(btnClose, MANO_SVG.close);
+
       hdrBtns.appendChild(btnMin);
       hdrBtns.appendChild(btnClose);
       hdr.appendChild(hdrTitle);
@@ -1450,175 +1801,127 @@
 
       const corpo = document.createElement('div');
       corpo.id = 'mano-float-body';
-      if (corpo.style) {
-        corpo.style.padding = '9px 10px';
-        corpo.style.display = 'flex';
-        corpo.style.flexDirection = 'column';
-        corpo.style.gap = '7px';
-      }
 
       const stepperEl = document.createElement('div');
       stepperEl.id = 'mano-float-stepper';
-      if (stepperEl.style) {
-        stepperEl.style.fontSize = '10.5px';
-        stepperEl.style.fontWeight = '800';
-        stepperEl.style.color = '#1e3a8a';
-        stepperEl.style.backgroundColor = '#eff6ff';
-        stepperEl.style.border = '1px solid #bfdbfe';
-        stepperEl.style.borderRadius = '6px';
-        stepperEl.style.padding = '4px 7px';
-        stepperEl.style.textAlign = 'center';
+      const stepperDots = document.createElement('div');
+      stepperDots.className = 'mf-stepper-dots';
+      for (let i = 1; i <= 5; i++) {
+        const bar = document.createElement('span');
+        bar.id = `mano-float-step-bar-${i}`;
+        bar.className = 'mf-step-bar';
+        stepperDots.appendChild(bar);
       }
+      const stepperLabel = document.createElement('div');
+      stepperLabel.id = 'mano-float-stepper-label';
+      stepperEl.appendChild(stepperDots);
+      stepperEl.appendChild(stepperLabel);
 
       const resumoEl = document.createElement('div');
       resumoEl.id = 'mano-float-resumo';
-      if (resumoEl.style) {
-        resumoEl.style.fontSize = '11.5px';
-        resumoEl.style.fontWeight = '700';
-        resumoEl.style.color = '#1e293b';
-        resumoEl.style.backgroundColor = '#f8fafc';
-        resumoEl.style.border = '1px solid #cbd5e1';
-        resumoEl.style.borderRadius = '7px';
-        resumoEl.style.padding = '5px 7px';
-        resumoEl.style.wordBreak = 'break-word';
-      }
+      const resumoIco = document.createElement('span');
+      resumoIco.className = 'mf-resumo-ico';
+      definirConteudoEstaticoSvg(resumoIco, MANO_SVG.user);
+      const resumoText = document.createElement('span');
+      resumoText.id = 'mano-float-resumo-text';
+      resumoEl.appendChild(resumoIco);
+      resumoEl.appendChild(resumoText);
 
       const bairroStatusEl = document.createElement('div');
       bairroStatusEl.id = 'mano-float-bairro-status';
       bairroStatusEl.hidden = true;
-      if (bairroStatusEl.style) {
-        bairroStatusEl.style.fontSize = '11.5px';
-        bairroStatusEl.style.fontWeight = '800';
-        bairroStatusEl.style.borderRadius = '7px';
-        bairroStatusEl.style.padding = '6px 8px';
-      }
 
       const examesEl = document.createElement('textarea');
       examesEl.id = 'mano-float-exames';
       examesEl.rows = 2;
       examesEl.placeholder = 'Exames (1 por linha ou vírgula)';
       examesEl.hidden = true;
-      if (examesEl.style) {
-        examesEl.style.width = '100%';
-        examesEl.style.boxSizing = 'border-box';
-        examesEl.style.padding = '6px';
-        examesEl.style.border = '1px solid #94a3b8';
-        examesEl.style.borderRadius = '7px';
-        examesEl.style.fontSize = '11.5px';
-        examesEl.style.fontFamily = 'inherit';
-      }
 
       const acoesRow = document.createElement('div');
       acoesRow.id = 'mano-float-actions';
-      if (acoesRow.style) {
-        acoesRow.style.display = 'flex';
-        acoesRow.style.gap = '6px';
-        acoesRow.style.alignItems = 'center';
-      }
 
       const btnPreencher = document.createElement('button');
       btnPreencher.id = 'mano-float-btn-preencher';
       btnPreencher.type = 'button';
-      if (btnPreencher.style) {
-        btnPreencher.style.flex = '1';
-        btnPreencher.style.height = '34px';
-        btnPreencher.style.boxSizing = 'border-box';
-        btnPreencher.style.display = 'inline-flex';
-        btnPreencher.style.alignItems = 'center';
-        btnPreencher.style.justifyContent = 'center';
-        btnPreencher.style.backgroundColor = '#15803d';
-        btnPreencher.style.color = '#ffffff';
-        btnPreencher.style.border = '0';
-        btnPreencher.style.borderRadius = '7px';
-        btnPreencher.style.padding = '0 10px';
-        btnPreencher.style.fontSize = '12px';
-        btnPreencher.style.fontWeight = '800';
-        btnPreencher.style.cursor = 'pointer';
-      }
+      btnPreencher.className = 'mf-btn mf-btn-fill';
+      const btnPreencherIco = document.createElement('span');
+      definirConteudoEstaticoSvg(btnPreencherIco, MANO_SVG.fill);
+      const btnPreencherLbl = document.createElement('span');
+      btnPreencherLbl.id = 'mano-float-preencher-lbl';
+      btnPreencher.appendChild(btnPreencherIco);
+      btnPreencher.appendChild(btnPreencherLbl);
 
       const btnLimpar = document.createElement('button');
       btnLimpar.id = 'mano-float-btn-limpar';
       btnLimpar.type = 'button';
-      btnLimpar.textContent = '🧹';
+      btnLimpar.className = 'mf-btn mf-btn-clear';
       btnLimpar.title = 'Limpar paciente da memória RAM';
-      if (btnLimpar.style) {
-        btnLimpar.style.width = '36px';
-        btnLimpar.style.height = '34px';
-        btnLimpar.style.boxSizing = 'border-box';
-        btnLimpar.style.display = 'inline-flex';
-        btnLimpar.style.alignItems = 'center';
-        btnLimpar.style.justifyContent = 'center';
-        btnLimpar.style.backgroundColor = '#fee2e2';
-        btnLimpar.style.color = '#991b1b';
-        btnLimpar.style.border = '1px solid #fca5a5';
-        btnLimpar.style.borderRadius = '7px';
-        btnLimpar.style.padding = '0';
-        btnLimpar.style.fontSize = '12px';
-        btnLimpar.style.fontWeight = '800';
-        btnLimpar.style.cursor = 'pointer';
-      }
+      btnLimpar.setAttribute?.('aria-label', 'Limpar memória RAM');
+      definirConteudoEstaticoSvg(btnLimpar, MANO_SVG.trash);
 
       acoesRow.appendChild(btnPreencher);
       acoesRow.appendChild(btnLimpar);
 
+      const navRow = document.createElement('div');
+      navRow.id = 'mano-float-nav-row';
+
+      const btnVoltar = document.createElement('button');
+      btnVoltar.id = 'mano-float-btn-voltar';
+      btnVoltar.type = 'button';
+      btnVoltar.className = 'mf-btn mf-btn-back';
+      btnVoltar.hidden = true;
+      const btnVoltarIco = document.createElement('span');
+      definirConteudoEstaticoSvg(btnVoltarIco, MANO_SVG.arrowLeft);
+      const btnVoltarLbl = document.createElement('span');
+      btnVoltarLbl.textContent = 'Voltar';
+      btnVoltar.appendChild(btnVoltarIco);
+      btnVoltar.appendChild(btnVoltarLbl);
+
       const btnAvancar = document.createElement('button');
       btnAvancar.id = 'mano-float-btn-avancar';
       btnAvancar.type = 'button';
+      btnAvancar.className = 'mf-btn mf-btn-next';
       btnAvancar.hidden = true;
-      if (btnAvancar.style) {
-        btnAvancar.style.width = '100%';
-        btnAvancar.style.height = '34px';
-        btnAvancar.style.boxSizing = 'border-box';
-        btnAvancar.style.display = 'inline-flex';
-        btnAvancar.style.alignItems = 'center';
-        btnAvancar.style.justifyContent = 'center';
-        btnAvancar.style.background = 'linear-gradient(135deg, #1d4ed8, #0f4c81)';
-        btnAvancar.style.backgroundColor = '#1d4ed8';
-        btnAvancar.style.color = '#ffffff';
-        btnAvancar.style.border = '0';
-        btnAvancar.style.borderRadius = '7px';
-        btnAvancar.style.padding = '0 10px';
-        btnAvancar.style.fontSize = '12px';
-        btnAvancar.style.fontWeight = '800';
-        btnAvancar.style.cursor = 'pointer';
-      }
+      const btnAvancarLbl = document.createElement('span');
+      btnAvancarLbl.id = 'mano-float-avancar-lbl';
+      const btnAvancarIco = document.createElement('span');
+      definirConteudoEstaticoSvg(btnAvancarIco, MANO_SVG.arrowRight);
+      btnAvancar.appendChild(btnAvancarLbl);
+      btnAvancar.appendChild(btnAvancarIco);
+
+      navRow.appendChild(btnVoltar);
+      navRow.appendChild(btnAvancar);
 
       const travaFinalEl = document.createElement('div');
       travaFinalEl.id = 'mano-float-trava-final';
       travaFinalEl.hidden = true;
-      travaFinalEl.textContent = '🔒 Última fase: botão Passar proibido — confira e envie manualmente no SISREG.';
-      if (travaFinalEl.style) {
-        travaFinalEl.style.fontSize = '11px';
-        travaFinalEl.style.fontWeight = '800';
-        travaFinalEl.style.color = '#78350f';
-        travaFinalEl.style.backgroundColor = '#fef3c7';
-        travaFinalEl.style.border = '1px solid #f59e0b';
-        travaFinalEl.style.borderRadius = '7px';
-        travaFinalEl.style.padding = '6px 8px';
-      }
+      const travaIco = document.createElement('span');
+      travaIco.className = 'mf-trava-ico';
+      definirConteudoEstaticoSvg(travaIco, MANO_SVG.lock);
+      const travaTxt = document.createElement('span');
+      travaTxt.textContent = 'Última fase: botão Passar proibido — confira e clique manualmente em Enviar no SISREG.';
+      travaFinalEl.appendChild(travaIco);
+      travaFinalEl.appendChild(travaTxt);
 
       const feedbackEl = document.createElement('div');
       feedbackEl.id = 'mano-float-feedback';
       feedbackEl.hidden = true;
-      if (feedbackEl.style) {
-        feedbackEl.style.fontSize = '11px';
-        feedbackEl.style.fontWeight = '700';
-        feedbackEl.style.color = '#065f46';
-      }
 
       const rodapeEl = document.createElement('div');
-      rodapeEl.textContent = '🔒 Nunca clica em Enviar/Confirmar';
-      if (rodapeEl.style) {
-        rodapeEl.style.fontSize = '10.5px';
-        rodapeEl.style.color = '#64748b';
-      }
+      rodapeEl.id = 'mano-float-footer';
+      const rodapeIco = document.createElement('span');
+      definirConteudoEstaticoSvg(rodapeIco, MANO_SVG.lock);
+      const rodapeTxt = document.createElement('span');
+      rodapeTxt.textContent = 'Nunca clica em Enviar/Confirmar final';
+      rodapeEl.appendChild(rodapeIco);
+      rodapeEl.appendChild(rodapeTxt);
 
       corpo.appendChild(stepperEl);
       corpo.appendChild(resumoEl);
       corpo.appendChild(bairroStatusEl);
       corpo.appendChild(examesEl);
       corpo.appendChild(acoesRow);
-      corpo.appendChild(btnAvancar);
+      corpo.appendChild(navRow);
       corpo.appendChild(travaFinalEl);
       corpo.appendChild(feedbackEl);
       corpo.appendChild(rodapeEl);
@@ -1661,11 +1964,25 @@
           if (res && res.ok && Array.isArray(res.preenchidos) && res.preenchidos.length > 0) {
             if (feedbackEl.style) feedbackEl.style.color = '#065f46';
             const av = res.avisos && res.avisos.length > 0 ? ` (${res.avisos.join('; ')})` : '';
-            feedbackEl.textContent = `✅ Preenchido: ${res.preenchidos.join(', ')}${av}`;
+            feedbackEl.textContent = `Preenchido: ${res.preenchidos.join(', ')}${av}`;
           } else {
             if (feedbackEl.style) feedbackEl.style.color = '#b91c1c';
             const av = res && res.avisos && res.avisos.length > 0 ? res.avisos.join('; ') : 'Nenhum campo encontrado nesta tela.';
-            feedbackEl.textContent = `⚠️ ${av}`;
+            feedbackEl.textContent = av;
+          }
+        });
+      }
+
+      if (typeof btnVoltar.addEventListener === 'function') {
+        btnVoltar.addEventListener('click', () => {
+          const resVol = voltarFaseSisreg();
+          feedbackEl.hidden = false;
+          if (resVol && resVol.ok) {
+            if (feedbackEl.style) feedbackEl.style.color = '#334155';
+            feedbackEl.textContent = `Voltando (${resVol.acao || 'Voltar'})...`;
+          } else {
+            if (feedbackEl.style) feedbackEl.style.color = '#b91c1c';
+            feedbackEl.textContent = resVol?.motivo || 'Não foi possível voltar nesta tela.';
           }
         });
       }
@@ -1676,10 +1993,10 @@
           feedbackEl.hidden = false;
           if (resAv && resAv.ok) {
             if (feedbackEl.style) feedbackEl.style.color = '#1d4ed8';
-            feedbackEl.textContent = `➡️ Avançando (${resAv.acao || 'Continuar'})...`;
+            feedbackEl.textContent = `Avançando (${resAv.acao || 'Continuar'})...`;
           } else {
             if (feedbackEl.style) feedbackEl.style.color = '#b91c1c';
-            feedbackEl.textContent = `⚠️ ${resAv?.motivo || 'Não foi possível passar de fase.'}`;
+            feedbackEl.textContent = resAv?.motivo || 'Não foi possível passar de fase.';
           }
         });
       }
@@ -1690,7 +2007,7 @@
             st.payload = null;
             feedbackEl.hidden = false;
             if (feedbackEl.style) feedbackEl.style.color = '#475569';
-            feedbackEl.textContent = '🧹 Memória limpa.';
+            feedbackEl.textContent = 'Memória RAM limpa.';
             montarOuAtualizarPainelFlutuanteSisreg(null);
           });
         });
@@ -1735,40 +2052,62 @@
 
     const corpoEl = typeof document.getElementById === 'function' ? document.getElementById('mano-float-body') : null;
     const minEl = typeof document.getElementById === 'function' ? document.getElementById('mano-float-min') : null;
-    const stepperNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-stepper') : null;
-    const resumoNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-resumo') : null;
+    const stepperLblNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-stepper-label') : null;
+    const resumoTextNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-resumo-text') : null;
     const bairroNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-bairro-status') : null;
     const examesNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-exames') : null;
     const btnFillNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-btn-preencher') : null;
+    const btnFillLblNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-preencher-lbl') : null;
     const btnClrNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-btn-limpar') : null;
+    const navRowNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-nav-row') : null;
+    const btnVoltarNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-btn-voltar') : null;
     const btnAvNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-btn-avancar') : null;
+    const btnAvLblNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-avancar-lbl') : null;
     const travaFinalNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-trava-final') : null;
 
-    if (stepperNode) {
+    const indiceEtapa = {
+      cadweb_busca: 1,
+      cadweb_confirmacao: 2,
+      marcar_passo1: 3,
+      marcar_procedimentos: 4,
+      marcar_final: 5
+    }[telaAtual] || 1;
+
+    for (let i = 1; i <= 5; i++) {
+      const bar = typeof document.getElementById === 'function' ? document.getElementById(`mano-float-step-bar-${i}`) : null;
+      if (bar) {
+        bar.className = `mf-step-bar${i < indiceEtapa ? ' done' : (i === indiceEtapa ? ' active' : '')}`;
+      }
+    }
+
+    if (stepperLblNode) {
       const mapasEtapas = {
         cadweb_busca: 'Etapa 1/5 · Busca CADWEB',
         cadweb_confirmacao: 'Etapa 2/5 · Conferir Bairro',
         marcar_passo1: 'Etapa 3/5 · Solicitação Passo 1',
         marcar_procedimentos: 'Etapa 4/5 · Exames Passo 2',
-        marcar_final: 'Etapa 5/5 · Formulário Final 🔒'
+        marcar_final: 'Etapa 5/5 · Formulário Final (Trava)'
       };
-      stepperNode.textContent = mapasEtapas[telaAtual] || 'Mano SISREG';
+      stepperLblNode.textContent = mapasEtapas[telaAtual] || 'Mano SISREG';
     }
 
     if (corpoEl) corpoEl.hidden = Boolean(st.minimizado);
-    if (minEl) minEl.textContent = st.minimizado ? '⬜' : '—';
+    if (minEl) {
+      definirConteudoEstaticoSvg(minEl, st.minimizado ? MANO_SVG.expand : MANO_SVG.minus);
+      minEl.title = st.minimizado ? 'Expandir' : 'Minimizar';
+    }
     box.hidden = Boolean(st.fechado);
     if (reabrirBtn) reabrirBtn.hidden = !st.fechado;
-    if (box.style) box.style.width = st.minimizado ? '195px' : '308px';
+    if (box.style) box.style.width = st.minimizado ? '210px' : '318px';
 
     const p = st.payload;
-    if (resumoNode) {
+    if (resumoTextNode) {
       if (p) {
         const nm = p.nome_paciente || '(Sem nome)';
         const cns = p.nu_cns ? ` · CNS ${p.nu_cns}` : '';
-        resumoNode.textContent = `👤 ${nm}${cns}`;
+        resumoTextNode.textContent = `${nm}${cns}`;
       } else {
-        resumoNode.textContent = 'Nenhum paciente na memória. Envie pela Prévia Regulação ou /admin/mano.';
+        resumoTextNode.textContent = 'Nenhum paciente na memória. Envie pela Prévia Regulação ou /admin/mano.';
       }
     }
 
@@ -1779,25 +2118,25 @@
         statusBairroAtual = vb ? vb.status : null;
         bairroNode.hidden = false;
         if (vb && vb.status === 'permitido') {
-          bairroNode.textContent = `✅ Bairro correto (${vb.bairroPermitido}) — Área da USF`;
+          bairroNode.textContent = `Bairro correto (${vb.bairroPermitido}) — Área da USF`;
           if (bairroNode.style) {
             bairroNode.style.backgroundColor = '#dcfce7';
             bairroNode.style.color = '#14532d';
           }
         } else if (vb && vb.status === 'fora_area') {
-          bairroNode.textContent = '⛔ BAIRRO FORA DA ÁREA (Regulação volta!)';
+          bairroNode.textContent = 'BAIRRO FORA DA ÁREA (Regulação volta!)';
           if (bairroNode.style) {
             bairroNode.style.backgroundColor = '#fee2e2';
             bairroNode.style.color = '#991b1b';
           }
         } else if (vb && vb.status === 'vazio') {
-          bairroNode.textContent = '⛔ BAIRRO EM BRANCO no cadastro!';
+          bairroNode.textContent = 'BAIRRO EM BRANCO no cadastro!';
           if (bairroNode.style) {
             bairroNode.style.backgroundColor = '#fee2e2';
             bairroNode.style.color = '#991b1b';
           }
         } else {
-          bairroNode.textContent = '⚠️ Confira se o bairro é Areias, Estância ou Caçote.';
+          bairroNode.textContent = 'Confira se o bairro é Areias, Estância ou Caçote.';
           if (bairroNode.style) {
             bairroNode.style.backgroundColor = '#fef3c7';
             bairroNode.style.color = '#78350f';
@@ -1826,22 +2165,30 @@
       } else {
         btnFillNode.hidden = false;
         const rotulosBotao = {
-          cadweb_busca: '✍️ Preencher Busca CADWEB',
-          marcar_passo1: '✍️ Preencher Passo 1',
-          marcar_procedimentos: '☑️ Marcar Exames (Passo 2)',
-          marcar_final: '✍️ Preencher Formulário Final'
+          cadweb_busca: 'Preencher Busca CADWEB',
+          marcar_passo1: 'Preencher Passo 1',
+          marcar_procedimentos: 'Marcar Exames (Passo 2)',
+          marcar_final: 'Preencher Formulário Final'
         };
-        btnFillNode.textContent = rotulosBotao[telaAtual] || '✍️ Preencher Tela';
+        const rotulo = rotulosBotao[telaAtual] || 'Preencher Tela';
+        if (btnFillLblNode) btnFillLblNode.textContent = rotulo;
+        btnFillNode.setAttribute?.('aria-label', rotulo);
         const temEx = Boolean(examesNode && String(examesNode.value || '').trim());
         btnFillNode.disabled = ehPasso2 ? !(p || temEx) : !p;
-        if (btnFillNode.style) {
-          btnFillNode.style.opacity = btnFillNode.disabled ? '0.5' : '1';
-        }
       }
     }
 
+    const podeVoltar = TELAS_VOLTAR_PERMITIDO.has(telaAtual);
+    const podeAvancarTela = telaAtual !== 'marcar_final' && TELAS_AVANCO_PERMITIDO.has(telaAtual);
+
+    if (btnVoltarNode) {
+      btnVoltarNode.hidden = !podeVoltar;
+      btnVoltarNode.disabled = !podeVoltar;
+      btnVoltarNode.className = `mf-btn mf-btn-back${!podeAvancarTela ? ' mf-span-2' : ''}`;
+    }
+
     if (btnAvNode) {
-      if (telaAtual === 'marcar_final' || !TELAS_AVANCO_PERMITIDO.has(telaAtual)) {
+      if (!podeAvancarTela) {
         btnAvNode.hidden = true;
         btnAvNode.disabled = true;
       } else {
@@ -1849,15 +2196,21 @@
         const bairroBloq = telaAtual === 'cadweb_confirmacao' &&
           (statusBairroAtual === 'fora_area' || statusBairroAtual === 'vazio');
         btnAvNode.disabled = bairroBloq;
-        if (btnAvNode.style) btnAvNode.style.opacity = bairroBloq ? '0.48' : '1';
+        btnAvNode.className = `mf-btn mf-btn-next${!podeVoltar ? ' mf-span-2' : ''}`;
         const rotulosAv = {
-          cadweb_busca: '➡️ Pesquisar no SISREG',
-          cadweb_confirmacao: bairroBloq ? '⛔ Bairro fora da área' : '➡️ Continuar (Bairro OK)',
-          marcar_passo1: '➡️ Passar para Exames',
-          marcar_procedimentos: '➡️ Passar para Final'
+          cadweb_busca: 'Pesquisar',
+          cadweb_confirmacao: bairroBloq ? 'Bairro fora da área' : 'Continuar',
+          marcar_passo1: 'Avançar (OK)',
+          marcar_procedimentos: 'Avançar para Final'
         };
-        btnAvNode.textContent = rotulosAv[telaAtual] || '➡️ Passar de Fase';
+        const textoAv = rotulosAv[telaAtual] || 'Passar de Fase';
+        if (btnAvLblNode) btnAvLblNode.textContent = textoAv;
+        btnAvNode.setAttribute?.('aria-label', textoAv);
       }
+    }
+
+    if (navRowNode) {
+      navRowNode.hidden = !podeVoltar && !podeAvancarTela;
     }
 
     if (travaFinalNode) {
@@ -1873,6 +2226,7 @@
   window.__manoVerificarBairroSisreg = aplicarSinalizacaoBairroCadweb;
   window.__manoMontarPainelFlutuante = montarOuAtualizarPainelFlutuanteSisreg;
   window.__manoAvancarFaseSisreg = avancarFaseIntermediariaSisreg;
+  window.__manoVoltarFaseSisreg = voltarFaseSisreg;
 
   try {
     if (detectarTelaSisreg() === 'cadweb_confirmacao') {
@@ -1915,6 +2269,8 @@
         sendResponse(window.__manoPreencherTelaSisreg(msg.payload));
       } else if (msg && msg.type === 'MANO_AVANCAR_FASE') {
         sendResponse(window.__manoAvancarFaseSisreg());
+      } else if (msg && msg.type === 'MANO_VOLTAR_FASE') {
+        sendResponse(window.__manoVoltarFaseSisreg());
       }
       return false;
     });

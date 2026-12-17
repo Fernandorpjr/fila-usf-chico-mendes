@@ -1,3 +1,20 @@
+:root {
+  --mano-bg: #eef2f7;
+  --mano-surface: #ffffff;
+  --mano-surface-muted: #f8fafc;
+  --mano-border: #dbe4ef;
+  --mano-text: #0f172a;
+  --mano-text-muted: #475569;
+  --mano-primary: #0f4c81;
+  --mano-primary-strong: #0b3d6b;
+  --mano-accent: #1d4ed8;
+  --mano-clinical: #0f766e;
+  --mano-success: #15803d;
+  --mano-danger: #b91c1c;
+  --mano-shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.05);
+  --mano-shadow-md: 0 8px 24px -6px rgba(15, 23, 42, 0.1);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -5,15 +22,16 @@
 body {
   margin: 0;
   font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-  background: #eef2f7;
-  color: #0f172a;
+  background: var(--mano-bg);
+  color: var(--mano-text);
+  -webkit-font-smoothing: antialiased;
 }
 
 .mano-topbar {
-  background: linear-gradient(135deg, #0b3d6b, #1d4ed8);
+  background: linear-gradient(135deg, var(--mano-primary-strong) 0%, var(--mano-primary) 55%, var(--mano-accent) 100%);
   color: #fff;
   padding: 12px 20px;
-  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 4px 16px rgba(11, 61, 107, 0.22);
 }
 
 .mano-topbar-inner {
@@ -716,4 +734,91 @@ body {
 
 .mano-feedback.erro {
   color: #b91c1c;
+}
+
+/* UI/UX Pro Max: tokens, SVG alignment, focus-visible, elevation & reduced motion */
+.mano-badge-admin,
+.mano-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mano-section-title {
+  width: 100%;
+  color: var(--mano-primary);
+}
+
+.mano-section-title svg {
+  flex-shrink: 0;
+}
+
+.card {
+  box-shadow: var(--mano-shadow-sm);
+  border-color: var(--mano-border);
+  transition: box-shadow 180ms ease, border-color 180ms ease;
+}
+
+.card:hover {
+  box-shadow: var(--mano-shadow-md);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background-color 150ms ease, border-color 150ms ease, filter 150ms ease, transform 100ms ease;
+}
+
+.btn svg {
+  flex-shrink: 0;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.btn:focus-visible,
+.mano-filter-chip:focus-visible,
+.mano-busca-input:focus-visible,
+.mano-form input:focus-visible,
+.mano-form select:focus-visible,
+.mano-form textarea:focus-visible,
+.mano-item:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.mano-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  height: 72px;
+  margin: 0 auto 14px;
+  border-radius: 18px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: var(--mano-primary);
+}
+
+.mano-empty-step {
+  transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.mano-empty-step:hover {
+  border-color: #93c5fd;
+  box-shadow: 0 6px 16px -6px rgba(15, 76, 129, 0.18);
+  transform: translateY(-1px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .btn,
+  .mano-empty-step,
+  .mano-item {
+    transition: none !important;
+    transform: none !important;
+  }
 }

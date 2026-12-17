@@ -1,9 +1,10 @@
-// Popup do Mano SISREG III (v1.0.0)
+// Popup do Mano SISREG III (v1.4.0)
 // Lê o payload temporário em RAM (chrome.storage.session), detecta a tela atual
-// do SISREG III e preenche visivelmente apenas os campos da tela aberta, sem clicar em nada.
+// do SISREG III e preenche visivelmente apenas os campos da tela aberta.
 const SISREG_ORIGIN_PREFIX = 'https://sisregiii.saude.gov.br/';
 const TELAS_PREENCHIVEIS = new Set(['cadweb_busca', 'marcar_passo1', 'marcar_procedimentos', 'marcar_final']);
 const TELAS_AVANCO_PERMITIDO = new Set(['cadweb_busca', 'cadweb_confirmacao', 'marcar_passo1', 'marcar_procedimentos']);
+const TELAS_VOLTAR_PERMITIDO = new Set(['cadweb_confirmacao', 'marcar_passo1', 'marcar_procedimentos', 'marcar_final', 'marcar_resumo']);
 const ROTULOS_TELA = {
   login: '🔐 Tela de Login (preenchimento manual obrigatório)',
   moldura_sisreg: '🧭 SISREG conectado (entre em Marcação / Cadastro para preencher)',
@@ -60,30 +61,53 @@ function atualizarBotaoPreencher() {
   atualizarBotaoAvancar();
 }
 
+function atualizarBotaoVoltar(podeAvancarTela) {
+  const btnVoltar = document.getElementById('btn-voltar');
+  const podeVoltar = Boolean(_tabIdAtual && TELAS_VOLTAR_PERMITIDO.has(_telaPrincipal));
+  if (btnVoltar) {
+    btnVoltar.hidden = !podeVoltar;
+    btnVoltar.disabled = !podeVoltar;
+    btnVoltar.className = `btn-back${!podeAvancarTela ? ' span-2' : ''}`;
+  }
+  return podeVoltar;
+}
+
 function atualizarBotaoAvancar() {
+  const navRow = document.getElementById('popup-nav-row');
   const btnAv = document.getElementById('btn-avancar');
+  const btnAvLbl = document.getElementById('btn-avancar-lbl');
   const travaEl = document.getElementById('popup-trava-final');
   const ehFinal = _telaPrincipal === 'marcar_final' || _telaPrincipal === 'marcar_resumo';
   if (travaEl) {
     travaEl.hidden = !ehFinal;
   }
+
+  const podeAvancarTela = Boolean(_tabIdAtual && TELAS_AVANCO_PERMITIDO.has(_telaPrincipal));
+  const podeVoltar = atualizarBotaoVoltar(podeAvancarTela);
+
+  if (navRow) {
+    navRow.hidden = !podeVoltar && !podeAvancarTela;
+  }
+
   if (!btnAv) return;
-  if (!_tabIdAtual || !TELAS_AVANCO_PERMITIDO.has(_telaPrincipal)) {
+  if (!podeAvancarTela) {
     btnAv.hidden = true;
     btnAv.disabled = true;
     return;
   }
   btnAv.hidden = false;
+  btnAv.className = `btn-next${!podeVoltar ? ' span-2' : ''}`;
   const bairroBloqueado = _telaPrincipal === 'cadweb_confirmacao' &&
     (_statusBairroAtual === 'fora_area' || _statusBairroAtual === 'vazio');
   btnAv.disabled = bairroBloqueado;
   const rotulos = {
-    cadweb_busca: '➡️ Pesquisar no SISREG',
-    cadweb_confirmacao: bairroBloqueado ? '⛔ Bairro fora da área (bloqueado)' : '➡️ Passar de Fase (Continuar)',
-    marcar_passo1: '➡️ Passar para Exames',
-    marcar_procedimentos: '➡️ Passar para Formulário Final'
+    cadweb_busca: 'Pesquisar',
+    cadweb_confirmacao: bairroBloqueado ? 'Bairro fora da área' : 'Continuar',
+    marcar_passo1: 'Avançar (OK)',
+    marcar_procedimentos: 'Avançar para Final'
   };
-  btnAv.textContent = rotulos[_telaPrincipal] || '➡️ Passar de Fase';
+  const txt = rotulos[_telaPrincipal] || 'Passar de Fase';
+  if (btnAvLbl) btnAvLbl.textContent = txt;
 }
 
 async function lerPayloadFallbackPopup() {
@@ -249,7 +273,7 @@ async function inspecionarTabSisreg() {
     _telaPrincipal = escolherTelaPrincipal(frames);
     _ultimoDiagnostico = {
       extensao: 'mano-sisreg',
-      versao: '1.3.0',
+      versao: '1.4.0',
       coletadoEm: new Date().toISOString(),
       telaPrincipal: _telaPrincipal,
       totalFrames: frames.length,
@@ -382,6 +406,36 @@ async function executarAvancoFase() {
   }
 }
 
+async function executarVoltarFase() {
+  if (!_tabIdAtual || !TELAS_VOLTAR_PERMITIDO.has(_telaPrincipal)) {
+    definirFeedback('Voltar etapa não está disponível nesta tela.', true);
+    return;
+  }
+  definirFeedback('Voltando etapa...');
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId: _tabIdAtual, allFrames: true },
+      files: ['content.js']
+    });
+    const execResults = await chrome.scripting.executeScript({
+      target: { tabId: _tabIdAtual, allFrames: true },
+      func: () => (typeof window.__manoVoltarFaseSisreg === 'function'
+        ? window.__manoVoltarFaseSisreg()
+        : null)
+    });
+    const resultados = (execResults || []).map(r => r && r.result).filter(Boolean);
+    const sucesso = resultados.find(r => r.ok);
+    if (sucesso) {
+      definirFeedback(`Voltando (${sucesso.acao || 'Voltar'}). Aguarde carregar a tela anterior.`);
+      return;
+    }
+    const bloq = resultados.find(r => r.motivo);
+    definirFeedback(bloq ? bloq.motivo : 'Botão Voltar não encontrado nesta tela.', true);
+  } catch (err) {
+    definirFeedback(`Falha ao voltar etapa: ${err?.message || 'erro desconhecido'}`, true);
+  }
+}
+
 async function limparMemoriaExtensao() {
   chrome.runtime.sendMessage({ type: 'MANO_BG_CLEAR_PAYLOAD' }, async () => {
     if (chrome.runtime.lastError) {
@@ -406,6 +460,7 @@ async function copiarDiagnostico() {
 
 document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('btn-preencher')?.addEventListener('click', executarPreenchimentoTela);
+  document.getElementById('btn-voltar')?.addEventListener('click', executarVoltarFase);
   document.getElementById('btn-avancar')?.addEventListener('click', executarAvancoFase);
   document.getElementById('btn-testar')?.addEventListener('click', async () => {
     await carregarPayloadMemoria();
