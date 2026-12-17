@@ -15,6 +15,19 @@
       .toLowerCase();
   }
 
+  function limparNomeProfissional(raw) {
+    let s = String(raw || '').trim();
+    if (!s) return '';
+    s = s.split(/\s*[·|]\s*/)[0].trim();
+    s = s.replace(/\s*[-–]\s*(?:crm|coren|cro|crefito)\b.*$/i, '').trim();
+    s = s.replace(/^(?:dr\.?|dra\.?|doutor|doutora|medico|medica|m[eé]dico|m[eé]dica|enf\.?|enfermeir[oa])\s+/i, '').trim();
+    return s;
+  }
+
+  function escaparRegex(s) {
+    return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
   function detectarTelaSisreg() {
     const host = String(window.location.host || '');
     const pathname = String(window.location.pathname || '');
@@ -50,7 +63,7 @@
       if (document.querySelector('textarea[name="observacao"]')) {
         return 'marcar_final';
       }
-      if (document.querySelector('input[name="cid10"], input[name="nomeprofsol"]')) {
+      if (document.querySelector('select[name="pa"], input[name="cid10"], input[name="nomeprofsol"]')) {
         return 'marcar_passo1';
       }
       if (document.querySelector('input[type="checkbox"][name^="pa"]') && document.querySelector('input[name="btnConfirmar"]')) {
@@ -165,23 +178,86 @@
     return true;
   }
 
-  function definirSelectPorTexto(el, desejado, avisos, nomeCampo) {
+  function extrairTokensSignificativos(strNorm) {
+    const stopwords = new Set(['de', 'da', 'do', 'dos', 'das', 'em', 'para', 'com', 'por', 'ao', 'aos', 'na', 'no', 'nas', 'nos']);
+    return String(strNorm || '')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter(tok => tok.length >= 3 && !stopwords.has(tok));
+  }
+
+  function definirSelectPorTexto(el, desejado, avisos, nomeCampo, modo = 'padrao') {
     if (!el) return false;
     if (el.disabled || el.readOnly) {
       avisos.push(`Campo "${nomeCampo}" está bloqueado/somente leitura.`);
       return false;
     }
-    const alvoNorm = normTexto(desejado);
-    if (!alvoNorm) return false;
 
-    const options = Array.from(el.options || []);
-    const match = options.find(opt => {
+    const textoBusca = modo === 'profissional'
+      ? (limparNomeProfissional(desejado) || String(desejado || ''))
+      : String(desejado || '');
+    const alvoNorm = normTexto(textoBusca);
+    const alvoDigitos = modo === 'profissional' ? String(desejado || '').replace(/\D/g, '') : '';
+    if (!alvoNorm && !alvoDigitos) return false;
+
+    const candidatos = Array.from(el.options || []).filter(opt => {
+      if (!opt || opt.disabled) return false;
       const valNorm = normTexto(opt.value);
-      const txtNorm = normTexto(opt.text);
-      return valNorm === alvoNorm || txtNorm === alvoNorm || txtNorm.includes(alvoNorm);
+      const txtNorm = normTexto(opt.textContent || opt.text);
+      if (!valNorm && !txtNorm) return false;
+      if (!valNorm && (txtNorm.startsWith('selecione') || txtNorm.startsWith('escolha') || txtNorm.includes('---'))) return false;
+      return true;
     });
 
-    if (!match) {
+    let melhor = null;
+
+    // Tier 1: igualdade exata por value, text ou dígitos do CPF
+    melhor = candidatos.find(opt => {
+      const valNorm = normTexto(opt.value);
+      const txtNorm = normTexto(opt.textContent || opt.text);
+      if (alvoDigitos && alvoDigitos.length >= 11 && String(opt.value || '').replace(/\D/g, '') === alvoDigitos) {
+        return true;
+      }
+      return (alvoNorm && (valNorm === alvoNorm || txtNorm === alvoNorm));
+    }) || null;
+
+    // Tier 2: substring exata com preferência por fronteira de palavra e opção mais curta
+    if (!melhor && alvoNorm) {
+      const reWord = new RegExp(`(?:^|[^a-z0-9])${escaparRegex(alvoNorm)}(?:$|[^a-z0-9])`);
+      const subs = candidatos
+        .map(opt => {
+          const txtNorm = normTexto(opt.textContent || opt.text);
+          if (!txtNorm.includes(alvoNorm)) return null;
+          return {
+            opt,
+            fronteira: reWord.test(txtNorm) ? 1 : 0,
+            len: txtNorm.length
+          };
+        })
+        .filter(Boolean)
+        .sort((a, b) => (b.fronteira - a.fronteira) || (a.len - b.len));
+      if (subs.length > 0) melhor = subs[0].opt;
+    }
+
+    // Tier 3: sobreposição de tokens significativos (>= 75% para >=3 tokens, ou 100% para 1-2 tokens)
+    if (!melhor && alvoNorm) {
+      const tokensAlvo = extrairTokensSignificativos(alvoNorm);
+      if (tokensAlvo.length > 0) {
+        const minHits = tokensAlvo.length >= 3 ? Math.ceil(tokensAlvo.length * 0.75) : tokensAlvo.length;
+        const ranked = candidatos
+          .map(opt => {
+            const txtNorm = normTexto(opt.textContent || opt.text);
+            const hits = tokensAlvo.filter(t => txtNorm.includes(t)).length;
+            if (hits < minHits) return null;
+            return { opt, hits, len: txtNorm.length };
+          })
+          .filter(Boolean)
+          .sort((a, b) => (b.hits - a.hits) || (a.len - b.len));
+        if (ranked.length > 0) melhor = ranked[0].opt;
+      }
+    }
+
+    if (!melhor) {
       avisos.push(`Opção "${desejado}" não encontrada em "${nomeCampo}". Selecione manualmente.`);
       return false;
     }
@@ -189,9 +265,9 @@
     const proto = window.HTMLSelectElement ? window.HTMLSelectElement.prototype : null;
     const desc = proto ? Object.getOwnPropertyDescriptor(proto, 'value') : null;
     if (desc && typeof desc.set === 'function') {
-      desc.set.call(el, match.value);
+      desc.set.call(el, melhor.value);
     } else {
-      el.value = match.value;
+      el.value = melhor.value;
     }
 
     if (typeof Event === 'function') {
@@ -250,6 +326,9 @@
     }
 
     if (tela === 'marcar_passo1') {
+      if (payload.pa && definirSelectPorTexto(document.querySelector('select[name="pa"]'), payload.pa, avisos, 'Procedimento Ambulatorial (pa)', 'procedimento')) {
+        preenchidos.push('pa');
+      }
       if (payload.ret) {
         if (definirCheckbox(document.querySelector('input[name="ret"]'), true, avisos, 'ret')) {
           preenchidos.push('ret');
@@ -258,8 +337,25 @@
       if (payload.cid10 && definirValorTexto(document.querySelector('input[name="cid10"]'), payload.cid10, avisos, 'cid10')) {
         preenchidos.push('cid10');
       }
-      if (payload.nomeprofsol && definirValorTexto(document.querySelector('input[name="nomeprofsol"]'), payload.nomeprofsol, avisos, 'nomeprofsol')) {
-        preenchidos.push('nomeprofsol');
+      let profSelectOk = false;
+      const buscaProf = payload.cpfprofsol || payload.nomeprofsol;
+      if (buscaProf) {
+        const elCpfProf = document.querySelector('select[name="cpfprofsol"]');
+        if (elCpfProf && definirSelectPorTexto(elCpfProf, buscaProf, avisos, 'Profissional Solicitante (cpfprofsol)', 'profissional')) {
+          preenchidos.push('cpfprofsol');
+          profSelectOk = true;
+        }
+      }
+      if (payload.nomeprofsol) {
+        const elNomeProf = document.querySelector('input[name="nomeprofsol"]');
+        if (elNomeProf && !elNomeProf.disabled && !elNomeProf.readOnly) {
+          const nomeLimpo = limparNomeProfissional(payload.nomeprofsol) || payload.nomeprofsol;
+          if (definirValorTexto(elNomeProf, nomeLimpo, avisos, 'nomeprofsol')) {
+            preenchidos.push('nomeprofsol');
+          }
+        } else if (elNomeProf && (elNomeProf.disabled || elNomeProf.readOnly) && !profSelectOk) {
+          avisos.push('Campo "nomeprofsol" está bloqueado/somente leitura.');
+        }
       }
 
       return {

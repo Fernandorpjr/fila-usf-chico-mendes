@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão Mano SISREG III v1.0.2 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
+test('Extensão Mano SISREG III v1.0.3 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.0.2');
+  assert.equal(manifest.version, '1.0.3');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.background?.service_worker, 'background.js');
 
@@ -92,8 +92,10 @@ test('background.js sanitiza payload com allowlist estrita e descarta campos pro
     patient_id: 42,
     nu_cns: ' 700000000000001 ',
     nome_paciente: ' PACIENTE FICTICIO ',
+    pa: ' Cardiologia ',
     ret: 'true',
     cid10: ' I10 ',
+    cpfprofsol: ' 12345678909 ',
     senha: 'segredo_nunca_guardar',
     imagem_base64: 'data:image/jpeg;base64,ABC'
   });
@@ -101,8 +103,10 @@ test('background.js sanitiza payload com allowlist estrita e descarta campos pro
   assert.equal(out.patient_id, 42);
   assert.equal(out.nu_cns, '700000000000001');
   assert.equal(out.nome_paciente, 'PACIENTE FICTICIO');
+  assert.equal(out.pa, 'Cardiologia');
   assert.equal(out.ret, true);
   assert.equal(out.cid10, 'I10');
+  assert.equal(out.cpfprofsol, '12345678909');
   assert.equal(out.senha, undefined);
   assert.equal(out.imagem_base64, undefined);
   assert.ok(out.expira_em > out.enviado_em);
@@ -169,6 +173,8 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
       Boolean,
       String,
       Object,
+      Math,
+      RegExp,
       Event: class FakeEvent {
         constructor(type, opts) { this.type = type; this.opts = opts; }
       },
@@ -234,30 +240,58 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
   assert.equal(maeEl.value, 'MAE FICTICIA');
   assert.equal(dnEl.value, '01/02/1980');
 
-  // 3) Passo 1 de Marcação (/cgi-bin/marcar) -> ret, cid10 e nomeprofsol
+  // 3) Passo 1 de Marcação (/cgi-bin/marcar) -> pa, ret, cid10, cpfprofsol (select) e nomeprofsol (input)
+  const paEl = makeEl('select', { name: 'pa' }, {
+    options: [
+      { value: '', text: 'Selecione...' },
+      { value: '101', text: 'CONSULTA EM CARDIOLOGIA - ADULTO' },
+      { value: '202', text: 'EXAME DE ULTRASSONOGRAFIA ABDOMINAL' }
+    ]
+  });
   const retEl = makeEl('input', { name: 'ret', type: 'checkbox' });
   const cidEl = makeEl('input', { name: 'cid10', type: 'text' });
+  const cpfProfEl = makeEl('select', { name: 'cpfprofsol' }, {
+    options: [
+      { value: '', text: 'Selecione o profissional' },
+      { value: '11122233344', text: 'JOAO CARLOS SILVA' },
+      { value: '55566677788', text: 'MARIA SOUZA' }
+    ]
+  });
   const profEl = makeEl('input', { name: 'nomeprofsol', type: 'text' });
   const passo1 = montarSandbox({
     host: 'sisregiii.saude.gov.br',
     pathname: '/cgi-bin/marcar',
     elementsMap: {
+      'select[name="pa"]': paEl,
       'input[name="ret"]': retEl,
       'input[name="cid10"]': cidEl,
+      'select[name="cpfprofsol"]': cpfProfEl,
       'input[name="nomeprofsol"]': profEl
     }
   });
   assert.equal(passo1.win.__manoDetectarTelaSisreg(), 'marcar_passo1');
   const rP1 = passo1.win.__manoPreencherTelaSisreg({
+    pa: 'Cardiologia',
     ret: true,
     cid10: 'I10',
-    nomeprofsol: 'DR FICTICIO'
+    nomeprofsol: 'Dr. João Carlos Silva · CRM 12345'
   });
   assert.equal(rP1.ok, true);
-  assert.deepEqual(Array.from(rP1.preenchidos), ['ret', 'cid10', 'nomeprofsol']);
+  assert.deepEqual(Array.from(rP1.preenchidos), ['pa', 'ret', 'cid10', 'cpfprofsol', 'nomeprofsol']);
+  assert.equal(paEl.value, '101');
   assert.equal(retEl.checked, true);
   assert.equal(cidEl.value, 'I10');
-  assert.equal(profEl.value, 'DR FICTICIO');
+  assert.equal(cpfProfEl.value, '11122233344');
+  assert.equal(profEl.value, 'João Carlos Silva');
+
+  // 3b) Quando o procedimento `pa` não existe na lista, não adivinha e registra aviso
+  paEl.value = '';
+  const rP1Miss = passo1.win.__manoPreencherTelaSisreg({
+    pa: 'ESPECIALIDADE INEXISTENTE XYZ',
+    cid10: 'I10'
+  });
+  assert.equal(paEl.value, '');
+  assert.ok(rP1Miss.avisos.some(a => a.includes('Procedimento Ambulatorial')));
 
   // 4) Formulário final (/cgi-bin/marcar) -> dt_desejada (por name), carater (normalizado), crm, observacao; assinatura readOnly intacta
   const dtEl = makeEl('input', { id: 'dp1797503957264', name: 'dt_desejada', type: 'text' });
@@ -356,10 +390,10 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(okRes.attrs['data-mano-ext-version'], '1.0.2');
+  assert.equal(okRes.attrs['data-mano-ext-version'], '1.0.3');
   assert.equal(okRes.posted.length, 1);
   assert.equal(okRes.posted[0].msg.type, 'MANO_EXT_READY');
-  assert.equal(okRes.posted[0].msg.version, '1.0.2');
+  assert.equal(okRes.posted[0].msg.version, '1.0.3');
 
   // 2) Receiving end does not exist (SW inativo após reload de v0.2.0) -> NÃO finge ok; retorna serviceWorkerOff=true ao ping
   const offRes = await executarBridge({

@@ -72,8 +72,9 @@ function renderizarCardPayload(payload) {
     if (card) card.className = 'card status-ok';
     const nome = _payloadAtivo.nome_paciente || '(Sem nome)';
     const cns = _payloadAtivo.nu_cns ? `CNS ${ _payloadAtivo.nu_cns }` : 'Sem CNS';
+    const paTxt = _payloadAtivo.pa ? ` · PA ${ _payloadAtivo.pa }` : '';
     const cid = _payloadAtivo.cid10 ? ` · CID ${ _payloadAtivo.cid10 }` : '';
-    if (texto) texto.textContent = `${nome} (${cns}${cid})`;
+    if (texto) texto.textContent = `${nome} (${cns}${paTxt}${cid})`;
     const hora = _payloadAtivo.enviado_em
       ? new Date(_payloadAtivo.enviado_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
       : '';
@@ -199,7 +200,7 @@ async function inspecionarTabSisreg() {
     _telaPrincipal = escolherTelaPrincipal(frames);
     _ultimoDiagnostico = {
       extensao: 'mano-sisreg',
-      versao: '1.0.2',
+      versao: '1.0.3',
       coletadoEm: new Date().toISOString(),
       telaPrincipal: _telaPrincipal,
       totalFrames: frames.length,
@@ -250,14 +251,14 @@ async function executarPreenchimentoTela() {
 
     if (sucesso) {
       const listaCampos = sucesso.preenchidos.join(', ');
-      const extraAviso = avisos.length > 0 ? ` (${avisos[0]})` : '';
+      const extraAviso = avisos.length > 0 ? ` (${avisos.join('; ')})` : '';
       definirFeedback(
         `✅ Preenchido (${listaCampos}). Confira os dados na tela e clique manualmente no botão do SISREG.${extraAviso}`
       );
       return;
     }
 
-    const erroMsg = avisos[0] || 'Nenhum campo preenchível encontrado nesta tela para os dados enviados.';
+    const erroMsg = avisos.length > 0 ? avisos.join('; ') : 'Nenhum campo preenchível encontrado nesta tela para os dados enviados.';
     definirFeedback(`⚠️ ${erroMsg}`, true);
   } catch (err) {
     definirFeedback(`Falha ao preencher: ${err?.message || 'erro desconhecido'}`, true);

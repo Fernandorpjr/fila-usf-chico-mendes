@@ -1,7 +1,7 @@
 // Service Worker da Extensão Mano SISREG III (v1.0.2)
 // Armazena o payload ativo SOMENTE em memória RAM (chrome.storage.session),
 // com expiração automática de 30 minutos e allowlist estrita de campos.
-const EXT_VERSION = '1.0.2';
+const EXT_VERSION = '1.0.3';
 const STORAGE_KEY = 'mano_payload_ativo';
 const PAYLOAD_TTL_MS = 30 * 60 * 1000;
 
@@ -46,9 +46,11 @@ function sanitizarPayloadMano(raw) {
     nome_paciente: limparStr(raw.nome_paciente, 180),
     nome_mae: limparStr(raw.nome_mae, 180),
     dt_nascimento: limparStr(raw.dt_nascimento, 15),
+    pa: limparStr(raw.pa, 180),
     ret: Boolean(raw.ret === true || raw.ret === 'true' || raw.ret === 1 || raw.ret === '1'),
     cid10: limparStr(raw.cid10, 20),
     nomeprofsol: limparStr(raw.nomeprofsol, 150),
+    cpfprofsol: limparStr(raw.cpfprofsol, 40),
     crm: limparStr(raw.crm, 40),
     dt_desejada: limparStr(raw.dt_desejada, 20),
     carater: limparStr(raw.carater, 40),
@@ -60,6 +62,7 @@ function sanitizarPayloadMano(raw) {
   const temAlgumDado = Boolean(
     sanitizado.nu_cns ||
     sanitizado.nome_paciente ||
+    sanitizado.pa ||
     sanitizado.cid10 ||
     sanitizado.observacao
   );
@@ -73,6 +76,7 @@ function criarResumoPayload(payload) {
     patient_id: payload.patient_id || null,
     nome_paciente: payload.nome_paciente || '',
     nu_cns: payload.nu_cns || '',
+    pa: payload.pa || '',
     cid10: payload.cid10 || '',
     enviado_em: payload.enviado_em,
     expira_em: payload.expira_em

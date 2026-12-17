@@ -146,17 +146,39 @@
     }
   }
 
+  function separarMedicoEConselho(medicoEmitenteRaw) {
+    const raw = String(medicoEmitenteRaw || '').trim();
+    if (!raw) return { nome: '', crm: '' };
+    const partes = raw.split(/\s*[·|]\s*/).map(p => p.trim()).filter(Boolean);
+    if (partes.length >= 2) {
+      return {
+        nome: partes[0],
+        crm: partes.slice(1).join(' ')
+      };
+    }
+    const mCrm = raw.match(/^(.*?)\s*[-–]\s*((?:crm|coren|cro|crefito)\b.*)$/i);
+    if (mCrm) {
+      return {
+        nome: mCrm[1].trim(),
+        crm: mCrm[2].trim()
+      };
+    }
+    return { nome: raw, crm: '' };
+  }
+
   function preencherFormulario(item) {
     const campos = item.campos_json || {};
     const ext = item.dados_extras || {};
+    const medSep = separarMedicoEConselho(item.medico_emitente);
     const map = {
       nu_cns: campos.nu_cns || item.paciente_cns || '',
       nome_paciente: campos.nome_paciente || item.fila_nome || item.paciente_nome_ocr || '',
       nome_mae: campos.nome_mae || ext.paciente_mae || '',
       dt_nascimento: campos.dt_nascimento || ext.paciente_data_nascimento || '',
+      pa: campos.pa || ext.especialidade || '',
       cid10: campos.cid10 || ext.cid10 || '',
-      nomeprofsol: campos.nomeprofsol || item.medico_emitente || '',
-      crm: campos.crm || '',
+      nomeprofsol: campos.nomeprofsol || medSep.nome || '',
+      crm: campos.crm || medSep.crm || '',
       dt_desejada: campos.dt_desejada || '',
       carater: campos.carater || '',
       observacao: campos.observacao || ext.observacoes_revisada || ext.justificativa || item.observacoes || ''
@@ -174,7 +196,7 @@
   }
 
   function coletarCamposFormulario() {
-    const ids = ['nu_cns', 'nome_paciente', 'nome_mae', 'dt_nascimento', 'cid10', 'nomeprofsol', 'crm', 'dt_desejada', 'carater', 'observacao'];
+    const ids = ['nu_cns', 'nome_paciente', 'nome_mae', 'dt_nascimento', 'pa', 'cid10', 'nomeprofsol', 'crm', 'dt_desejada', 'carater', 'observacao'];
     const campos = {};
     for (const k of ids) {
       const input = el(`f-${k}`);
