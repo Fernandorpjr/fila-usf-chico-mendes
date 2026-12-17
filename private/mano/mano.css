@@ -5,12 +5,12 @@
 body {
   margin: 0;
   font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-  background: #f1f5f9;
+  background: #eef2f7;
   color: #0f172a;
 }
 
 .mano-topbar {
-  background: linear-gradient(135deg, #0f4c81, #1d4ed8);
+  background: linear-gradient(135deg, #0b3d6b, #1d4ed8);
   color: #fff;
   padding: 14px 20px;
   display: flex;
@@ -18,6 +18,7 @@ body {
   align-items: center;
   gap: 16px;
   flex-wrap: wrap;
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.14);
 }
 
 .mano-topbar-left {
@@ -74,9 +75,9 @@ body {
 .card {
   background: #fff;
   border: 1px solid #cbd5e1;
-  border-radius: 12px;
-  padding: 14px;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+  border-radius: 14px;
+  padding: 16px;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
 }
 
 .card-head {
@@ -450,9 +451,110 @@ body {
   filter: brightness(1.06);
 }
 
+.btn-close-topbar {
+  background: rgba(239, 68, 68, 0.9);
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.btn-close-topbar:hover {
+  background: #dc2626;
+}
+
+.btn-close-soft {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+
+.btn-close-soft:hover {
+  background: #fee2e2;
+  border-color: #f87171;
+}
+
+.pill-pendente {
+  background: #fef3c7 !important;
+  border-color: #fcd34d !important;
+  color: #92400e !important;
+}
+
+.pill-revisao {
+  background: #dbeafe !important;
+  border-color: #93c5fd !important;
+  color: #1e40af !important;
+}
+
+.pill-concluido {
+  background: #dcfce7 !important;
+  border-color: #86efac !important;
+  color: #166534 !important;
+}
+
 .mano-empty {
   text-align: center;
-  padding: 42px 24px;
+  padding: 44px 28px;
+}
+
+.mano-empty-icon {
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 12px;
+  border-radius: 16px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+}
+
+.mano-empty h3 {
+  margin: 0 0 6px;
+  font-size: 18px;
+  color: #0f172a;
+}
+
+.mano-empty-sub {
+  margin: 0 auto 22px;
+  max-width: 520px;
+  color: #475569;
+  font-size: 13.5px;
+}
+
+.mano-empty-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  text-align: left;
+  max-width: 780px;
+  margin: 0 auto;
+}
+
+@media (max-width: 760px) {
+  .mano-empty-steps {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mano-empty-step {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mano-empty-step strong {
+  font-size: 13px;
+  color: #0f4c81;
+}
+
+.mano-empty-step span {
+  font-size: 12px;
+  color: #475569;
+  line-height: 1.4;
 }
 
 .aviso-ativo {

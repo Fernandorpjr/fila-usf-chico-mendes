@@ -1370,6 +1370,21 @@
     return '';
   }
 
+  function extrairPaLimpoDaHierarquia(hierarchyRaw, espVal) {
+    const fallback = String(espVal || '').trim();
+    const raw = String(hierarchyRaw || '').trim();
+    if (!raw) return fallback;
+    const genericos = new Set(['procedimento ambulatorial', 'grupo principal', 'procedimentos', 'consultas', 'exames']);
+    const partes = raw.split('>').map(p => p.trim()).filter(Boolean).reverse();
+    for (const parte of partes) {
+      const limpa = parte.replace(/^\s*\d+(?:\.\d+)*\s*[-–.)]?\s*/, '').replace(/\s+/g, ' ').trim();
+      if (!limpa) continue;
+      if (genericos.has(normSisregFront(limpa))) continue;
+      return limpa;
+    }
+    return fallback;
+  }
+
   function separarSolicitanteCrmPrevia(medicoRaw, crmRaw) {
     const med = String(medicoRaw || '').trim();
     let crm = String(crmRaw || '').trim();
@@ -1378,7 +1393,7 @@
     if (partes.length >= 2) {
       return { nomeprofsol: partes[0], crm: crm || partes.slice(1).join(' ') };
     }
-    const mCrm = med.match(/^(.*?)\s*[-–]\s*((?:crm|coren|cro|crefito)\b.*)$/i);
+    const mCrm = med.match(/^(.*?)\s*(?:[-–(]\s*|\s+)((?:crm|coren|cro|crefito)\b[^)]*)\)?$/i);
     if (mCrm) {
       return { nomeprofsol: mCrm[1].trim(), crm: crm || mCrm[2].trim() };
     }
@@ -1393,11 +1408,28 @@
     };
     const sugTop = _copilotoState.sugestoes?.[0]?.resultados?.[0] || null;
     const espVal = valDom('sr-especialidade', d.especialidade_ou_exame);
-    const paVal = (sugTop && sugTop.hierarchy) || espVal || '';
+    const paVal = extrairPaLimpoDaHierarquia(sugTop && sugTop.hierarchy, espVal);
     const procs = Array.isArray(d.procedimentos_pedidos)
       ? d.procedimentos_pedidos.map(p => String(p || '').trim()).filter(Boolean)
       : [];
-    const procLista = procs.length > 0 ? procs.join('\n') : (espVal || (sugTop && sugTop.name) || '');
+    const espNorm = normSisregFront(espVal);
+    const procsCoincideEsp = procs.length > 0 && (!espNorm || procs.some(p => {
+      const pn = normSisregFront(p);
+      return pn === espNorm || espNorm.includes(pn) || pn.includes(espNorm);
+    }));
+    let procLista = '';
+    if (procsCoincideEsp) {
+      procLista = procs.join('\n');
+    } else if (espVal) {
+      procLista = espVal.split(/\s*[;\n]+\s*/).map(s => s.trim()).filter(Boolean).join('\n');
+    } else if (sugTop && sugTop.name) {
+      procLista = sugTop.name;
+    }
+
+    const cnsRaw = valDom('sr-cns', d.paciente_cns);
+    const cnsDigits = cnsRaw.replace(/\D/g, '');
+    const cnsFinal = cnsDigits.length === 15 ? cnsDigits : cnsRaw;
+
     const { nomeprofsol, crm } = separarSolicitanteCrmPrevia(
       valDom('sr-solicitante', d.medico_solicitante),
       d.crm_conselho
@@ -1415,7 +1447,7 @@
 
     return {
       patient_id: _copilotoState.patientId || null,
-      nu_cns: valDom('sr-cns', d.paciente_cns),
+      nu_cns: cnsFinal,
       nome_paciente: valDom('sr-nome', d.paciente_nome || _copilotoState.patientNomeFila),
       nome_mae: valDom('sr-mae', d.paciente_mae),
       dt_nascimento: valDom('sr-dn', d.paciente_dn),
@@ -1485,7 +1517,12 @@
       window.removeEventListener('message', onResp);
       clearTimeout(timer);
       if (msg.ok) {
-        if (typeof showToast === 'function') showToast('🚀 Dados enviados da Prévia para a Extensão SISREG! Agora vá na aba do SISREG III.');
+        const resumoEnviado = [
+          payload.nome_paciente || 'Paciente',
+          payload.pa ? `PA: ${payload.pa}` : '',
+          payload.procedimento_nome ? `Proc: ${payload.procedimento_nome.split('\n')[0]}` : ''
+        ].filter(Boolean).join(' · ');
+        if (typeof showToast === 'function') showToast(`🚀 Enviado para Extensão SISREG (${resumoEnviado})!`);
       } else if (typeof showToast === 'function') {
         showToast(msg.error || '⚠️ Extensão Mano não respondeu. Recarregue a extensão em chrome://extensions.', true);
       }
@@ -2782,7 +2819,7 @@
         destino_ia: 'sisreg',
         codigo_solicitacao: d.codigo_solicitacao || null,
         especialidade: d.especialidade_ou_exame || null,
-        pa_sisreg: (_copilotoState.sugestoes?.[0]?.resultados?.[0]?.hierarchy || '') || null,
+        pa_sisreg: extrairPaLimpoDaHierarquia(_copilotoState.sugestoes?.[0]?.resultados?.[0]?.hierarchy, d.especialidade_ou_exame) || null,
         procedimentos_pedidos: Array.isArray(d.procedimentos_pedidos) ? d.procedimentos_pedidos : [],
         hipotese_diagnostica: d.hipotese_diagnostica || null,
         cid10: d.cid10 || null,

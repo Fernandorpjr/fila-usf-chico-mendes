@@ -201,6 +201,10 @@ test('Mano Fase 1 (Segurança Admin & Privacidade): bloqueia 401/403 para não-a
   const regSisregSrc = fs.readFileSync(path.join(ROOT, 'public', 'regulacao-sisreg.js'), 'utf8');
   assert.equal(regSisregSrc.includes('enviarPreviaParaExtensaoMano'), true);
   assert.equal(regSisregSrc.includes('isAdminManoPermitido'), true);
+  assert.equal(regSisregSrc.includes('extrairPaLimpoDaHierarquia'), true);
+  assert.equal(frontHtml.includes('id="btn-fechar-pagina"'), true);
+  assert.equal(frontHtml.includes('id="btn-fechar-editor"'), true);
+  assert.equal(frontHtml.includes('class="mano-empty-steps"'), true);
   assert.equal(frontHtml.includes('id="f-pa"'), true);
   assert.equal(frontHtml.includes('id="f-procedimento_nome"'), true);
   assert.equal(frontHtml.includes('id="f-ret"'), true);

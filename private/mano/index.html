@@ -19,6 +19,7 @@
       <span id="mano-db-pill" class="mano-pill">Conectando...</span>
       <button id="btn-atualizar-lista" class="btn btn-outline" type="button">🔄 Atualizar Lista</button>
       <a class="btn btn-outline" href="/">← Voltar ao Sistema de Filas</a>
+      <button id="btn-fechar-pagina" class="btn btn-close-topbar" type="button" title="Fechar esta aba ou voltar ao Sistema de Filas">✕ Fechar</button>
     </div>
   </header>
 
@@ -51,8 +52,23 @@
 
     <section class="mano-workspace">
       <div id="mano-empty" class="card mano-empty">
+        <div class="mano-empty-icon">📋</div>
         <h3>Selecione um encaminhamento à esquerda</h3>
-        <p>O documento aparecerá ao lado do formulário editável do SISREG III.</p>
+        <p class="mano-empty-sub">O documento aparecerá ao lado do formulário editável do SISREG III para conferência e envio assistido.</p>
+        <div class="mano-empty-steps">
+          <div class="mano-empty-step">
+            <strong>1. Confira o documento</strong>
+            <span>Amplie, gire ou use ✨ Ler com IA para preencher os campos.</span>
+          </div>
+          <div class="mano-empty-step">
+            <strong>2. Envie para o SISREG</strong>
+            <span>Clique em 🚀 Enviar e use o painel flutuante na aba do SISREG.</span>
+          </div>
+          <div class="mano-empty-step">
+            <strong>3. Conclua com segurança</strong>
+            <span>O envio final no SISREG é sempre seu; depois registre o código aqui.</span>
+          </div>
+        </div>
       </div>
 
       <div id="mano-editor" class="mano-split" hidden>
@@ -77,7 +93,10 @@
         <div class="card mano-form-card">
           <div class="card-head">
             <h2>Dados para o SISREG III</h2>
-            <span id="form-status-pill" class="mano-pill">Pendente</span>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span id="form-status-pill" class="mano-pill pill-pendente">Pendente</span>
+              <button id="btn-fechar-editor" class="btn btn-sm btn-close-soft" type="button" title="Fechar este atendimento e voltar à lista">✕ Fechar</button>
+            </div>
           </div>
 
           <form id="mano-form" class="mano-form">

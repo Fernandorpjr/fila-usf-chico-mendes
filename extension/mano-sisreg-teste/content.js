@@ -316,16 +316,25 @@
     const iframes = document.querySelectorAll('iframe, frame').length;
 
     const elementos = [...visibleInputs, ...selects, ...textareas, ...buttons].slice(0, 120);
-    const estruturaCampos = elementos.map(el => ({
-      tag: el.tagName.toLowerCase(),
-      type: el.tagName === 'INPUT' ? String(el.getAttribute('type') || 'text').toLowerCase() : null,
-      id: el.id || null,
-      name: el.getAttribute('name') || null,
-      role: el.getAttribute('role') || null,
-      disabled: Boolean(el.disabled),
-      readOnly: Boolean(el.readOnly),
-      visible: el.style ? el.style.display !== 'none' : true
-    }));
+    const estruturaCampos = elementos.map(el => {
+      const tag = el.tagName.toLowerCase();
+      const type = el.tagName === 'INPUT' ? String(el.getAttribute('type') || 'text').toLowerCase() : null;
+      const ehBotao = tag === 'button' || (type && TIPOS_BOTAO.has(type));
+      const lbl = ehBotao
+        ? (String(el.value || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40) || null)
+        : null;
+      return {
+        tag,
+        type,
+        id: el.id || null,
+        name: el.getAttribute('name') || null,
+        role: el.getAttribute('role') || null,
+        ...(ehBotao ? { labelBotao: lbl } : {}),
+        disabled: Boolean(el.disabled),
+        readOnly: Boolean(el.readOnly),
+        visible: el.style ? el.style.display !== 'none' : true
+      };
+    });
 
     const telaDetectada = detectarTelaSisreg();
     const verificacaoBairro = telaDetectada === 'cadweb_confirmacao'
@@ -1121,8 +1130,8 @@
     'marcar_procedimentos'
   ]);
 
-  const REGEX_BOTAO_PROIBIDO_AVANCO = /\b(enviar|confirmar|solicitar|finalizar|gravar|salvar|concluir|excluir|apagar|cancelar|voltar|limpar)\b/i;
-  const REGEX_BOTAO_AVANCO_POSITIVO = /\b(continuar|prosseguir|avancar|proximo|proxima|pesquisar)\b/i;
+  const REGEX_BOTAO_PROIBIDO_AVANCO = /\b(enviar|solicitar|finalizar|gravar|salvar|concluir|excluir|apagar|cancelar|voltar|limpar|editar|sair|fechar|imprimir)\b/i;
+  const REGEX_BOTAO_AVANCO_POSITIVO = /\b(continuar|prosseguir|avancar|proximo|proxima|pesquisar|procurar|confirmar|selecionar|incluir|seguir|agendar)\b/i;
 
   function botaoEhProibidoParaAvanco(el) {
     if (!el || el.disabled) return true;
@@ -1167,7 +1176,7 @@
     });
     if (matchPositivo) return matchPositivo;
 
-    if (telaAtual === 'marcar_passo1' && candidatos.length === 1) {
+    if ((telaAtual === 'marcar_passo1' || telaAtual === 'marcar_procedimentos') && candidatos.length === 1) {
       return candidatos[0];
     }
     return null;
@@ -1288,6 +1297,7 @@
     if (!window.__manoFloatUiState) {
       window.__manoFloatUiState = {
         minimizado: false,
+        fechado: false,
         posLeft: null,
         posTop: null,
         payload: null
@@ -1301,9 +1311,13 @@
     const existente = typeof document.getElementById === 'function'
       ? document.getElementById('mano-float-widget')
       : null;
+    const reabrirExistente = typeof document.getElementById === 'function'
+      ? document.getElementById('mano-float-reabrir')
+      : null;
 
     if (!TELAS_PAINEL_FLUTUANTE.has(telaAtual)) {
       if (existente && typeof existente.remove === 'function') existente.remove();
+      if (reabrirExistente && typeof reabrirExistente.remove === 'function') reabrirExistente.remove();
       return null;
     }
     if (!document.body || typeof document.body.appendChild !== 'function' || typeof document.createElement !== 'function') {
@@ -1315,6 +1329,39 @@
       st.payload = payloadForcado || null;
     }
 
+    let reabrirBtn = reabrirExistente;
+    if (!reabrirBtn) {
+      reabrirBtn = document.createElement('button');
+      reabrirBtn.id = 'mano-float-reabrir';
+      reabrirBtn.type = 'button';
+      reabrirBtn.textContent = '📋 Abrir Mano';
+      reabrirBtn.hidden = true;
+      if (reabrirBtn.style) {
+        reabrirBtn.style.position = 'fixed';
+        reabrirBtn.style.right = '16px';
+        reabrirBtn.style.bottom = '16px';
+        reabrirBtn.style.zIndex = '2147483000';
+        reabrirBtn.style.background = 'linear-gradient(135deg, #0b3d6b, #1d4ed8)';
+        reabrirBtn.style.backgroundColor = '#0f4c81';
+        reabrirBtn.style.color = '#ffffff';
+        reabrirBtn.style.border = '2px solid #93c5fd';
+        reabrirBtn.style.borderRadius = '999px';
+        reabrirBtn.style.padding = '8px 14px';
+        reabrirBtn.style.fontFamily = 'Segoe UI, Arial, sans-serif';
+        reabrirBtn.style.fontSize = '12px';
+        reabrirBtn.style.fontWeight = '800';
+        reabrirBtn.style.cursor = 'pointer';
+        reabrirBtn.style.boxShadow = '0 8px 20px rgba(15, 23, 42, 0.25)';
+      }
+      if (typeof reabrirBtn.addEventListener === 'function') {
+        reabrirBtn.addEventListener('click', () => {
+          st.fechado = false;
+          montarOuAtualizarPainelFlutuanteSisreg(st.payload);
+        });
+      }
+      document.body.appendChild(reabrirBtn);
+    }
+
     let box = existente;
     if (!box) {
       box = document.createElement('div');
@@ -1324,12 +1371,12 @@
         box.style.position = 'fixed';
         box.style.right = '16px';
         box.style.bottom = '16px';
-        box.style.width = '296px';
+        box.style.width = '308px';
         box.style.zIndex = '2147483000';
         box.style.backgroundColor = '#ffffff';
-        box.style.border = '2px solid #0f4c81';
-        box.style.borderRadius = '12px';
-        box.style.boxShadow = '0 10px 28px rgba(15, 23, 42, 0.24)';
+        box.style.border = '1.5px solid #1e40af';
+        box.style.borderRadius = '14px';
+        box.style.boxShadow = '0 14px 34px rgba(15, 23, 42, 0.26)';
         box.style.fontFamily = 'Segoe UI, Arial, sans-serif';
         box.style.fontSize = '12px';
         box.style.color = '#0f172a';
@@ -1339,7 +1386,7 @@
       const hdr = document.createElement('div');
       hdr.id = 'mano-float-hdr';
       if (hdr.style) {
-        hdr.style.background = 'linear-gradient(135deg, #0f4c81, #1d4ed8)';
+        hdr.style.background = 'linear-gradient(135deg, #0b3d6b, #1d4ed8)';
         hdr.style.backgroundColor = '#0f4c81';
         hdr.style.color = '#ffffff';
         hdr.style.padding = '8px 10px';
@@ -1351,11 +1398,18 @@
         hdr.style.userSelect = 'none';
       }
       const hdrTitle = document.createElement('span');
-      hdrTitle.textContent = '📋 Mano SISREG';
+      hdrTitle.textContent = '📋 Mano SISREG · v1.3';
+      const hdrBtns = document.createElement('div');
+      if (hdrBtns.style) {
+        hdrBtns.style.display = 'flex';
+        hdrBtns.style.alignItems = 'center';
+        hdrBtns.style.gap = '4px';
+      }
       const btnMin = document.createElement('button');
       btnMin.id = 'mano-float-min';
       btnMin.type = 'button';
       btnMin.textContent = '—';
+      btnMin.title = 'Minimizar';
       if (btnMin.style) {
         btnMin.style.background = 'rgba(255,255,255,0.18)';
         btnMin.style.color = '#ffffff';
@@ -1365,8 +1419,24 @@
         btnMin.style.cursor = 'pointer';
         btnMin.style.fontWeight = '800';
       }
+      const btnClose = document.createElement('button');
+      btnClose.id = 'mano-float-close';
+      btnClose.type = 'button';
+      btnClose.textContent = '✕';
+      btnClose.title = 'Fechar painel (pode reabrir a qualquer momento)';
+      if (btnClose.style) {
+        btnClose.style.background = 'rgba(239,68,68,0.85)';
+        btnClose.style.color = '#ffffff';
+        btnClose.style.border = '0';
+        btnClose.style.borderRadius = '6px';
+        btnClose.style.padding = '2px 8px';
+        btnClose.style.cursor = 'pointer';
+        btnClose.style.fontWeight = '800';
+      }
+      hdrBtns.appendChild(btnMin);
+      hdrBtns.appendChild(btnClose);
       hdr.appendChild(hdrTitle);
-      hdr.appendChild(btnMin);
+      hdr.appendChild(hdrBtns);
 
       const corpo = document.createElement('div');
       corpo.id = 'mano-float-body';
@@ -1538,6 +1608,13 @@
         });
       }
 
+      if (typeof btnClose.addEventListener === 'function') {
+        btnClose.addEventListener('click', () => {
+          st.fechado = true;
+          montarOuAtualizarPainelFlutuanteSisreg(st.payload);
+        });
+      }
+
       if (typeof examesEl.addEventListener === 'function') {
         examesEl.addEventListener('input', () => {
           const temEx = Boolean(String(examesEl.value || '').trim());
@@ -1598,7 +1675,7 @@
         let offX = 0;
         let offY = 0;
         hdr.addEventListener('mousedown', ev => {
-          if (ev.target === btnMin) return;
+          if (ev.target === btnMin || ev.target === btnClose) return;
           if (typeof box.getBoundingClientRect !== 'function') return;
           const rect = box.getBoundingClientRect();
           arrastando = true;
@@ -1654,7 +1731,9 @@
 
     if (corpoEl) corpoEl.hidden = Boolean(st.minimizado);
     if (minEl) minEl.textContent = st.minimizado ? '⬜' : '—';
-    if (box.style) box.style.width = st.minimizado ? '185px' : '296px';
+    box.hidden = Boolean(st.fechado);
+    if (reabrirBtn) reabrirBtn.hidden = !st.fechado;
+    if (box.style) box.style.width = st.minimizado ? '195px' : '308px';
 
     const p = st.payload;
     if (resumoNode) {

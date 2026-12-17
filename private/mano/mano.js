@@ -252,7 +252,11 @@
         : String(ext.tipo_vaga || '').trim().toLowerCase() === 'retorno';
     }
     const pill = el('form-status-pill');
-    if (pill) pill.textContent = item.mano_status || 'pendente';
+    if (pill) {
+      const st = String(item.mano_status || 'pendente').toLowerCase();
+      pill.textContent = st === 'concluido' ? 'Concluído' : (st === 'em_revisao' ? 'Em revisão' : 'Pendente');
+      pill.className = `mano-pill ${st === 'concluido' ? 'pill-concluido' : (st === 'em_revisao' ? 'pill-revisao' : 'pill-pendente')}`;
+    }
   }
 
   function coletarCamposFormulario() {
@@ -386,6 +390,23 @@
 
   document.addEventListener('DOMContentLoaded', () => {
     el('btn-atualizar-lista')?.addEventListener('click', carregarTudo);
+    el('btn-fechar-pagina')?.addEventListener('click', () => {
+      window.close();
+      setTimeout(() => {
+        if (!window.closed) {
+          window.location.href = '/';
+        }
+      }, 150);
+    });
+    el('btn-fechar-editor')?.addEventListener('click', () => {
+      _selecionado = null;
+      const ed = el('mano-editor');
+      const emp = el('mano-empty');
+      if (ed) ed.hidden = true;
+      if (emp) emp.hidden = false;
+      definirFeedback('');
+      renderLista();
+    });
     el('mano-ext-pill')?.addEventListener('click', async () => {
       const res = await verificarConexaoExtensao();
       if (res && res.ok) {
