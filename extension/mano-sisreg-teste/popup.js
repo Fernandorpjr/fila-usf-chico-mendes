@@ -200,7 +200,7 @@ async function inspecionarTabSisreg() {
     _telaPrincipal = escolherTelaPrincipal(frames);
     _ultimoDiagnostico = {
       extensao: 'mano-sisreg',
-      versao: '1.0.3',
+      versao: '1.0.4',
       coletadoEm: new Date().toISOString(),
       telaPrincipal: _telaPrincipal,
       totalFrames: frames.length,

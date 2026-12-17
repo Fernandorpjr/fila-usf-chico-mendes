@@ -186,6 +186,180 @@
       .filter(tok => tok.length >= 3 && !stopwords.has(tok));
   }
 
+  const SINONIMOS_PA_SISREG = [
+    {
+      match: /\bcoleta\b.*\b(laborat|sangue|exame)\b|\b(laborat|sangue|exame)\b.*\bcoleta\b/,
+      alvos: ['coleta de material p/ exame laboratorial', 'coleta de material']
+    },
+    {
+      match: /\bexames?\s+laborator|\bexame\s+de\s+sangue\b|\bhemograma\b|\blaboratorio\b|\bpatologia\s+clinica\b/,
+      alvos: ['patologia clinica (exames de laboratorio)', 'exames de laboratorio', 'patologia clinica']
+    },
+    {
+      match: /\bultrassonograf|\bultra[-\s]?sonograf|\bultrassom\b|\busg\b|\bdoppler\b|\becografia/,
+      alvos: ['exames ultra-sonograficos (doppler) e ecografias', 'exames ultra-sonograficos', 'ecografias', 'doppler']
+    },
+    {
+      match: /\braio\s*x\b|\braiox\b|\brx\b|\bradiograf/,
+      alvos: ['diagnostico por radiologia', 'radiologia']
+    },
+    {
+      match: /\bfisioterap/,
+      alvos: ['atendimento fisioterapeutico', 'fisioterapeutico']
+    },
+    {
+      match: /\bortoped|\btraumato/,
+      alvos: ['traumato-ortopedia', 'ortopedia']
+    },
+    {
+      match: /\botorrino/,
+      alvos: ['otorrinolaringologia']
+    },
+    {
+      match: /\becg\b|\beletrocardiograma\b/,
+      alvos: ['eletrocardiograma']
+    },
+    {
+      match: /\bmapa\b|\bpressao\s+arterial\b/,
+      alvos: ['monitorizacao ambulatorial de pressao arterial']
+    },
+    {
+      match: /\bespirometria\b|\bfuncao\s+pulmonar\b/,
+      alvos: ['prova de funcao pulmonar']
+    },
+    {
+      match: /\bmamografia\b/,
+      alvos: ['mamografia bilateral']
+    },
+    {
+      match: /\bpreventivo\b|\bcolposcopia\b|\bcolpocitologia\b/,
+      alvos: ['colposcopia']
+    },
+    {
+      match: /\bpre[-\s]?natal\b/,
+      alvos: ['pre-natal de alto risco', 'pre-natal']
+    },
+    {
+      match: /\boftalmo/,
+      alvos: ['oftalmologia']
+    },
+    {
+      match: /\bgineco/,
+      alvos: ['ginecologia']
+    },
+    {
+      match: /\bodonto|\bdentista\b/,
+      alvos: ['odontologia', 'odontologica']
+    }
+  ];
+
+  function expandirBuscasProcedimento(alvoNorm) {
+    const lista = [];
+    const semHifen = String(alvoNorm || '').replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+
+    for (const regra of SINONIMOS_PA_SISREG) {
+      if (regra.match.test(semHifen) || regra.match.test(alvoNorm)) {
+        for (const a of regra.alvos) {
+          const an = normTexto(a);
+          if (an && !lista.includes(an)) lista.push(an);
+        }
+      }
+    }
+
+    if (alvoNorm && !lista.includes(alvoNorm)) lista.push(alvoNorm);
+    if (semHifen && !lista.includes(semHifen)) lista.push(semHifen);
+    return lista;
+  }
+
+  function normalizarMorfologia(s) {
+    return String(s || '')
+      .replace(/[-_]/g, '')
+      .replace(/ss/g, 's')
+      .trim();
+  }
+
+  function tokensCompativeis(tokBusca, txtNorm) {
+    if (!tokBusca || !txtNorm) return false;
+    if (txtNorm.includes(tokBusca)) return true;
+
+    const tokMorf = normalizarMorfologia(tokBusca);
+    const txtMorfEspaco = String(txtNorm || '').replace(/-/g, ' ').replace(/ss/g, 's');
+    const txtMorfJunto = normalizarMorfologia(txtNorm);
+
+    if (tokMorf && (txtMorfEspaco.includes(tokMorf) || txtMorfJunto.includes(tokMorf))) {
+      return true;
+    }
+
+    if (tokMorf.length >= 6) {
+      const rad = tokMorf.slice(0, 6);
+      const palavras = txtMorfEspaco
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter(Boolean);
+      const palavrasJuntas = txtMorfJunto
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter(Boolean);
+      if ([...palavras, ...palavrasJuntas].some(w => w.length >= 6 && w.slice(0, 6) === rad)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function buscarMelhorOpcaoPorFrase(candidatos, fraseNorm, alvoDigitos = '') {
+    if (!fraseNorm && !alvoDigitos) return null;
+
+    // Tier 1: igualdade exata por value, text ou dígitos do CPF
+    let melhor = candidatos.find(opt => {
+      const valNorm = normTexto(opt.value);
+      const txtNorm = normTexto(opt.textContent || opt.text);
+      if (alvoDigitos && alvoDigitos.length >= 11 && String(opt.value || '').replace(/\D/g, '') === alvoDigitos) {
+        return true;
+      }
+      return Boolean(fraseNorm && (valNorm === fraseNorm || txtNorm === fraseNorm));
+    }) || null;
+    if (melhor) return melhor;
+
+    // Tier 2: substring exata com preferência por fronteira de palavra e opção mais curta
+    if (fraseNorm) {
+      const reWord = new RegExp(`(?:^|[^a-z0-9])${escaparRegex(fraseNorm)}(?:$|[^a-z0-9])`);
+      const subs = candidatos
+        .map(opt => {
+          const txtNorm = normTexto(opt.textContent || opt.text);
+          if (!txtNorm.includes(fraseNorm)) return null;
+          return {
+            opt,
+            fronteira: reWord.test(txtNorm) ? 1 : 0,
+            len: txtNorm.length
+          };
+        })
+        .filter(Boolean)
+        .sort((a, b) => (b.fronteira - a.fronteira) || (a.len - b.len));
+      if (subs.length > 0) return subs[0].opt;
+    }
+
+    // Tier 3: sobreposição de tokens significativos com normalização morfológica
+    if (fraseNorm) {
+      const tokensAlvo = extrairTokensSignificativos(fraseNorm);
+      if (tokensAlvo.length > 0) {
+        const minHits = tokensAlvo.length >= 3 ? Math.ceil(tokensAlvo.length * 0.75) : tokensAlvo.length;
+        const ranked = candidatos
+          .map(opt => {
+            const txtNorm = normTexto(opt.textContent || opt.text);
+            const hits = tokensAlvo.filter(t => tokensCompativeis(t, txtNorm)).length;
+            if (hits < minHits) return null;
+            return { opt, hits, len: txtNorm.length };
+          })
+          .filter(Boolean)
+          .sort((a, b) => (b.hits - a.hits) || (a.len - b.len));
+        if (ranked.length > 0) return ranked[0].opt;
+      }
+    }
+
+    return null;
+  }
+
   function definirSelectPorTexto(el, desejado, avisos, nomeCampo, modo = 'padrao') {
     if (!el) return false;
     if (el.disabled || el.readOnly) {
@@ -200,7 +374,8 @@
     const alvoDigitos = modo === 'profissional' ? String(desejado || '').replace(/\D/g, '') : '';
     if (!alvoNorm && !alvoDigitos) return false;
 
-    const candidatos = Array.from(el.options || []).filter(opt => {
+    const todasOpcoes = Array.from(el.options || []);
+    const candidatos = todasOpcoes.filter(opt => {
       if (!opt || opt.disabled) return false;
       const valNorm = normTexto(opt.value);
       const txtNorm = normTexto(opt.textContent || opt.text);
@@ -209,58 +384,38 @@
       return true;
     });
 
-    let melhor = null;
-
-    // Tier 1: igualdade exata por value, text ou dígitos do CPF
-    melhor = candidatos.find(opt => {
+    // Tier 1 exato na busca original tem prioridade absoluta antes dos sinônimos
+    let melhor = candidatos.find(opt => {
       const valNorm = normTexto(opt.value);
       const txtNorm = normTexto(opt.textContent || opt.text);
       if (alvoDigitos && alvoDigitos.length >= 11 && String(opt.value || '').replace(/\D/g, '') === alvoDigitos) {
         return true;
       }
-      return (alvoNorm && (valNorm === alvoNorm || txtNorm === alvoNorm));
+      return Boolean(alvoNorm && (valNorm === alvoNorm || txtNorm === alvoNorm));
     }) || null;
 
-    // Tier 2: substring exata com preferência por fronteira de palavra e opção mais curta
-    if (!melhor && alvoNorm) {
-      const reWord = new RegExp(`(?:^|[^a-z0-9])${escaparRegex(alvoNorm)}(?:$|[^a-z0-9])`);
-      const subs = candidatos
-        .map(opt => {
-          const txtNorm = normTexto(opt.textContent || opt.text);
-          if (!txtNorm.includes(alvoNorm)) return null;
-          return {
-            opt,
-            fronteira: reWord.test(txtNorm) ? 1 : 0,
-            len: txtNorm.length
-          };
-        })
-        .filter(Boolean)
-        .sort((a, b) => (b.fronteira - a.fronteira) || (a.len - b.len));
-      if (subs.length > 0) melhor = subs[0].opt;
-    }
-
-    // Tier 3: sobreposição de tokens significativos (>= 75% para >=3 tokens, ou 100% para 1-2 tokens)
-    if (!melhor && alvoNorm) {
-      const tokensAlvo = extrairTokensSignificativos(alvoNorm);
-      if (tokensAlvo.length > 0) {
-        const minHits = tokensAlvo.length >= 3 ? Math.ceil(tokensAlvo.length * 0.75) : tokensAlvo.length;
-        const ranked = candidatos
-          .map(opt => {
-            const txtNorm = normTexto(opt.textContent || opt.text);
-            const hits = tokensAlvo.filter(t => txtNorm.includes(t)).length;
-            if (hits < minHits) return null;
-            return { opt, hits, len: txtNorm.length };
-          })
-          .filter(Boolean)
-          .sort((a, b) => (b.hits - a.hits) || (a.len - b.len));
-        if (ranked.length > 0) melhor = ranked[0].opt;
+    if (!melhor) {
+      const frases = modo === 'procedimento' ? expandirBuscasProcedimento(alvoNorm) : [alvoNorm];
+      for (let i = 0; i < frases.length; i++) {
+        const f = frases[i];
+        melhor = buscarMelhorOpcaoPorFrase(candidatos, f, i === 0 ? alvoDigitos : '');
+        if (melhor) break;
       }
+    }
+    if (!melhor && alvoDigitos) {
+      melhor = buscarMelhorOpcaoPorFrase(candidatos, '', alvoDigitos);
     }
 
     if (!melhor) {
       avisos.push(`Opção "${desejado}" não encontrada em "${nomeCampo}". Selecione manualmente.`);
       return false;
     }
+
+    const idx = todasOpcoes.indexOf(melhor);
+    if (idx >= 0) {
+      try { el.selectedIndex = idx; } catch (_) {}
+    }
+    try { melhor.selected = true; } catch (_) {}
 
     const proto = window.HTMLSelectElement ? window.HTMLSelectElement.prototype : null;
     const desc = proto ? Object.getOwnPropertyDescriptor(proto, 'value') : null;
@@ -271,6 +426,7 @@
     }
 
     if (typeof Event === 'function') {
+      el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
     }
     destacarCampo(el);
@@ -338,10 +494,12 @@
         preenchidos.push('cid10');
       }
       let profSelectOk = false;
+      let nomeProfOk = false;
+      const avisosProf = [];
       const buscaProf = payload.cpfprofsol || payload.nomeprofsol;
       if (buscaProf) {
         const elCpfProf = document.querySelector('select[name="cpfprofsol"]');
-        if (elCpfProf && definirSelectPorTexto(elCpfProf, buscaProf, avisos, 'Profissional Solicitante (cpfprofsol)', 'profissional')) {
+        if (elCpfProf && definirSelectPorTexto(elCpfProf, buscaProf, avisosProf, 'Profissional Solicitante (cpfprofsol)', 'profissional')) {
           preenchidos.push('cpfprofsol');
           profSelectOk = true;
         }
@@ -350,12 +508,16 @@
         const elNomeProf = document.querySelector('input[name="nomeprofsol"]');
         if (elNomeProf && !elNomeProf.disabled && !elNomeProf.readOnly) {
           const nomeLimpo = limparNomeProfissional(payload.nomeprofsol) || payload.nomeprofsol;
-          if (definirValorTexto(elNomeProf, nomeLimpo, avisos, 'nomeprofsol')) {
+          if (definirValorTexto(elNomeProf, nomeLimpo, avisosProf, 'nomeprofsol')) {
             preenchidos.push('nomeprofsol');
+            nomeProfOk = true;
           }
         } else if (elNomeProf && (elNomeProf.disabled || elNomeProf.readOnly) && !profSelectOk) {
-          avisos.push('Campo "nomeprofsol" está bloqueado/somente leitura.');
+          avisosProf.push('Campo "nomeprofsol" está bloqueado/somente leitura.');
         }
+      }
+      if (!profSelectOk && !nomeProfOk && avisosProf.length > 0) {
+        avisos.push(...avisosProf);
       }
 
       return {

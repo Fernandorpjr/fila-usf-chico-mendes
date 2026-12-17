@@ -1,7 +1,7 @@
 // Service Worker da Extensão Mano SISREG III (v1.0.2)
 // Armazena o payload ativo SOMENTE em memória RAM (chrome.storage.session),
 // com expiração automática de 30 minutos e allowlist estrita de campos.
-const EXT_VERSION = '1.0.3';
+const EXT_VERSION = '1.0.4';
 const STORAGE_KEY = 'mano_payload_ativo';
 const PAYLOAD_TTL_MS = 30 * 60 * 1000;
 

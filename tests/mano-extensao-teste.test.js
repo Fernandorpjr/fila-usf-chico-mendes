@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão Mano SISREG III v1.0.3 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
+test('Extensão Mano SISREG III v1.0.4 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.0.3');
+  assert.equal(manifest.version, '1.0.4');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.background?.service_worker, 'background.js');
 
@@ -240,12 +240,15 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
   assert.equal(maeEl.value, 'MAE FICTICIA');
   assert.equal(dnEl.value, '01/02/1980');
 
-  // 3) Passo 1 de Marcação (/cgi-bin/marcar) -> pa, ret, cid10, cpfprofsol (select) e nomeprofsol (input)
+  // 3) Passo 1 de Marcação (/cgi-bin/marcar) -> pa (com sinônimos reais do SISREG Recife), ret, cid10, cpfprofsol e nomeprofsol
   const paEl = makeEl('select', { name: 'pa' }, {
     options: [
       { value: '', text: 'Selecione...' },
       { value: '101', text: 'CONSULTA EM CARDIOLOGIA - ADULTO' },
-      { value: '202', text: 'EXAME DE ULTRASSONOGRAFIA ABDOMINAL' }
+      { value: '202', text: 'GRUPO - EXAMES ULTRA-SONOGRAFICOS (DOPPLER) E ECOGRAFIAS' },
+      { value: '303', text: 'GRUPO - PATOLOGIA CLINICA (EXAMES DE LABORATORIO)' },
+      { value: '404', text: 'COLETA DE MATERIAL P/ EXAME LABORATORIAL' },
+      { value: '505', text: 'DIAGNOSTICO POR RADIOLOGIA' }
     ]
   });
   const retEl = makeEl('input', { name: 'ret', type: 'checkbox' });
@@ -279,10 +282,31 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
   assert.equal(rP1.ok, true);
   assert.deepEqual(Array.from(rP1.preenchidos), ['pa', 'ret', 'cid10', 'cpfprofsol', 'nomeprofsol']);
   assert.equal(paEl.value, '101');
+  assert.equal(paEl.selectedIndex, 1);
+  assert.equal(paEl.options[1].selected, true);
   assert.equal(retEl.checked, true);
   assert.equal(cidEl.value, 'I10');
   assert.equal(cpfProfEl.value, '11122233344');
   assert.equal(profEl.value, 'João Carlos Silva');
+
+  // 3a-bis) Regressão: "exame laboratorial", "coleta de exame laboratorial", "Ultrassonografia Doppler" e "Raio X"
+  paEl.value = '';
+  paEl.selectedIndex = 0;
+  paEl.eventos.length = 0;
+  passo1.win.__manoPreencherTelaSisreg({ pa: 'exame laboratorial' });
+  assert.equal(paEl.value, '303');
+  assert.equal(paEl.selectedIndex, 3);
+  assert.equal(paEl.options[3].selected, true);
+  assert.equal(paEl.eventos.includes('change'), true);
+
+  passo1.win.__manoPreencherTelaSisreg({ pa: 'coleta de exame laboratorial' });
+  assert.equal(paEl.value, '404');
+
+  passo1.win.__manoPreencherTelaSisreg({ pa: 'Ultrassonografia Doppler' });
+  assert.equal(paEl.value, '202');
+
+  passo1.win.__manoPreencherTelaSisreg({ pa: 'Raio X' });
+  assert.equal(paEl.value, '505');
 
   // 3b) Quando o procedimento `pa` não existe na lista, não adivinha e registra aviso
   paEl.value = '';
@@ -390,10 +414,10 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(okRes.attrs['data-mano-ext-version'], '1.0.3');
+  assert.equal(okRes.attrs['data-mano-ext-version'], '1.0.4');
   assert.equal(okRes.posted.length, 1);
   assert.equal(okRes.posted[0].msg.type, 'MANO_EXT_READY');
-  assert.equal(okRes.posted[0].msg.version, '1.0.3');
+  assert.equal(okRes.posted[0].msg.version, '1.0.4');
 
   // 2) Receiving end does not exist (SW inativo após reload de v0.2.0) -> NÃO finge ok; retorna serviceWorkerOff=true ao ping
   const offRes = await executarBridge({

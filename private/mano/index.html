@@ -95,7 +95,27 @@
 
             <label>
               Procedimento Ambulatorial / Grupo (`pa`)
-              <input id="f-pa" name="pa" type="text" maxlength="160" placeholder="Ex.: CARDIOLOGIA, ULTRASSONOGRAFIA, OFTALMOLOGIA" />
+              <input id="f-pa" name="pa" type="text" list="mano-pa-sugestoes" maxlength="160" placeholder="Ex.: EXAME LABORATORIAL, CARDIOLOGIA, ULTRASSONOGRAFIA" />
+              <datalist id="mano-pa-sugestoes">
+                <option value="GRUPO - PATOLOGIA CLINICA (EXAMES DE LABORATORIO)"></option>
+                <option value="COLETA DE MATERIAL P/ EXAME LABORATORIAL"></option>
+                <option value="GRUPO - EXAMES ULTRA-SONOGRAFICOS (DOPPLER) E ECOGRAFIAS"></option>
+                <option value="CONSULTAS EM CARDIOLOGIA"></option>
+                <option value="CONSULTAS EM GINECOLOGIA"></option>
+                <option value="CONSULTAS EM CIRURGIA GINECOLOGICA"></option>
+                <option value="CONSULTAS EM OFTALMOLOGIA"></option>
+                <option value="CONSULTAS EM TRAUMATO-ORTOPEDIA"></option>
+                <option value="CONSULTAS EM DERMATOLOGIA"></option>
+                <option value="CONSULTAS EM ENDOCRINOLOGIA"></option>
+                <option value="CONSULTAS EM NEUROLOGIA"></option>
+                <option value="CONSULTAS EM OTORRINOLARINGOLOGIA"></option>
+                <option value="CONSULTAS EM UROLOGIA"></option>
+                <option value="DIAGNOSTICO POR RADIOLOGIA"></option>
+                <option value="ATENDIMENTO FISIOTERAPEUTICO"></option>
+                <option value="MAMOGRAFIA BILATERAL PARA RASTREAMENTO"></option>
+                <option value="ELETROCARDIOGRAMA"></option>
+                <option value="ENDOSCOPIA DIGESTIVA"></option>
+              </datalist>
             </label>
 
             <div class="grid-2">
@@ -123,8 +143,10 @@
                 Caráter (`carater`)
                 <select id="f-carater" name="carater">
                   <option value="">(Manter padrão do SISREG)</option>
-                  <option value="Eletivo">Eletivo</option>
-                  <option value="Urgência">Urgência</option>
+                  <option value="Eletivo">Eletivo (Azul)</option>
+                  <option value="Prioritário">Prioritário (Verde)</option>
+                  <option value="Urgência">Urgência (Amarelo)</option>
+                  <option value="Emergência">Emergência (Vermelho)</option>
                 </select>
               </label>
             </div>
