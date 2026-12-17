@@ -2,7 +2,7 @@
 // Lê o payload temporário em RAM (chrome.storage.session), detecta a tela atual
 // do SISREG III e preenche visivelmente apenas os campos da tela aberta, sem clicar em nada.
 const SISREG_ORIGIN_PREFIX = 'https://sisregiii.saude.gov.br/';
-const TELAS_PREENCHIVEIS = new Set(['cadweb_busca', 'marcar_passo1', 'marcar_final']);
+const TELAS_PREENCHIVEIS = new Set(['cadweb_busca', 'marcar_passo1', 'marcar_procedimentos', 'marcar_final']);
 const ROTULOS_TELA = {
   login: '🔐 Tela de Login (preenchimento manual obrigatório)',
   moldura_sisreg: '🧭 SISREG conectado (entre em Marcação / Cadastro para preencher)',
@@ -10,7 +10,7 @@ const ROTULOS_TELA = {
   cadweb_busca: '🪪 Busca do Paciente (CADWEB)',
   cadweb_confirmacao: '👤 Confirmação do Paciente (CADWEB)',
   marcar_passo1: '📋 Solicitação — Passo 1 (CID-10 e Solicitante)',
-  marcar_procedimentos: '☑️ Seleção de Procedimentos (escolha manualmente no SISREG)',
+  marcar_procedimentos: '☑️ Seleção de Exames / Procedimentos (Passo 2)',
   marcar_resumo: '📄 Resumo da Solicitação',
   marcar_final: '📝 Formulário Final (Data desejada, Caráter, CRM e Observação)',
   sisreg_outra: '🌐 Outra tela do SISREG III'
@@ -73,9 +73,13 @@ function renderizarCardPayload(payload) {
     const nome = _payloadAtivo.nome_paciente || '(Sem nome)';
     const cns = _payloadAtivo.nu_cns ? `CNS ${ _payloadAtivo.nu_cns }` : 'Sem CNS';
     const paTxt = _payloadAtivo.pa ? ` · PA ${ _payloadAtivo.pa }` : '';
+    const procBruto = String(_payloadAtivo.procedimento_nome || '').trim();
+    const procTxt = procBruto
+      ? ` · Proc. ${procBruto.length > 45 ? procBruto.slice(0, 45) + '...' : procBruto}`
+      : '';
     const medTxt = _payloadAtivo.nomeprofsol ? ` · Méd. ${ _payloadAtivo.nomeprofsol }` : '';
     const cid = _payloadAtivo.cid10 ? ` · CID ${ _payloadAtivo.cid10 }` : '';
-    if (texto) texto.textContent = `${nome} (${cns}${paTxt}${medTxt}${cid})`;
+    if (texto) texto.textContent = `${nome} (${cns}${paTxt}${procTxt}${medTxt}${cid})`;
     const hora = _payloadAtivo.enviado_em
       ? new Date(_payloadAtivo.enviado_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
       : '';
@@ -201,7 +205,7 @@ async function inspecionarTabSisreg() {
     _telaPrincipal = escolherTelaPrincipal(frames);
     _ultimoDiagnostico = {
       extensao: 'mano-sisreg',
-      versao: '1.0.5',
+      versao: '1.0.6',
       coletadoEm: new Date().toISOString(),
       telaPrincipal: _telaPrincipal,
       totalFrames: frames.length,

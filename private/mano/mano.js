@@ -176,6 +176,7 @@
       nome_mae: campos.nome_mae || ext.paciente_mae || '',
       dt_nascimento: campos.dt_nascimento || ext.paciente_data_nascimento || '',
       pa: campos.pa || ext.especialidade || '',
+      procedimento_nome: campos.procedimento_nome || '',
       cid10: campos.cid10 || ext.cid10 || '',
       nomeprofsol: campos.nomeprofsol || medSep.nome || '',
       crm: campos.crm || medSep.crm || '',
@@ -196,7 +197,7 @@
   }
 
   function coletarCamposFormulario() {
-    const ids = ['nu_cns', 'nome_paciente', 'nome_mae', 'dt_nascimento', 'pa', 'cid10', 'nomeprofsol', 'crm', 'dt_desejada', 'carater', 'observacao'];
+    const ids = ['nu_cns', 'nome_paciente', 'nome_mae', 'dt_nascimento', 'pa', 'procedimento_nome', 'cid10', 'nomeprofsol', 'crm', 'dt_desejada', 'carater', 'observacao'];
     const campos = {};
     for (const k of ids) {
       const input = el(`f-${k}`);

@@ -1,7 +1,7 @@
 // Ponte segura entre a página /admin/mano e o Service Worker da extensão (v1.0.2).
 // Aceita mensagens exclusivamente da mesma origem e do próprio projeto FILA.
 (function () {
-  const EXT_VERSION = '1.0.5';
+  const EXT_VERSION = '1.0.6';
   const STORAGE_KEY = 'mano_payload_ativo';
   const PAYLOAD_TTL_MS = 30 * 60 * 1000;
   const MSG_REINSTALAR =
@@ -45,6 +45,7 @@
       nome_mae: limparStr(raw.nome_mae, 180),
       dt_nascimento: limparStr(raw.dt_nascimento, 15),
       pa: limparStr(raw.pa, 180),
+      procedimento_nome: limparStr(raw.procedimento_nome, 500),
       ret: Boolean(raw.ret === true || raw.ret === 'true' || raw.ret === 1 || raw.ret === '1'),
       cid10: limparStr(raw.cid10, 20),
       nomeprofsol: limparStr(raw.nomeprofsol, 150),
@@ -56,7 +57,7 @@
       enviado_em: now,
       expira_em: now + PAYLOAD_TTL_MS
     };
-    const temDado = Boolean(sanitizado.nu_cns || sanitizado.nome_paciente || sanitizado.pa || sanitizado.nomeprofsol || sanitizado.cid10 || sanitizado.observacao);
+    const temDado = Boolean(sanitizado.nu_cns || sanitizado.nome_paciente || sanitizado.pa || sanitizado.procedimento_nome || sanitizado.nomeprofsol || sanitizado.cid10 || sanitizado.observacao);
     return temDado ? sanitizado : null;
   }
 
@@ -67,6 +68,7 @@
       nome_paciente: payload.nome_paciente || '',
       nu_cns: payload.nu_cns || '',
       pa: payload.pa || '',
+      procedimento_nome: payload.procedimento_nome || '',
       nomeprofsol: payload.nomeprofsol || '',
       cid10: payload.cid10 || '',
       enviado_em: payload.enviado_em,

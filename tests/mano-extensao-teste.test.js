@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão Mano SISREG III v1.0.5 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
+test('Extensão Mano SISREG III v1.0.6 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.0.5');
+  assert.equal(manifest.version, '1.0.6');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.background?.service_worker, 'background.js');
 
@@ -93,6 +93,7 @@ test('background.js sanitiza payload com allowlist estrita e descarta campos pro
     nu_cns: ' 700000000000001 ',
     nome_paciente: ' PACIENTE FICTICIO ',
     pa: ' Cardiologia ',
+    procedimento_nome: ' Hemograma completo, Glicose, Creatinina ',
     ret: 'true',
     cid10: ' I10 ',
     cpfprofsol: ' 12345678909 ',
@@ -104,6 +105,7 @@ test('background.js sanitiza payload com allowlist estrita e descarta campos pro
   assert.equal(out.nu_cns, '700000000000001');
   assert.equal(out.nome_paciente, 'PACIENTE FICTICIO');
   assert.equal(out.pa, 'Cardiologia');
+  assert.equal(out.procedimento_nome, 'Hemograma completo, Glicose, Creatinina');
   assert.equal(out.ret, true);
   assert.equal(out.cid10, 'I10');
   assert.equal(out.cpfprofsol, '12345678909');
@@ -141,7 +143,7 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
     return el;
   }
 
-  function montarSandbox({ host, pathname, elementsMap }) {
+  function montarSandbox({ host, pathname, elementsMap, allMap = {} }) {
     const win = {
       location: { host, pathname },
       name: 'f_principal',
@@ -162,7 +164,9 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
         }
         return null;
       },
-      querySelectorAll() { return []; }
+      querySelectorAll(sel) {
+        return allMap[sel] || [];
+      }
     };
 
     const ctx = vm.createContext({
@@ -172,9 +176,11 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
       Array,
       Boolean,
       String,
+      Number,
       Object,
       Math,
       RegExp,
+      parseInt,
       Event: class FakeEvent {
         constructor(type, opts) { this.type = type; this.opts = opts; }
       },
@@ -357,6 +363,61 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
   assert.deepEqual(profOutroEl.eventos, ['input', 'change', 'keyup']);
   assert.equal(rOutro.preenchidos.includes('nomeprofsol'), true);
 
+  // 3e) Passo 2 — Seleção de Exames / Procedimentos (/cgi-bin/marcar com cid10 hidden + checkboxes pa*)
+  function makeCb(name, rowText) {
+    const el = makeEl('input', { name, type: 'checkbox' });
+    const row = { textContent: rowText, style: {} };
+    el.closest = (sel) => (sel && sel.includes('tr') ? row : null);
+    el.parentElement = { textContent: rowText };
+    el._row = row;
+    return el;
+  }
+  const cidHiddenEl = makeEl('input', { name: 'cid10', type: 'hidden' });
+  const cbHemo = makeCb('pa1101001', 'HEMOGRAMA COMPLETO');
+  const cbGlic = makeCb('pa1101002', 'DOSAGEM DE GLICOSE');
+  const cbCreat = makeCb('pa1101003', 'DOSAGEM DE CREATININA');
+  const cbUsg = makeCb('pa1670012', 'ULTRA-SONOGRAFIA DOPPLER DE ABDOMEN SUPERIOR');
+  const cbExtra = makeCb('pa1101004', 'DOSAGEM DE UREIA');
+  const maxEl = makeEl('input', { name: 'max_count', type: 'text' }, { value: '4' });
+  const passo2Box = montarSandbox({
+    host: 'sisregiii.saude.gov.br',
+    pathname: '/cgi-bin/marcar',
+    elementsMap: {
+      'input[name="cid10"]': cidHiddenEl,
+      'input[type="checkbox"][name^="pa"]': cbHemo,
+      'input[name="max_count"]': maxEl
+    },
+    allMap: {
+      'input[type="checkbox"][name^="pa"]': [cbHemo, cbGlic, cbCreat, cbUsg, cbExtra]
+    }
+  });
+  assert.equal(passo2Box.win.__manoDetectarTelaSisreg(), 'marcar_procedimentos');
+  const rP2 = passo2Box.win.__manoPreencherTelaSisreg({
+    procedimento_nome: 'Hemograma completo, Glicose, Creatinina, Exame Inexistente XYZ'
+  });
+  assert.equal(rP2.ok, true);
+  assert.equal(cbHemo.checked, true);
+  assert.equal(cbGlic.checked, true);
+  assert.equal(cbCreat.checked, true);
+  assert.equal(cbExtra.checked, false);
+  assert.deepEqual(cbHemo.eventos, ['input', 'change']);
+  assert.equal(cbHemo._row.style.outline, '3px solid #16a34a');
+  assert.ok(rP2.avisos.some(a => a.includes('Exame Inexistente XYZ')));
+
+  // Doppler USG passo 2
+  const rP2Usg = passo2Box.win.__manoPreencherTelaSisreg({
+    procedimento_nome: 'Ultrassonografia Doppler de Abdomen Superior'
+  });
+  assert.equal(cbUsg.checked, true);
+  assert.equal(rP2Usg.preenchidos.length, 1);
+
+  // Respeita max_count = 4 (já tem 4 marcados, não marca o 5º)
+  const rP2Max = passo2Box.win.__manoPreencherTelaSisreg({
+    procedimento_nome: 'Ureia'
+  });
+  assert.equal(cbExtra.checked, false);
+  assert.ok(rP2Max.avisos.some(a => a.includes('Limite máximo (4)')));
+
   // 4) Formulário final (/cgi-bin/marcar) -> dt_desejada (por name), carater (normalizado), crm, observacao; assinatura readOnly intacta
   const dtEl = makeEl('input', { id: 'dp1797503957264', name: 'dt_desejada', type: 'text' });
   const caraterEl = makeEl('select', { name: 'carater' }, {
@@ -454,10 +515,10 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(okRes.attrs['data-mano-ext-version'], '1.0.5');
+  assert.equal(okRes.attrs['data-mano-ext-version'], '1.0.6');
   assert.equal(okRes.posted.length, 1);
   assert.equal(okRes.posted[0].msg.type, 'MANO_EXT_READY');
-  assert.equal(okRes.posted[0].msg.version, '1.0.5');
+  assert.equal(okRes.posted[0].msg.version, '1.0.6');
 
   // 2) Receiving end does not exist (SW inativo após reload de v0.2.0) -> NÃO finge ok; retorna serviceWorkerOff=true ao ping
   const offRes = await executarBridge({

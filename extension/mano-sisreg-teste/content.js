@@ -63,11 +63,17 @@
       if (document.querySelector('textarea[name="observacao"]')) {
         return 'marcar_final';
       }
-      if (document.querySelector('select[name="pa"], input[name="cid10"], input[name="nomeprofsol"]')) {
-        return 'marcar_passo1';
-      }
-      if (document.querySelector('input[type="checkbox"][name^="pa"]') && document.querySelector('input[name="btnConfirmar"]')) {
+      if (document.querySelector('input[type="checkbox"][name^="pa"]')) {
         return 'marcar_procedimentos';
+      }
+      const elPa = document.querySelector('select[name="pa"]');
+      const elCid = document.querySelector('input[name="cid10"]');
+      const elProf = document.querySelector('input[name="nomeprofsol"]');
+      const ehVisivelNaoHidden = el => Boolean(
+        el && String(el.getAttribute?.('type') || el.type || 'text').toLowerCase() !== 'hidden'
+      );
+      if (elPa || ehVisivelNaoHidden(elCid) || ehVisivelNaoHidden(elProf)) {
+        return 'marcar_passo1';
       }
       if (document.querySelector('input#btnSolicitar, input[name="btnSolicitar"]')) {
         return 'marcar_resumo';
@@ -474,6 +480,94 @@
     return true;
   }
 
+  const SINONIMOS_EXAME_PASSO2 = [
+    { match: /\bhemograma\b/, alvos: ['hemograma completo'] },
+    { match: /\bglicose\b|\bglicemia\b/, alvos: ['dosagem de glicose'] },
+    { match: /\bcolesterol\s+total\b/, alvos: ['dosagem de colesterol total'] },
+    { match: /\bhdl\b/, alvos: ['dosagem de colesterol hdl'] },
+    { match: /\bldl\b/, alvos: ['dosagem de colesterol ldl'] },
+    { match: /\btriglicerid/, alvos: ['dosagem de triglicerideos'] },
+    { match: /\bureia\b/, alvos: ['dosagem de ureia'] },
+    { match: /\bcreatinina\b/, alvos: ['dosagem de creatinina'] },
+    { match: /\btsh\b/, alvos: ['hormonio tireoestimulante', 'dosagem de hormonio tireoestimulante'] },
+    { match: /\bt4\s*livre\b/, alvos: ['tiroxina livre', 'dosagem de tiroxina livre'] },
+    { match: /\bsumario\s+de\s+urina\b|\beas\b|\burina\s*tipo\s*1\b/, alvos: ['analise de caracteres fisicos elementos e sedimento da urina'] },
+    { match: /\btgo\b|\bast\b/, alvos: ['transaminase glutamico oxalacetica', 'dosagem de transaminase glutamico-oxalacetica'] },
+    { match: /\btgp\b|\balt\b/, alvos: ['transaminase glutamico piruvica', 'dosagem de transaminase glutamico-piruvica'] },
+    { match: /\bhemoglobina\s+glicada\b|\bhba1c\b/, alvos: ['hemoglobina glicosilada', 'dosagem de hemoglobina glicosilada'] },
+    { match: /\bacido\s+urico\b/, alvos: ['dosagem de acido urico'] },
+    { match: /\bpsa\b/, alvos: ['antigeno prostatico especifico', 'dosagem de antigeno prostatico especifico'] },
+    { match: /\bvdrl\b/, alvos: ['teste nao treponemico'] },
+    { match: /\bbeta\s*hcg\b/, alvos: ['gonadotrofina corionica'] },
+    { match: /\bultrassonograf|\busg\b/, alvos: ['ultra-sonografia'] }
+  ];
+
+  function expandirBuscasExamePasso2(itemNorm) {
+    const lista = [];
+    const semHifen = String(itemNorm || '').replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+    for (const regra of SINONIMOS_EXAME_PASSO2) {
+      if (regra.match.test(semHifen) || regra.match.test(itemNorm)) {
+        for (const a of regra.alvos) {
+          const an = normTexto(a);
+          if (an && !lista.includes(an)) lista.push(an);
+        }
+      }
+    }
+    if (itemNorm && !lista.includes(itemNorm)) lista.push(itemNorm);
+    if (semHifen && !lista.includes(semHifen)) lista.push(semHifen);
+    return lista;
+  }
+
+  function obterRotuloCheckboxProcedimento(cb) {
+    if (!cb) return '';
+    if (cb.labels && cb.labels[0]) {
+      const lbl = String(cb.labels[0].textContent || cb.labels[0].text || '').trim();
+      if (lbl) return lbl;
+    }
+    if (typeof cb.closest === 'function') {
+      const cont = cb.closest('tr, label, li, div');
+      const txt = cont ? String(cont.textContent || '').trim() : '';
+      if (txt) return txt;
+    }
+    if (cb.parentElement) {
+      const txtPai = String(cb.parentElement.textContent || '').trim();
+      if (txtPai && txtPai.length >= 3) return txtPai;
+      const avo = cb.parentElement.parentElement;
+      const txtAvo = avo ? String(avo.textContent || '').trim() : '';
+      if (txtAvo) return txtAvo;
+    }
+    if (cb.nextSibling && cb.nextSibling.textContent) {
+      return String(cb.nextSibling.textContent).trim();
+    }
+    return String(cb.getAttribute?.('aria-label') || cb.getAttribute?.('title') || cb.value || '').trim();
+  }
+
+  function encontrarMelhorCheckboxPorItem(itensCb, itemDesejado) {
+    const itemNorm = normTexto(itemDesejado);
+    if (!itemNorm) return null;
+    const candidatos = itensCb.map(entry => ({
+      entry,
+      value: entry.name || '',
+      textContent: entry.rotulo
+    }));
+    const exato = candidatos.find(c => normTexto(c.textContent) === itemNorm);
+    if (exato) return exato.entry;
+    const frases = expandirBuscasExamePasso2(itemNorm);
+    for (const f of frases) {
+      const m = buscarMelhorOpcaoPorFrase(candidatos, f, '', 'procedimento');
+      if (m) return m.entry;
+    }
+    return null;
+  }
+
+  function destacarLinhaOuCheckbox(cb) {
+    const alvoVisual = (typeof cb.closest === 'function' ? cb.closest('tr') : null) || cb;
+    destacarCampo(alvoVisual);
+    if (alvoVisual !== cb && cb.style) {
+      cb.style.outline = '2px solid #16a34a';
+    }
+  }
+
   function preencherTelaSisreg(payload) {
     const host = String(window.location.host || '');
     const pathname = String(window.location.pathname || '');
@@ -572,6 +666,78 @@
       }
       if (!profSelectOk && !nomeProfOk && avisosProf.length > 0) {
         avisos.push(...avisosProf);
+      }
+
+      return {
+        ok: preenchidos.length > 0 || avisos.length > 0,
+        tela,
+        preenchidos,
+        avisos,
+        pathname,
+        frameName
+      };
+    }
+
+    if (tela === 'marcar_procedimentos') {
+      const bruto = String(payload.procedimento_nome || '').trim();
+      if (!bruto) {
+        return {
+          ok: false,
+          tela,
+          preenchidos,
+          avisos: ['Preencha "Exame(s) / Procedimento(s) Solicitado(s)" no /admin/mano e envie novamente para marcar as caixinhas.'],
+          pathname,
+          frameName
+        };
+      }
+
+      const solicitados = bruto
+        .split(/[,;\n]+/)
+        .map(s => s.trim())
+        .filter(Boolean);
+
+      const todosCb = Array.from(document.querySelectorAll('input[type="checkbox"][name^="pa"]'));
+      const itensCb = todosCb
+        .filter(cb => cb && !cb.disabled && !cb.readOnly)
+        .map(cb => ({
+          cb,
+          name: String(cb.getAttribute?.('name') || ''),
+          rotulo: obterRotuloCheckboxProcedimento(cb)
+        }));
+
+      const elMax = document.querySelector('input[name="max_count"]');
+      const maxCountRaw = elMax ? parseInt(String(elMax.value || '').trim(), 10) : NaN;
+      const maxCount = Number.isFinite(maxCountRaw) && maxCountRaw > 0 ? maxCountRaw : null;
+      let totalMarcados = todosCb.filter(cb => Boolean(cb && cb.checked)).length;
+      let primeiroMarcado = null;
+
+      for (const item of solicitados) {
+        if (maxCount !== null && totalMarcados >= maxCount) {
+          avisos.push(`Limite máximo (${maxCount}) do SISREG atingido; não foi possível marcar "${item}".`);
+          continue;
+        }
+        const match = encontrarMelhorCheckboxPorItem(itensCb, item);
+        if (!match) {
+          avisos.push(`Não encontrado na lista: "${item}"`);
+          continue;
+        }
+        const cb = match.cb;
+        if (!cb.checked) {
+          cb.checked = true;
+          if (typeof Event === 'function') {
+            cb.dispatchEvent(new Event('input', { bubbles: true }));
+            cb.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          totalMarcados++;
+        }
+        destacarLinhaOuCheckbox(cb);
+        if (!primeiroMarcado) primeiroMarcado = cb;
+        const rotCurto = match.rotulo.length > 50 ? `${match.rotulo.slice(0, 50)}...` : match.rotulo;
+        preenchidos.push(rotCurto || match.name || item);
+      }
+
+      if (primeiroMarcado && typeof primeiroMarcado.scrollIntoView === 'function') {
+        primeiroMarcado.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
 
       return {

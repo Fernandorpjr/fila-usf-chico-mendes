@@ -193,6 +193,7 @@ test('Mano Fase 1 (Segurança Admin & Privacidade): bloqueia 401/403 para não-a
   assert.equal(libManoSrc.includes('multer'), false);
   assert.equal(frontHtml.includes('type="file"'), false);
   assert.equal(frontHtml.includes('id="f-pa"'), true);
+  assert.equal(frontHtml.includes('id="f-procedimento_nome"'), true);
   assert.equal(frontHtml.includes('id="f-ret"'), true);
   assert.equal(frontHtml.includes('id="btn-enviar-extensao"'), true);
   assert.equal(frontHtml.includes('id="mano-ext-pill"'), true);
