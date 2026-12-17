@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão Mano SISREG III v1.0.4 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
+test('Extensão Mano SISREG III v1.0.5 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.0.4');
+  assert.equal(manifest.version, '1.0.5');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.background?.service_worker, 'background.js');
 
@@ -317,6 +317,46 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
   assert.equal(paEl.value, '');
   assert.ok(rP1Miss.avisos.some(a => a.includes('Procedimento Ambulatorial')));
 
+  // 3c) Médico com nome do meio abreviado em cpfprofsol (primeiro + último nome)
+  const cpfAbrevEl = makeEl('select', { name: 'cpfprofsol' }, {
+    options: [
+      { value: '', text: 'Selecione' },
+      { value: '99988877766', text: 'FERNANDO R. P. JUNIOR' },
+      { value: 'OUTRO', text: 'OUTRO PROFISSIONAL (NAO CADASTRADO)' }
+    ]
+  });
+  const profOutroEl = makeEl('input', { name: 'nomeprofsol', type: 'text' }, { disabled: true });
+  cpfAbrevEl.dispatchEvent = function (ev) {
+    this.eventos.push(ev.type);
+    if (ev.type === 'change' && this.value === 'OUTRO') {
+      profOutroEl.disabled = false;
+      profOutroEl.style.display = 'inline-block';
+    }
+  };
+  const boxProf = montarSandbox({
+    host: 'sisregiii.saude.gov.br',
+    pathname: '/cgi-bin/marcar',
+    elementsMap: {
+      'select[name="cpfprofsol"]': cpfAbrevEl,
+      'input[name="nomeprofsol"]': profOutroEl
+    }
+  });
+  const rAbrev = boxProf.win.__manoPreencherTelaSisreg({ nomeprofsol: 'Fernando Rocha Pereira Junior' });
+  assert.equal(cpfAbrevEl.value, '99988877766');
+  assert.equal(rAbrev.preenchidos.includes('cpfprofsol'), true);
+
+  // 3d) Médico NÃO listado em cpfprofsol -> seleciona OUTRO, destrava nomeprofsol e escreve com input/change/keyup
+  cpfAbrevEl.value = '';
+  profOutroEl.disabled = true;
+  profOutroEl.value = '';
+  profOutroEl.eventos.length = 0;
+  const rOutro = boxProf.win.__manoPreencherTelaSisreg({ nomeprofsol: 'Dra. Carla Mendes' });
+  assert.equal(cpfAbrevEl.value, 'OUTRO');
+  assert.equal(profOutroEl.disabled, false);
+  assert.equal(profOutroEl.value, 'Carla Mendes');
+  assert.deepEqual(profOutroEl.eventos, ['input', 'change', 'keyup']);
+  assert.equal(rOutro.preenchidos.includes('nomeprofsol'), true);
+
   // 4) Formulário final (/cgi-bin/marcar) -> dt_desejada (por name), carater (normalizado), crm, observacao; assinatura readOnly intacta
   const dtEl = makeEl('input', { id: 'dp1797503957264', name: 'dt_desejada', type: 'text' });
   const caraterEl = makeEl('select', { name: 'carater' }, {
@@ -414,10 +454,10 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(okRes.attrs['data-mano-ext-version'], '1.0.4');
+  assert.equal(okRes.attrs['data-mano-ext-version'], '1.0.5');
   assert.equal(okRes.posted.length, 1);
   assert.equal(okRes.posted[0].msg.type, 'MANO_EXT_READY');
-  assert.equal(okRes.posted[0].msg.version, '1.0.4');
+  assert.equal(okRes.posted[0].msg.version, '1.0.5');
 
   // 2) Receiving end does not exist (SW inativo após reload de v0.2.0) -> NÃO finge ok; retorna serviceWorkerOff=true ao ping
   const offRes = await executarBridge({

@@ -73,8 +73,9 @@ function renderizarCardPayload(payload) {
     const nome = _payloadAtivo.nome_paciente || '(Sem nome)';
     const cns = _payloadAtivo.nu_cns ? `CNS ${ _payloadAtivo.nu_cns }` : 'Sem CNS';
     const paTxt = _payloadAtivo.pa ? ` · PA ${ _payloadAtivo.pa }` : '';
+    const medTxt = _payloadAtivo.nomeprofsol ? ` · Méd. ${ _payloadAtivo.nomeprofsol }` : '';
     const cid = _payloadAtivo.cid10 ? ` · CID ${ _payloadAtivo.cid10 }` : '';
-    if (texto) texto.textContent = `${nome} (${cns}${paTxt}${cid})`;
+    if (texto) texto.textContent = `${nome} (${cns}${paTxt}${medTxt}${cid})`;
     const hora = _payloadAtivo.enviado_em
       ? new Date(_payloadAtivo.enviado_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
       : '';
@@ -200,7 +201,7 @@ async function inspecionarTabSisreg() {
     _telaPrincipal = escolherTelaPrincipal(frames);
     _ultimoDiagnostico = {
       extensao: 'mano-sisreg',
-      versao: '1.0.4',
+      versao: '1.0.5',
       coletadoEm: new Date().toISOString(),
       telaPrincipal: _telaPrincipal,
       totalFrames: frames.length,

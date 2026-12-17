@@ -1,7 +1,7 @@
 // Ponte segura entre a página /admin/mano e o Service Worker da extensão (v1.0.2).
 // Aceita mensagens exclusivamente da mesma origem e do próprio projeto FILA.
 (function () {
-  const EXT_VERSION = '1.0.4';
+  const EXT_VERSION = '1.0.5';
   const STORAGE_KEY = 'mano_payload_ativo';
   const PAYLOAD_TTL_MS = 30 * 60 * 1000;
   const MSG_REINSTALAR =
@@ -56,7 +56,7 @@
       enviado_em: now,
       expira_em: now + PAYLOAD_TTL_MS
     };
-    const temDado = Boolean(sanitizado.nu_cns || sanitizado.nome_paciente || sanitizado.pa || sanitizado.cid10 || sanitizado.observacao);
+    const temDado = Boolean(sanitizado.nu_cns || sanitizado.nome_paciente || sanitizado.pa || sanitizado.nomeprofsol || sanitizado.cid10 || sanitizado.observacao);
     return temDado ? sanitizado : null;
   }
 
@@ -67,6 +67,7 @@
       nome_paciente: payload.nome_paciente || '',
       nu_cns: payload.nu_cns || '',
       pa: payload.pa || '',
+      nomeprofsol: payload.nomeprofsol || '',
       cid10: payload.cid10 || '',
       enviado_em: payload.enviado_em,
       expira_em: payload.expira_em
