@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão Mano SISREG III v1.0.7 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
+test('Extensão Mano SISREG III v1.0.8 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e zero envio automático', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.0.7');
+  assert.equal(manifest.version, '1.0.8');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.background?.service_worker, 'background.js');
 
@@ -447,6 +447,111 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
   assert.equal(cbAsc.checked, true);
   assert.equal(countMultiEl.value, '2');
 
+  // Regressão v1.0.8 Layout A: múltiplos checkboxes dentro do mesmo <tr>/<td> separados por <br>
+  // Nunca pode ler o texto completo do <tr> e marcar 17-CETOSTEROIDES / ACIDO ASCORBICO no lugar de Hemograma/Glicose
+  const sharedRowText = '17-CETOSTEROIDES TOTAIS ( 17-CTS ) (0202060055) ACIDO ASCORBICO (0202010112) HEMOGRAMA COMPLETO DOSAGEM DE GLICOSE';
+  function makeSharedCellCb(name, labelText, sharedContainer) {
+    const el = makeEl('input', { name, type: 'checkbox' });
+    const txtNode = { nodeType: 3, textContent: ` ${labelText} `, nextSibling: { nodeType: 1, tagName: 'BR', nextSibling: null } };
+    el.nextSibling = txtNode;
+    el.closest = (sel) => (sel && (sel.includes('tr') || sel.includes('td')) ? sharedContainer : null);
+    el.parentElement = sharedContainer;
+    return el;
+  }
+  const sharedCbs = [];
+  const sharedContainer = {
+    textContent: sharedRowText,
+    style: {},
+    querySelectorAll(sel) {
+      return sel && sel.includes('checkbox') ? sharedCbs : [];
+    }
+  };
+  const cbA1 = makeSharedCellCb('pa1101957', '17-CETOSTEROIDES TOTAIS ( 17-CTS ) (0202060055)', sharedContainer);
+  const cbA2 = makeSharedCellCb('pa1101935', 'ACIDO ASCORBICO (0202010112)', sharedContainer);
+  const cbA3 = makeSharedCellCb('pa1101001', 'HEMOGRAMA COMPLETO', sharedContainer);
+  const cbA4 = makeSharedCellCb('pa1101002', 'DOSAGEM DE GLICOSE', sharedContainer);
+  sharedCbs.push(cbA1, cbA2, cbA3, cbA4);
+  const countLayoutA = makeEl('input', { name: 'count', type: 'text' }, { value: '0' });
+  const layoutABox = montarSandbox({
+    host: 'sisregiii.saude.gov.br',
+    pathname: '/cgi-bin/marcar',
+    elementsMap: {
+      'input[type="checkbox"][name^="pa"]': cbA1,
+      'input[name="count"]': countLayoutA
+    },
+    allMap: {
+      'input[type="checkbox"][name^="pa"]': [cbA1, cbA2, cbA3, cbA4]
+    }
+  });
+  const rLayoutA = layoutABox.win.__manoPreencherTelaSisreg({
+    procedimento_nome: 'Hemograma completo, Glicose'
+  });
+  assert.equal(rLayoutA.ok, true);
+  assert.equal(cbA1.checked, false);
+  assert.equal(cbA2.checked, false);
+  assert.equal(cbA3.checked, true);
+  assert.equal(cbA4.checked, true);
+  assert.equal(countLayoutA.value, '2');
+  assert.equal(sharedContainer.style.outline, undefined);
+  assert.equal(cbA3.style.outline, '3px solid #16a34a');
+
+  // Regressão v1.0.8 Layout B: <tr> compartilhado com células separadas <td>[cb1]</td><td>NOME1</td><td>[cb2]</td><td>NOME2</td>
+  const trSharedB = {
+    textContent: '17-CETOSTEROIDES TOTAIS ( 17-CTS ) HEMOGRAMA COMPLETO',
+    style: {},
+    querySelectorAll(sel) {
+      return sel && sel.includes('checkbox') ? [cbB1, cbB2] : [];
+    }
+  };
+  function makePairCellCb(name, nextTdText) {
+    const el = makeEl('input', { name, type: 'checkbox' });
+    const nextTd = {
+      nodeType: 1,
+      tagName: 'TD',
+      textContent: nextTdText,
+      querySelectorAll() { return []; }
+    };
+    const ownTd = {
+      nodeType: 1,
+      tagName: 'TD',
+      textContent: ' ',
+      nextElementSibling: nextTd,
+      style: {},
+      querySelectorAll(sel) { return sel && sel.includes('checkbox') ? [el] : []; }
+    };
+    el.closest = (sel) => {
+      if (!sel) return null;
+      if (sel.includes('td')) return ownTd;
+      if (sel.includes('tr')) return trSharedB;
+      return null;
+    };
+    el.parentElement = ownTd;
+    el._ownTd = ownTd;
+    return el;
+  }
+  const cbB1 = makePairCellCb('pa1101957', '17-CETOSTEROIDES TOTAIS ( 17-CTS ) (0202060055)');
+  const cbB2 = makePairCellCb('pa1101001', 'HEMOGRAMA COMPLETO');
+  const countLayoutB = makeEl('input', { name: 'count', type: 'text' }, { value: '0' });
+  const layoutBBox = montarSandbox({
+    host: 'sisregiii.saude.gov.br',
+    pathname: '/cgi-bin/marcar',
+    elementsMap: {
+      'input[type="checkbox"][name^="pa"]': cbB1,
+      'input[name="count"]': countLayoutB
+    },
+    allMap: {
+      'input[type="checkbox"][name^="pa"]': [cbB1, cbB2]
+    }
+  });
+  const rLayoutB = layoutBBox.win.__manoPreencherTelaSisreg({
+    procedimento_nome: 'Hemograma completo'
+  });
+  assert.equal(rLayoutB.ok, true);
+  assert.equal(cbB1.checked, false);
+  assert.equal(cbB2.checked, true);
+  assert.equal(countLayoutB.value, '1');
+  assert.equal(cbB2._ownTd.style.outline, '3px solid #16a34a');
+
   // 4) Formulário final (/cgi-bin/marcar) -> dt_desejada (por name), carater (normalizado), crm, observacao; assinatura readOnly intacta
   const dtEl = makeEl('input', { id: 'dp1797503957264', name: 'dt_desejada', type: 'text' });
   const caraterEl = makeEl('select', { name: 'carater' }, {
@@ -544,10 +649,10 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(okRes.attrs['data-mano-ext-version'], '1.0.7');
+  assert.equal(okRes.attrs['data-mano-ext-version'], '1.0.8');
   assert.equal(okRes.posted.length, 1);
   assert.equal(okRes.posted[0].msg.type, 'MANO_EXT_READY');
-  assert.equal(okRes.posted[0].msg.version, '1.0.7');
+  assert.equal(okRes.posted[0].msg.version, '1.0.8');
 
   // 2) Receiving end does not exist (SW inativo após reload de v0.2.0) -> NÃO finge ok; retorna serviceWorkerOff=true ao ping
   const offRes = await executarBridge({

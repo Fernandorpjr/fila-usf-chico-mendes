@@ -518,28 +518,103 @@
     return lista;
   }
 
+  function containerTemUmUnicoCheckbox(el) {
+    if (!el) return false;
+    if (typeof el.querySelectorAll === 'function') {
+      const cbs = el.querySelectorAll('input[type="checkbox"]');
+      return Boolean(cbs && cbs.length <= 1);
+    }
+    return true;
+  }
+
+  function elementoTemCheckbox(el) {
+    if (!el || (el.nodeType && el.nodeType !== 1)) return false;
+    const tag = String(el.tagName || '').toUpperCase();
+    if (tag === 'INPUT' && String(el.type || '').toLowerCase() === 'checkbox') return true;
+    if (typeof el.querySelectorAll === 'function') {
+      const cbs = el.querySelectorAll('input[type="checkbox"]');
+      return Boolean(cbs && cbs.length > 0);
+    }
+    return false;
+  }
+
+  const TAGS_INLINE_TEXTO_CB = new Set(['SPAN', 'FONT', 'B', 'STRONG', 'I', 'EM', 'SMALL', 'LABEL', 'A', 'U']);
+  const TAGS_PARADA_CB = new Set(['BR', 'HR', 'INPUT', 'TR', 'TD', 'TH', 'LI', 'DIV', 'P', 'TABLE']);
+
   function obterRotuloCheckboxProcedimento(cb) {
     if (!cb) return '';
-    if (cb.labels && cb.labels[0]) {
-      const lbl = String(cb.labels[0].textContent || cb.labels[0].text || '').trim();
+    if (cb.labels && cb.labels[0] && containerTemUmUnicoCheckbox(cb.labels[0])) {
+      const lbl = String(cb.labels[0].textContent || cb.labels[0].text || '').replace(/\s+/g, ' ').trim();
       if (lbl) return lbl;
     }
     if (typeof cb.closest === 'function') {
-      const cont = cb.closest('tr, label, li, div');
-      const txt = cont ? String(cont.textContent || '').trim() : '';
-      if (txt) return txt;
+      const lblClosest = cb.closest('label');
+      if (lblClosest && containerTemUmicoCheckboxSafe(lblClosest)) {
+        const txtLbl = String(lblClosest.textContent || '').replace(/\s+/g, ' ').trim();
+        if (txtLbl) return txtLbl;
+      }
     }
-    if (cb.parentElement) {
-      const txtPai = String(cb.parentElement.textContent || '').trim();
-      if (txtPai && txtPai.length >= 3) return txtPai;
-      const avo = cb.parentElement.parentElement;
-      const txtAvo = avo ? String(avo.textContent || '').trim() : '';
-      if (txtAvo) return txtAvo;
+
+    // Layout SISREG comum: varios checkboxes na mesma celula/linha separados por <br>
+    const partes = [];
+    let irmao = cb.nextSibling;
+    let passos = 0;
+    while (irmao && passos < 20) {
+      passos += 1;
+      if (irmao.nodeType === 3) {
+        const t = String(irmao.textContent || '').replace(/\s+/g, ' ').trim();
+        if (t) partes.push(t);
+      } else if (irmao.nodeType === 1 || irmao.tagName) {
+        const tag = String(irmao.tagName || '').toUpperCase();
+        if (TAGS_PARADA_CB.has(tag) || elementoTemCheckbox(irmao)) {
+          break;
+        }
+        if (TAGS_INLINE_TEXTO_CB.has(tag)) {
+          const t = String(irmao.textContent || '').replace(/\s+/g, ' ').trim();
+          if (t) partes.push(t);
+        } else {
+          break;
+        }
+      } else if (irmao.textContent) {
+        const t = String(irmao.textContent || '').replace(/\s+/g, ' ').trim();
+        if (t) partes.push(t);
+      } else {
+        break;
+      }
+      irmao = irmao.nextSibling;
     }
-    if (cb.nextSibling && cb.nextSibling.textContent) {
-      return String(cb.nextSibling.textContent).trim();
+    const txtIrmaos = partes.join(' ').replace(/\s+/g, ' ').trim();
+    if (txtIrmaos.length >= 3) return txtIrmaos;
+
+    // Layout tabular: <td>[cb] Texto</td> ou <td>[cb]</td><td>Texto</td>
+    if (typeof cb.closest === 'function') {
+      const td = cb.closest('td, th');
+      if (td && containerTemUmUnicoCheckbox(td)) {
+        const txtTd = String(td.textContent || '').replace(/\s+/g, ' ').trim();
+        if (txtTd.length >= 3) return txtTd;
+        const proxTd = td.nextElementSibling;
+        if (proxTd && !elementoTemCheckbox(proxTd)) {
+          const txtProx = String(proxTd.textContent || '').replace(/\s+/g, ' ').trim();
+          if (txtProx.length >= 3) return txtProx;
+        }
+      }
+      const trOuLi = cb.closest('tr, li');
+      if (trOuLi && containerTemUmUnicoCheckbox(trOuLi)) {
+        const txtTr = String(trOuLi.textContent || '').replace(/\s+/g, ' ').trim();
+        if (txtTr.length >= 3) return txtTr;
+      }
     }
-    return String(cb.getAttribute?.('aria-label') || cb.getAttribute?.('title') || cb.value || '').trim();
+
+    if (cb.parentElement && containerTemUmUnicoCheckbox(cb.parentElement)) {
+      const txtPai = String(cb.parentElement.textContent || '').replace(/\s+/g, ' ').trim();
+      if (txtPai.length >= 3) return txtPai;
+    }
+
+    return String(cb.getAttribute?.('aria-label') || cb.getAttribute?.('title') || '').trim();
+  }
+
+  function containerTemUmicoCheckboxSafe(el) {
+    return containerTemUmUnicoCheckbox(el);
   }
 
   function encontrarMelhorCheckboxPorItem(itensCb, itemDesejado) {
@@ -561,7 +636,11 @@
   }
 
   function destacarLinhaOuCheckbox(cb) {
-    const alvoVisual = (typeof cb.closest === 'function' ? cb.closest('tr') : null) || cb;
+    const tr = typeof cb.closest === 'function' ? cb.closest('tr') : null;
+    const td = typeof cb.closest === 'function' ? cb.closest('td, th') : null;
+    const alvoVisual = (tr && containerTemUmUnicoCheckbox(tr))
+      ? tr
+      : ((td && containerTemUmUnicoCheckbox(td)) ? td : cb);
     destacarCampo(alvoVisual);
     if (alvoVisual !== cb && cb.style) {
       cb.style.outline = '2px solid #16a34a';
@@ -703,7 +782,8 @@
           cb,
           name: String(cb.getAttribute?.('name') || ''),
           rotulo: obterRotuloCheckboxProcedimento(cb)
-        }));
+        }))
+        .filter(entry => entry.rotulo.length > 0);
 
       const elMax = document.querySelector('input[name="max_count"]');
       const maxCountRaw = elMax ? parseInt(String(elMax.value || '').trim(), 10) : NaN;
