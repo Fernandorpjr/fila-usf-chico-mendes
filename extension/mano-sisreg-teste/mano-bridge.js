@@ -1,7 +1,7 @@
 // Ponte segura entre a página /admin/mano e o Service Worker da extensão (v1.0.2).
 // Aceita mensagens exclusivamente da mesma origem e do próprio projeto FILA.
 (function () {
-  const EXT_VERSION = '1.5.1';
+  const EXT_VERSION = '1.5.2';
   const STORAGE_KEY = 'mano_payload_ativo';
   const PAYLOAD_TTL_MS = 30 * 60 * 1000;
   const MSG_REINSTALAR =
@@ -47,7 +47,7 @@
       nome_mae: limparStr(raw.nome_mae, 180),
       dt_nascimento: limparStr(raw.dt_nascimento, 15),
       pa: limparStr(raw.pa, 180),
-      procedimento_nome: limparStr(raw.procedimento_nome, 500),
+      procedimento_nome: limparStr(raw.procedimento_nome, 2500),
       ret: Boolean(raw.ret === true || raw.ret === 'true' || raw.ret === 1 || raw.ret === '1'),
       cid10: limparStr(raw.cid10, 20),
       nomeprofsol: limparStr(raw.nomeprofsol, 150),

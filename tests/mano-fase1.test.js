@@ -11,6 +11,7 @@ const {
   PROMPT_OCR_MANO_SISREG,
   separarDigitosCnsCpfMano,
   normalizarCamposOcrMano,
+  enriquecerProcedimentosComCatalogo,
   limparSolicitacoesManoExpiradas
 } = require('../lib/mano');
 const {
@@ -655,7 +656,8 @@ test('Mano Melhoria 2 (POST /ler-ia sob demanda): protege 401/403, usa Gemini pa
     assert.equal(bodyOk.campos.nu_cns, '700000000000501');
     assert.equal(bodyOk.campos.nome_mae, undefined);
     assert.equal(bodyOk.campos.pa, 'EXAME LABORATORIAL');
-    assert.equal(bodyOk.campos.procedimento_nome, 'Hemograma completo\nDosagem de Glicose');
+    assert.equal(bodyOk.campos.procedimento_nome, 'HEMOGRAMA COMPLETO (HGCOM) (0202020380)\nDosagem de Glicose');
+    assert.ok(bodyOk.total_exames_resolvidos >= 1);
     assert.equal(bodyOk.campos.ret, false);
     assert.equal(bodyOk.campos.carater, 'Prioritário');
     assert.equal(geminiChamadas, 1);
@@ -944,4 +946,76 @@ test('Mano v1.5.1: suporte completo a CPF (11 dígitos) e Cartão SUS/CNS (15 d�
   } finally {
     server.close();
   }
+});
+
+test('Mano v1.5.2: enriquecimento de múltiplos exames com código SISREG, prompts CPF-no-CNS e sincronização Prévia → Mano', () => {
+  // 1) enriquecerProcedimentosComCatalogo resolve múltiplos exames com códigos de 10 dígitos e PA sem chutar ambíguos
+  const catFake = [
+    {
+      code: '0202010200',
+      name: 'HEMOGRAMA COMPLETO',
+      type: 'Exame',
+      hierarchy: 'Procedimento Ambulatorial > GRUPO - PATOLOGIA CLINICA (EXAMES DE LABORATORIO)'
+    },
+    {
+      code: '0202010473',
+      name: 'DOSAGEM DE GLICOSE',
+      type: 'Exame',
+      hierarchy: 'Procedimento Ambulatorial > GRUPO - PATOLOGIA CLINICA (EXAMES DE LABORATORIO)'
+    },
+    {
+      code: '0205020046',
+      name: 'ULTRA-SONOGRAFIA DE ABDOMEN TOTAL',
+      type: 'Exame',
+      hierarchy: 'Procedimento Ambulatorial > GRUPO - EXAMES ULTRA-SONOGRAFICOS (DOPPLER) E ECOGRAFIAS'
+    },
+    {
+      code: '0205020046',
+      name: 'ULTRA-SONOGRAFIA DE PAREDE ABDOMINAL',
+      type: 'Exame',
+      hierarchy: 'Procedimento Ambulatorial > GRUPO - EXAMES ULTRA-SONOGRAFICOS (DOPPLER) E ECOGRAFIAS'
+    },
+    {
+      code: '0205020062',
+      name: 'ULTRA-SONOGRAFIA DE ARTICULACAO OMBRO DIREITO',
+      type: 'Exame',
+      hierarchy: 'Procedimento Ambulatorial > GRUPO - EXAMES ULTRA-SONOGRAFICOS (DOPPLER) E ECOGRAFIAS'
+    },
+    {
+      code: '0205020062',
+      name: 'ULTRA-SONOGRAFIA DE ARTICULACAO OMBRO ESQUERDO',
+      type: 'Exame',
+      hierarchy: 'Procedimento Ambulatorial > GRUPO - EXAMES ULTRA-SONOGRAFICOS (DOPPLER) E ECOGRAFIAS'
+    }
+  ];
+  const enriq = enriquecerProcedimentosComCatalogo(catFake, [
+    'Hemograma completo',
+    'Glicose',
+    'Ultrassonografia de Abdomen Total'
+  ]);
+  assert.equal(enriq.total_resolvidos, 3);
+  assert.match(enriq.procedimento_nome, /HEMOGRAMA COMPLETO \(0202010200\)/);
+  assert.match(enriq.procedimento_nome, /DOSAGEM DE GLICOSE \(0202010473\)/);
+  assert.match(enriq.procedimento_nome, /ULTRA-SONOGRAFIA DE ABDOMEN TOTAL \(0205020046\)/);
+  assert.equal(enriq.pa_sugerido, 'GRUPO - PATOLOGIA CLINICA (EXAMES DE LABORATORIO)');
+
+  // 2) Os 3 prompts de OCR alertam explicitamente sobre CPF de 11 dígitos dentro do campo impresso CNS
+  const sisregSrc = fs.readFileSync(path.join(ROOT, 'lib', 'sisreg.js'), 'utf8');
+  const receitasSrc = fs.readFileSync(path.join(ROOT, 'lib', 'receitas.js'), 'utf8');
+  assert.match(PROMPT_OCR_MANO_SISREG, /11 d[ií]gitos.*CNS/i);
+  assert.match(sisregSrc, /11 d[ií]gitos dentro do campo.*CNS/i);
+  assert.match(receitasSrc, /11 d[ií]gitos dentro do campo.*CNS/i);
+  assert.equal(receitasSrc.includes('"procedimentos_pedidos"'), true);
+
+  // 3) UI do Mano possui resumo da Prévia, contador de exames e maxlength="2500"
+  const manoHtml = fs.readFileSync(path.join(ROOT, 'private', 'mano', 'index.html'), 'utf8');
+  assert.equal(manoHtml.includes('id="mano-previa-resumo"'), true);
+  assert.equal(manoHtml.includes('id="mano-exames-count"'), true);
+  assert.equal(manoHtml.includes('maxlength="2500"'), true);
+
+  // 4) regulacao-sisreg.js possui resolverProcedimentosComCodigosPrevia e sincroniza rascunho no abrir/salvar
+  const regJs = fs.readFileSync(path.join(ROOT, 'public', 'regulacao-sisreg.js'), 'utf8');
+  assert.equal(regJs.includes('function resolverProcedimentosComCodigosPrevia('), true);
+  assert.equal(regJs.includes('procedimentos_sisreg: resolvido.lista'), true);
+  assert.equal(regJs.includes('keepalive: true'), true);
 });

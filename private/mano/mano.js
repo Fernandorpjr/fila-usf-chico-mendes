@@ -23,6 +23,8 @@
     }
   })();
   const _extPending = new Map();
+  const _autoOcrTentado = new Set();
+  let _contextoPreviaAtual = { telefone: '', bairro: '', endereco: '', hipotese_diagnostica: '' };
 
   function atualizarSeloExtensao(conectada, versao, temDados, extraAviso = '') {
     _extensaoConectada = Boolean(conectada);
@@ -336,22 +338,120 @@
     return base || (hip ? `Hipótese diagnóstica: ${hip}` : '');
   }
 
-  function extrairProcedimentosPrevia(campos, ext) {
+  function extrairProcedimentosPrevia(campos, ext, item) {
     if (campos.procedimento_nome) return campos.procedimento_nome;
+    if (Array.isArray(ext.procedimentos_sisreg) && ext.procedimentos_sisreg.length > 0) {
+      return ext.procedimentos_sisreg.map(p => String(p || '').trim()).filter(Boolean).join('\n');
+    }
+    if (item && item.catalogo_sugerido && item.catalogo_sugerido.procedimento_nome) {
+      return item.catalogo_sugerido.procedimento_nome;
+    }
     if (Array.isArray(ext.procedimentos_pedidos) && ext.procedimentos_pedidos.length > 0) {
       return ext.procedimentos_pedidos.map(p => String(p || '').trim()).filter(Boolean).join('\n');
     }
+    if (ext.especialidade) return String(ext.especialidade).trim();
     return '';
+  }
+
+  function atualizarContadorExames() {
+    const badge = el('mano-exames-count');
+    const txt = el('f-procedimento_nome');
+    if (!badge || !txt) return;
+    const qtd = String(txt.value || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).length;
+    if (qtd > 0) {
+      badge.textContent = `${qtd} exame(s)`;
+      badge.hidden = false;
+    } else {
+      badge.textContent = '';
+      badge.hidden = true;
+    }
+  }
+
+  function classificarBairroAreaUsf(bairroRaw) {
+    const norm = String(bairroRaw || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!norm) return 'vazio';
+    if (/\b(areias|estancia|cacote)\b/.test(norm)) return 'ok';
+    return 'alerta';
+  }
+
+  function renderResumoPreviaMano(ctx) {
+    const box = el('mano-previa-resumo');
+    if (!box) return;
+    const c = ctx || {};
+    const tel = String(c.telefone || '').trim();
+    const bairro = String(c.bairro || '').trim();
+    const endereco = String(c.endereco || '').trim();
+    const hip = String(c.hipotese_diagnostica || '').trim();
+    box.innerHTML = '';
+
+    if (!tel && !bairro && !endereco && !hip) {
+      box.hidden = true;
+      return;
+    }
+
+    const linha1 = document.createElement('div');
+    linha1.className = 'mano-resumo-linha';
+    if (tel) {
+      const chipTel = document.createElement('span');
+      chipTel.className = 'mano-resumo-chip';
+      const txtTel = document.createElement('span');
+      txtTel.textContent = `Tel: ${tel}`;
+      const btnCopy = document.createElement('button');
+      btnCopy.type = 'button';
+      btnCopy.className = 'mano-resumo-copy';
+      btnCopy.textContent = 'Copiar';
+      btnCopy.addEventListener('click', () => {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(tel).then(() => {
+            definirFeedback(`Telefone copiado: ${tel}`);
+          }).catch(() => {});
+        }
+      });
+      chipTel.appendChild(txtTel);
+      chipTel.appendChild(btnCopy);
+      linha1.appendChild(chipTel);
+    }
+    if (bairro) {
+      const clsB = classificarBairroAreaUsf(bairro);
+      const chipBairro = document.createElement('span');
+      chipBairro.className = `mano-resumo-chip ${clsB === 'ok' ? 'bairro-ok' : (clsB === 'alerta' ? 'bairro-alerta' : '')}`;
+      chipBairro.textContent = clsB === 'ok'
+        ? `Bairro: ${bairro} (Área da USF)`
+        : `Bairro: ${bairro} (FORA DA ÁREA!)`;
+      linha1.appendChild(chipBairro);
+    }
+    if (linha1.childNodes.length > 0) box.appendChild(linha1);
+
+    if (endereco) {
+      const divEnd = document.createElement('div');
+      divEnd.className = 'mano-resumo-chip';
+      divEnd.textContent = `End.: ${endereco}`;
+      box.appendChild(divEnd);
+    }
+    if (hip) {
+      const divHip = document.createElement('div');
+      divHip.className = 'mano-resumo-chip';
+      divHip.textContent = `Hipótese: ${hip}`;
+      box.appendChild(divHip);
+    }
+    box.hidden = false;
   }
 
   function extrairDocumentosItemMano(item) {
     const campos = (item && item.campos_json) || {};
     const ext = (item && item.dados_extras) || {};
+    const metaList = Array.isArray(item && item.anexos_meta) ? item.anexos_meta : [];
+    const ocrMetaList = metaList.map(m => (m && m.ocr) || null).filter(Boolean);
     let nu_cns = '';
     let cpf = '';
 
-    const candidatosCns = [campos.nu_cns, item?.paciente_cns, item?.fila_cartao_sus];
-    const candidatosCpf = [campos.cpf, ext.paciente_cpf, item?.fila_cpf];
+    const candidatosCns = [campos.nu_cns, item?.paciente_cns, item?.fila_cartao_sus, ...ocrMetaList.map(o => o.paciente_cns)];
+    const candidatosCpf = [campos.cpf, ext.paciente_cpf, item?.fila_cpf, ...ocrMetaList.map(o => o.paciente_cpf)];
 
     for (const raw of candidatosCns) {
       const s = String(raw || '').trim();
@@ -394,8 +494,8 @@
       nome_paciente: campos.nome_paciente || item.fila_nome || item.paciente_nome_ocr || '',
       nome_mae: campos.nome_mae || ext.paciente_mae || '',
       dt_nascimento: campos.dt_nascimento || ext.paciente_data_nascimento || '',
-      pa: campos.pa || ext.pa_sisreg || ext.especialidade || '',
-      procedimento_nome: extrairProcedimentosPrevia(campos, ext),
+      pa: campos.pa || ext.pa_sisreg || item.catalogo_sugerido?.pa || ext.especialidade || '',
+      procedimento_nome: extrairProcedimentosPrevia(campos, ext, item),
       cid10: campos.cid10 || ext.cid10 || '',
       nomeprofsol: campos.nomeprofsol || medSep.nome || '',
       crm: campos.crm || medSep.crm || '',
@@ -407,6 +507,14 @@
       const input = el(`f-${k}`);
       if (input) input.value = v || '';
     }
+    _contextoPreviaAtual = {
+      telefone: campos.telefone || ext.paciente_telefone || '',
+      bairro: campos.bairro || ext.paciente_bairro || '',
+      endereco: campos.endereco || [ext.paciente_endereco, ext.paciente_cep].filter(Boolean).join(' · '),
+      hipotese_diagnostica: campos.hipotese_diagnostica || ext.hipotese_diagnostica || ''
+    };
+    renderResumoPreviaMano(_contextoPreviaAtual);
+    atualizarContadorExames();
     const cod = el('f-codigo_solicitacao');
     if (cod) cod.value = item.codigo_solicitacao || ext.codigo_solicitacao || '';
     const checkRet = el('f-ret');
@@ -430,6 +538,10 @@
       const input = el(`f-${k}`);
       if (input) campos[k] = input.value;
     }
+    if (_contextoPreviaAtual.telefone) campos.telefone = _contextoPreviaAtual.telefone;
+    if (_contextoPreviaAtual.bairro) campos.bairro = _contextoPreviaAtual.bairro;
+    if (_contextoPreviaAtual.endereco) campos.endereco = _contextoPreviaAtual.endereco;
+    if (_contextoPreviaAtual.hipotese_diagnostica) campos.hipotese_diagnostica = _contextoPreviaAtual.hipotese_diagnostica;
     const checkRet = el('f-ret');
     campos.ret = Boolean(checkRet && checkRet.checked);
     return campos;
@@ -713,6 +825,8 @@
       renderLista();
     });
 
+    el('f-procedimento_nome')?.addEventListener('input', atualizarContadorExames);
+
     el('btn-ler-ia-mano')?.addEventListener('click', async () => {
       if (!_selecionado || _lendoIa) return;
       const btnIa = el('btn-ler-ia-mano');
@@ -748,10 +862,22 @@
             qtdPreenchidos++;
           }
         }
+        if (c.telefone) _contextoPreviaAtual.telefone = String(c.telefone).trim();
+        if (c.bairro) _contextoPreviaAtual.bairro = String(c.bairro).trim();
+        if (c.endereco) _contextoPreviaAtual.endereco = String(c.endereco).trim();
+        if (c.hipotese_diagnostica) _contextoPreviaAtual.hipotese_diagnostica = String(c.hipotese_diagnostica).trim();
+        renderResumoPreviaMano(_contextoPreviaAtual);
+        atualizarContadorExames();
+        const codInput = el('f-codigo_solicitacao');
+        if (codInput && !codInput.value.trim() && res.codigo_solicitacao) {
+          codInput.value = String(res.codigo_solicitacao).trim();
+          qtdPreenchidos++;
+        }
         const infoModel = res.model ? ` (${res.model})` : '';
+        const infoEx = Number(res.total_exames_resolvidos) > 0 ? ` · ${res.total_exames_resolvidos} exame(s) com cód. SISREG` : '';
         const alerta = res.alerta_ilegibilidade ? ` ⚠️ ${res.alerta_ilegibilidade}` : '';
         if (qtdPreenchidos > 0) {
-          definirFeedback(`✨ ${qtdPreenchidos} campo(s) sugerido(s) pela IA${infoModel}. Confira ao lado antes de enviar.${alerta}`, Boolean(res.alerta_ilegibilidade));
+          definirFeedback(`✨ ${qtdPreenchidos} campo(s) sugerido(s) pela IA${infoModel}${infoEx}. Confira ao lado antes de enviar.${alerta}`, Boolean(res.alerta_ilegibilidade));
         } else {
           definirFeedback(`⚠️ A IA não conseguiu extrair campos legíveis${infoModel}. Confira e preencha manualmente.${alerta}`, true);
         }
@@ -796,6 +922,31 @@
 
     el('btn-enviar-extensao')?.addEventListener('click', async () => {
       if (!_selecionado) return;
+      const semDocAntes = !String(el('f-nu_cns')?.value || '').trim() && !String(el('f-cpf')?.value || '').trim();
+      if (semDocAntes && _selecionado.tem_imagem && !_selecionado.anexo_apagado && !_autoOcrTentado.has(_selecionado.patient_id)) {
+        _autoOcrTentado.add(_selecionado.patient_id);
+        definirFeedback('⏳ CPF/CNS em branco — lendo documento automaticamente antes de enviar...');
+        try {
+          const resIa = await apiJson(`/api/admin/mano/atendimentos/${_selecionado.patient_id}/ler-ia`, {
+            method: 'POST',
+            body: '{}'
+          });
+          const c = (resIa && resIa.campos) || {};
+          for (const k of ['nu_cns', 'cpf', 'nome_paciente', 'nome_mae', 'dt_nascimento', 'pa', 'procedimento_nome', 'cid10', 'nomeprofsol', 'crm', 'carater', 'observacao']) {
+            const input = el(`f-${k}`);
+            if (input && !String(input.value || '').trim() && c[k]) {
+              input.value = String(c[k]).trim();
+            }
+          }
+          if (c.telefone && !_contextoPreviaAtual.telefone) _contextoPreviaAtual.telefone = String(c.telefone).trim();
+          if (c.bairro && !_contextoPreviaAtual.bairro) _contextoPreviaAtual.bairro = String(c.bairro).trim();
+          if (c.endereco && !_contextoPreviaAtual.endereco) _contextoPreviaAtual.endereco = String(c.endereco).trim();
+          if (c.hipotese_diagnostica && !_contextoPreviaAtual.hipotese_diagnostica) _contextoPreviaAtual.hipotese_diagnostica = String(c.hipotese_diagnostica).trim();
+          renderResumoPreviaMano(_contextoPreviaAtual);
+          atualizarContadorExames();
+        } catch (_) {}
+      }
+
       const campos = coletarCamposFormulario();
       try {
         const res = await apiJson(`/api/admin/mano/atendimentos/${_selecionado.patient_id}/rascunho`, {
@@ -815,8 +966,13 @@
         ...campos
       });
       if (respExt && respExt.ok) {
-        atualizarSeloExtensao(true, respExt.version || _extVersao || '1.0.2', true);
-        definirFeedback('✅ Dados enviados para a memória da Extensão! Vá na aba do SISREG III e clique no ícone do Mano para preencher.');
+        atualizarSeloExtensao(true, respExt.version || _extVersao || '1.5.2', true);
+        const temDoc = Boolean(String(campos.nu_cns || '').replace(/\D/g, '') || String(campos.cpf || '').replace(/\D/g, ''));
+        if (temDoc) {
+          definirFeedback('✅ Dados enviados para a memória da Extensão! Vá na aba do SISREG III e use o painel flutuante.');
+        } else {
+          definirFeedback('✅ Enviado para a extensão, mas CPF e Cartão SUS estão em branco — na Etapa 1 do SISREG informe o CPF (11) ou CNS (15) no painel flutuante ou digite acima.', true);
+        }
       } else if (respExt && respExt.serviceWorkerOff) {
         atualizarSeloExtensao(false, _extVersao, false, '⚠️ Reinstale a extensão (Remover → Carregar)');
         definirFeedback(respExt.error, true);

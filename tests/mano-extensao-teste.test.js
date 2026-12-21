@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão Mano SISREG III v1.5.1 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e trava estrita na última fase', () => {
+test('Extensão Mano SISREG III v1.5.2 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e trava estrita na última fase', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.5.1');
+  assert.equal(manifest.version, '1.5.2');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.background?.service_worker, 'background.js');
 
@@ -136,6 +136,10 @@ test('background.js sanitiza payload com allowlist estrita e descarta campos pro
   const soCpf = sanitizar({ cpf: '12345678901' });
   assert.ok(soCpf);
   assert.equal(soCpf.cpf, '12345678901');
+  const listaLonga = Array.from({ length: 15 }, (_, i) => `EXAME LABORATORIAL COMPLETO NUMERO ${i + 1} (02020100${String(10 + i).padStart(2, '0')})`).join('\n');
+  assert.ok(listaLonga.length > 500);
+  const comListaLonga = sanitizar({ cpf: '12345678901', procedimento_nome: listaLonga });
+  assert.equal(comListaLonga.procedimento_nome, listaLonga);
   assert.equal(sanitizar({}), null);
 });
 
@@ -256,7 +260,7 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
   assert.equal(cnsEl.value, '700000000000001');
   assert.equal(nomeEl.value, '');
 
-  // 2b) Busca CADWEB SEM CNS -> preenche nome, mãe e nascimento
+  // 2b) Busca CADWEB SEM CNS/CPF -> preenche nome, mãe e nascimento + aviso explícito
   cnsEl.value = '';
   const rCad2 = cadComCns.win.__manoPreencherTelaSisreg({
     nu_cns: '',
@@ -269,23 +273,29 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
   assert.equal(nomeEl.value, 'PACIENTE FICTICIO');
   assert.equal(maeEl.value, 'MAE FICTICIA');
   assert.equal(dnEl.value, '01/02/1980');
+  assert.match(rCad2.avisos.join(' '), /Sem CPF\/CNS carregados/i);
 
-  // 2c) Busca CADWEB apenas com CPF (11 dígitos) -> preenche nu_cns com CPF sem tocar em nome_paciente
+  // 2c) Busca CADWEB apenas com CPF (11 dígitos) -> preenche nu_cns, limpa nome residual e dispara input/change/blur
   cnsEl.value = '';
-  nomeEl.value = '';
-  maeEl.value = '';
-  dnEl.value = '';
+  cnsEl.eventos.length = 0;
+  nomeEl.value = 'NOME RESIDUAL ANTIGO';
+  maeEl.value = 'MAE RESIDUAL';
+  dnEl.value = '01/02/1980';
   const rCadCpf = cadComCns.win.__manoPreencherTelaSisreg({
     nu_cns: '',
-    cpf: '123.456.789-01',
+    cpf: '12345678901',
     nome_paciente: 'PACIENTE FICTICIO',
     nome_mae: 'MAE FICTICIA',
     dt_nascimento: '01/02/1980'
   });
   assert.equal(rCadCpf.ok, true);
+  assert.equal(rCadCpf.documentoTipo, 'CPF');
   assert.deepEqual(Array.from(rCadCpf.preenchidos), ['nu_cns']);
   assert.equal(cnsEl.value, '12345678901');
   assert.equal(nomeEl.value, '');
+  assert.equal(maeEl.value, '');
+  assert.equal(dnEl.value, '');
+  assert.deepEqual(Array.from(cnsEl.eventos), ['input', 'change', 'blur']);
 
   // 2d) Busca CADWEB com CNS e CPF -> prioriza CNS de 15 dígitos em nu_cns
   cnsEl.value = '';
@@ -423,7 +433,7 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
   assert.equal(cpfAbrevEl.value, 'OUTRO');
   assert.equal(profOutroEl.disabled, false);
   assert.equal(profOutroEl.value, 'Carla Mendes');
-  assert.deepEqual(profOutroEl.eventos, ['input', 'change', 'keyup']);
+  assert.deepEqual(profOutroEl.eventos, ['input', 'change', 'blur', 'keyup']);
   assert.equal(rOutro.preenchidos.includes('nomeprofsol'), true);
 
   // 3e) Passo 2 — Seleção de Exames / Procedimentos (/cgi-bin/marcar com cid10 hidden + checkboxes pa*)
@@ -649,7 +659,7 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
   assert.equal(caraterEl.value, '2');
   assert.equal(crmEl.value, '12345-PE');
   assert.equal(obsEl.value, 'Avaliação cardiológica fictícia');
-  assert.deepEqual(obsEl.eventos, ['input', 'change']);
+  assert.deepEqual(obsEl.eventos, ['input', 'change', 'blur']);
   assert.equal(obsEl.style.outline, '3px solid #16a34a');
   assert.equal(assEl.value, 'ASSINATURA_SISREG');
 });
@@ -710,10 +720,10 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(okRes.attrs['data-mano-ext-version'], '1.5.1');
+  assert.equal(okRes.attrs['data-mano-ext-version'], '1.5.2');
   assert.equal(okRes.posted.length, 1);
   assert.equal(okRes.posted[0].msg.type, 'MANO_EXT_READY');
-  assert.equal(okRes.posted[0].msg.version, '1.5.1');
+  assert.equal(okRes.posted[0].msg.version, '1.5.2');
 
   // 1b) Também conecta na raiz '/' (Prévia Regulação) no domínio oficial
   const raizRes = await executarBridge({
@@ -728,7 +738,7 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.5.1');
+  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.5.2');
   assert.equal(raizRes.posted.length, 1);
   assert.equal(raizRes.posted[0].msg.type, 'MANO_EXT_READY');
   assert.equal(raizRes.posted[0].msg.temDados, true);
@@ -1752,4 +1762,90 @@ test('content.js (v1.5.0): marcação inteligente por Nome Completo e/ou Código
     assert.equal(cbM1.checked, false);
     assert.equal(cbM2.checked, true);
   }
+});
+
+test('content.js (v1.5.2): painel flutuante na Etapa 1 (cadweb_busca) exibe campo rápido CPF/CNS pré-preenchido e aceita digitação manual', () => {
+  const code = fs.readFileSync(path.join(EXT_DIR, 'content.js'), 'utf8');
+  const byId = new Map();
+  const makeNode = (tag) => {
+    const node = {
+      tagName: String(tag || '').toUpperCase(),
+      id: '',
+      className: '',
+      type: '',
+      value: '',
+      textContent: '',
+      hidden: false,
+      disabled: false,
+      style: {},
+      children: [],
+      listeners: {},
+      setAttribute(k, v) { this[k] = v; },
+      getAttribute(k) { return this[k] ?? null; },
+      addEventListener(ev, fn) { this.listeners[ev] = fn; },
+      dispatchEvent() {},
+      appendChild(ch) {
+        this.children.push(ch);
+        if (ch && ch.id) byId.set(ch.id, ch);
+        return ch;
+      },
+      remove() {}
+    };
+    return node;
+  };
+  const body = makeNode('body');
+  const head = makeNode('head');
+  const elCns = makeNode('input');
+  elCns.name = 'nu_cns';
+  elCns.getAttribute = k => (k === 'name' ? 'nu_cns' : (k === 'type' ? 'text' : null));
+  const doc = {
+    body,
+    head,
+    createElement: makeNode,
+    getElementById: id => byId.get(id) || null,
+    querySelector: sel => (String(sel || '').includes('nu_cns') ? elCns : null),
+    querySelectorAll: () => [],
+    addEventListener() {}
+  };
+  const win = {
+    location: { host: 'sisregiii.saude.gov.br', pathname: '/cgi-bin/cadweb50' },
+    name: 'f_principal',
+    get top() { return {}; }
+  };
+  const ctx = vm.createContext({
+    window: win,
+    document: doc,
+    Set,
+    Array,
+    Boolean,
+    String,
+    Number,
+    Object,
+    Math,
+    RegExp,
+    parseInt,
+    Event: class FakeEvent { constructor(t) { this.type = t; } },
+    chrome: undefined
+  });
+  vm.runInContext(code, ctx);
+
+  win.__manoMontarPainelFlutuante({
+    patient_id: 101,
+    enviado_em: 1000,
+    nome_paciente: 'PACIENTE FICTICIO',
+    cpf: '12345678901'
+  });
+
+  const docBox = byId.get('mano-float-doc-box');
+  const docInput = byId.get('mano-float-doc-input');
+  const btnFill = byId.get('mano-float-btn-preencher');
+  const btnLbl = byId.get('mano-float-preencher-lbl');
+  assert.ok(docBox);
+  assert.equal(docBox.hidden, false);
+  assert.equal(docInput.value, '12345678901');
+  assert.equal(btnFill.disabled, false);
+  assert.equal(btnLbl.textContent, 'Preencher CPF / CNS');
+
+  btnFill.listeners.click();
+  assert.equal(elCns.value, '12345678901');
 });

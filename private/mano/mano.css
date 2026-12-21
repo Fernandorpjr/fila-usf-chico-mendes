@@ -1006,3 +1006,85 @@ body {
   font-size: 11.5px;
   color: #64748b;
 }
+
+.mano-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mano-exames-count {
+  font-size: 11px;
+  font-weight: 700;
+  color: #1e3a8a;
+  background: #dbeafe;
+  border: 1px solid #93c5fd;
+  padding: 1px 8px;
+  border-radius: 999px;
+}
+
+.mano-previa-resumo {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  font-size: 12px;
+  color: #0f172a;
+}
+
+.mano-previa-resumo[hidden] {
+  display: none !important;
+}
+
+.mano-resumo-linha {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mano-resumo-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.mano-resumo-chip.bairro-ok {
+  background: #dcfce7;
+  border-color: #86efac;
+  color: #14532d;
+  font-weight: 800;
+}
+
+.mano-resumo-chip.bairro-alerta {
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #991b1b;
+  font-weight: 800;
+}
+
+.mano-resumo-copy {
+  background: #0f4c81;
+  color: #fff;
+  border: none;
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mano-resumo-copy:hover {
+  filter: brightness(1.08);
+}

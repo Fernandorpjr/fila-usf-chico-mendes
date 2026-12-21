@@ -1406,39 +1406,104 @@
     return { nomeprofsol: med, crm };
   }
 
+  function resolverProcedimentosComCodigosPrevia(sugestoesRaw, procsRaw, espVal) {
+    const sugestoes = Array.isArray(sugestoesRaw) ? sugestoesRaw : [];
+    const procs = Array.isArray(procsRaw)
+      ? procsRaw.map(p => String(p || '').trim()).filter(Boolean)
+      : [];
+    const lista = [];
+    const vistos = new Set();
+    const votosPa = new Map();
+
+    const addLinha = (txt) => {
+      const limpo = String(txt || '').trim();
+      if (!limpo) return;
+      const chave = normSisregFront(limpo);
+      if (!chave || vistos.has(chave)) return;
+      vistos.add(chave);
+      lista.push(limpo);
+    };
+
+    const votarPa = (hierarchy) => {
+      const pa = extrairPaLimpoDaHierarquia(hierarchy, '');
+      if (!pa) return;
+      votosPa.set(pa, (votosPa.get(pa) || 0) + 1);
+    };
+
+    for (const grupo of sugestoes) {
+      if (!grupo || typeof grupo !== 'object') continue;
+      const termo = String(grupo.termo || '').trim();
+      const resultados = Array.isArray(grupo.resultados) ? grupo.resultados : [];
+      const top = resultados[0] || null;
+      const segundo = resultados[1] || null;
+      const termoNorm = normSisregFront(termo);
+      const topNorm = top ? normSisregFront(top.name) : '';
+      const diffOk = top && (!segundo || (Number(top.score || 0) - Number(segundo.score || 0)) >= 12);
+      const matchExato = top && topNorm && termoNorm && topNorm === termoNorm;
+
+      if (top && (resultados.length === 1 || diffOk || matchExato)) {
+        const codTop = String(top.code || '').replace(/\D/g, '');
+        const linha = /^0\d{9}$/.test(codTop) ? `${top.name} (${codTop})` : top.name;
+        votarPa(top.hierarchy);
+        addLinha(linha);
+      } else if (termo) {
+        addLinha(termo);
+      }
+    }
+
+    const espLimpa = String(espVal || '').trim();
+    const espNorm = normSisregFront(espLimpa);
+    const jaTemTermo = (cand) => {
+      const cn = normSisregFront(cand);
+      if (!cn) return true;
+      for (const existente of lista) {
+        const en = normSisregFront(existente);
+        if (en === cn || (cn.length >= 6 && en.includes(cn))) return true;
+      }
+      return false;
+    };
+
+    for (const p of procs) {
+      if (!jaTemTermo(p)) addLinha(p);
+    }
+
+    if (lista.length === 0 && espLimpa) {
+      for (const parte of espLimpa.split(/\s*[;\n]+\s*/).map(s => s.trim()).filter(Boolean)) {
+        addLinha(parte);
+      }
+    } else if (lista.length > 0 && espNorm && procs.length === 0 && sugestoes.length === 0) {
+      addLinha(espLimpa);
+    }
+
+    let paVal = '';
+    let maxVotos = 0;
+    for (const [pa, cnt] of votosPa.entries()) {
+      if (cnt > maxVotos) {
+        maxVotos = cnt;
+        paVal = pa;
+      }
+    }
+    if (!paVal) {
+      const sugTop = sugestoes?.[0]?.resultados?.[0] || null;
+      paVal = extrairPaLimpoDaHierarquia(sugTop && sugTop.hierarchy, espLimpa);
+    }
+
+    return { lista, texto: lista.join('\n'), pa: paVal };
+  }
+
   function montarPayloadManoDaPrevia() {
     const d = _copilotoState.dados || {};
     const valDom = (id, fallback) => {
       const el = document.getElementById(id);
       return el ? String(el.value || '').trim() : String(fallback || '').trim();
     };
-    const sugTop = _copilotoState.sugestoes?.[0]?.resultados?.[0] || null;
     const espVal = valDom('sr-especialidade', d.especialidade_ou_exame);
-    const paVal = extrairPaLimpoDaHierarquia(sugTop && sugTop.hierarchy, espVal);
     const procs = Array.isArray(d.procedimentos_pedidos)
       ? d.procedimentos_pedidos.map(p => String(p || '').trim()).filter(Boolean)
       : [];
-    const espNorm = normSisregFront(espVal);
-    const procsCoincideEsp = procs.length > 0 && (!espNorm || procs.some(p => {
-      const pn = normSisregFront(p);
-      return pn === espNorm || espNorm.includes(pn) || pn.includes(espNorm);
-    }));
-    let procLista = '';
-    if (procsCoincideEsp) {
-      procLista = procs.join('\n');
-    } else if (espVal) {
-      procLista = espVal.split(/\s*[;\n]+\s*/).map(s => s.trim()).filter(Boolean).join('\n');
-    } else if (sugTop && sugTop.name) {
-      procLista = sugTop.name;
-    }
-    const codSug = String(sugTop?.code || '').replace(/\D/g, '');
-    if (procLista && !procLista.includes('\n') && /^0\d{9}$/.test(codSug) && !procLista.includes(codSug)) {
-      const sugNorm = normSisregFront(sugTop?.name || '');
-      const procNorm = normSisregFront(procLista);
-      if (sugNorm && procNorm === sugNorm) {
-        procLista = `${sugTop.name} (${codSug})`;
-      }
-    }
+    const resolvido = resolverProcedimentosComCodigosPrevia(_copilotoState.sugestoes, procs, espVal);
+    const paVal = resolvido.pa || extrairPaLimpoDaHierarquia(_copilotoState.sugestoes?.[0]?.resultados?.[0]?.hierarchy, espVal);
+    const procLista = resolvido.texto;
 
     const cnsRaw = valDom('sr-cns', d.paciente_cns);
     const cpfRaw = valDom('sr-cpf', d.paciente_cpf);
@@ -1462,6 +1527,8 @@
     } else if (!obsFinal && hip) {
       obsFinal = `Hipótese diagnóstica: ${hip}`;
     }
+    const endVal = valDom('sr-endereco', d.paciente_endereco);
+    const cepVal = valDom('sr-cep', d.paciente_cep);
 
     return {
       patient_id: _copilotoState.patientId || null,
@@ -1470,6 +1537,10 @@
       nome_paciente: valDom('sr-nome', d.paciente_nome || _copilotoState.patientNomeFila),
       nome_mae: valDom('sr-mae', d.paciente_mae),
       dt_nascimento: valDom('sr-dn', d.paciente_dn),
+      telefone: valDom('sr-telefone', d.paciente_telefone),
+      bairro: valDom('sr-bairro', d.paciente_bairro),
+      endereco: [endVal, cepVal].filter(Boolean).join(' · '),
+      hipotese_diagnostica: hip,
       pa: paVal,
       procedimento_nome: procLista,
       ret: tipoVaga === 'retorno',
@@ -1536,10 +1607,18 @@
       window.removeEventListener('message', onResp);
       clearTimeout(timer);
       if (msg.ok) {
+        const docResumo = payload.nu_cns
+          ? `CNS ${payload.nu_cns}`
+          : (payload.cpf ? `CPF ${payload.cpf}` : 'Sem CPF/CNS');
+        const qtdEx = String(payload.procedimento_nome || '')
+          .split(/\r?\n/)
+          .map(s => s.trim())
+          .filter(Boolean).length;
         const resumoEnviado = [
           payload.nome_paciente || 'Paciente',
+          docResumo,
           payload.pa ? `PA: ${payload.pa}` : '',
-          payload.procedimento_nome ? `Proc: ${payload.procedimento_nome.split('\n')[0]}` : ''
+          qtdEx > 0 ? `${qtdEx} exame(s)` : ''
         ].filter(Boolean).join(' · ');
         if (typeof showToast === 'function') showToast(`🚀 Enviado para Extensão SISREG (${resumoEnviado})!`);
       } else if (typeof showToast === 'function') {
@@ -1560,6 +1639,16 @@
 
   function abrirPreviaNoManoAdmin() {
     if (!isAdminManoPermitido()) return;
+    if (_copilotoState.patientId) {
+      const payload = montarPayloadManoDaPrevia();
+      fetch(`${getApiUrlBase()}/admin/mano/atendimentos/${_copilotoState.patientId}/rascunho`, {
+        method: 'PUT',
+        keepalive: true,
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ campos: payload })
+      }).catch(() => {});
+    }
     const url = _copilotoState.patientId
       ? `/admin/mano?patient_id=${encodeURIComponent(_copilotoState.patientId)}`
       : '/admin/mano';
@@ -2759,11 +2848,31 @@
         _copilotoState.anexoIdx = 0;
 
         const ext = pr.dados_extras || {};
+        const ocrAnxList = anexos.map(a => (a && a.ocr) || null).filter(Boolean);
+        let cnsResolvido = '';
+        let cpfResolvido = '';
+        for (const raw of [pr.paciente_cns, pr.fila_cartao_sus, ...ocrAnxList.map(o => o.paciente_cns)]) {
+          const s = String(raw || '').trim();
+          const dg = s.replace(/\D/g, '');
+          if (dg.length === 15 && !cnsResolvido) cnsResolvido = s;
+          else if (dg.length === 11 && !cpfResolvido) cpfResolvido = s;
+        }
+        for (const raw of [ext.paciente_cpf, pr.fila_cpf, ...ocrAnxList.map(o => o.paciente_cpf)]) {
+          const s = String(raw || '').trim();
+          const dg = s.replace(/\D/g, '');
+          if (dg.length === 11 && !cpfResolvido) cpfResolvido = s;
+          else if (dg.length === 15 && !cnsResolvido) cnsResolvido = s;
+        }
+        const procsSalvos = Array.isArray(ext.procedimentos_pedidos) && ext.procedimentos_pedidos.length > 0
+          ? ext.procedimentos_pedidos
+          : (Array.isArray(ext.procedimentos_sisreg) && ext.procedimentos_sisreg.length > 0
+            ? ext.procedimentos_sisreg
+            : (ext.especialidade ? [ext.especialidade] : []));
         _copilotoState.dados = mesclarDadosSisreg(criarDadosVaziosSisreg(), {
           codigo_solicitacao: ext.codigo_solicitacao || '',
           paciente_nome: pr.paciente_nome_ocr || nomePaciente,
-          paciente_cns: pr.paciente_cns || '',
-          paciente_cpf: ext.paciente_cpf || '',
+          paciente_cns: cnsResolvido || pr.paciente_cns || '',
+          paciente_cpf: cpfResolvido || ext.paciente_cpf || '',
           paciente_rg: ext.paciente_rg || '',
           paciente_dn: ext.paciente_data_nascimento || '',
           paciente_sexo: ext.paciente_sexo || '',
@@ -2778,8 +2887,8 @@
           paciente_uf: ext.paciente_uf || 'PE',
           tipo_vaga: ext.tipo_vaga || '',
           risco: ext.risco || '',
-          especialidade_ou_exame: ext.especialidade || '',
-          procedimentos_pedidos: ext.especialidade ? [ext.especialidade] : [],
+          especialidade_ou_exame: ext.especialidade || procsSalvos[0] || '',
+          procedimentos_pedidos: procsSalvos,
           hipotese_diagnostica: ext.hipotese_diagnostica || '',
           cid10: ext.cid10 || '',
           medico_solicitante: pr.medico_emitente || '',
@@ -2823,6 +2932,11 @@
       return;
     }
     const d = _copilotoState.dados;
+    const resolvido = resolverProcedimentosComCodigosPrevia(
+      _copilotoState.sugestoes,
+      Array.isArray(d.procedimentos_pedidos) ? d.procedimentos_pedidos : [],
+      d.especialidade_ou_exame
+    );
     const payload = {
       tipo_receita: 'sisreg',
       paciente_nome_ocr: d.paciente_nome || _copilotoState.patientNomeFila || null,
@@ -2838,8 +2952,9 @@
         destino_ia: 'sisreg',
         codigo_solicitacao: d.codigo_solicitacao || null,
         especialidade: d.especialidade_ou_exame || null,
-        pa_sisreg: extrairPaLimpoDaHierarquia(_copilotoState.sugestoes?.[0]?.resultados?.[0]?.hierarchy, d.especialidade_ou_exame) || null,
+        pa_sisreg: resolvido.pa || null,
         procedimentos_pedidos: Array.isArray(d.procedimentos_pedidos) ? d.procedimentos_pedidos : [],
+        procedimentos_sisreg: resolvido.lista,
         hipotese_diagnostica: d.hipotese_diagnostica || null,
         cid10: d.cid10 || null,
         justificativa: d.observacoes_original || d.observacoes_revisada || null,
@@ -2876,6 +2991,14 @@
         body: JSON.stringify(payload)
       });
       if (!res.ok) throw new Error();
+      if (isAdminManoPermitido()) {
+        fetch(`${getApiUrlBase()}/admin/mano/atendimentos/${_copilotoState.patientId}/rascunho`, {
+          method: 'PUT',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ campos: montarPayloadManoDaPrevia() })
+        }).catch(() => {});
+      }
       if (typeof showToast === 'function') showToast('✅ Prévia salva neste paciente da Regulação!');
       if (typeof loadQueues === 'function') await loadQueues();
     } catch (_) {

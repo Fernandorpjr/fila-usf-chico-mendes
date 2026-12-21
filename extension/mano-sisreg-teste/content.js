@@ -1,11 +1,11 @@
-// Content script do Mano SISREG III (v1.5.1)
+// Content script do Mano SISREG III (v1.5.2)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.5.1';
+  const MANO_EXT_VERSION = '1.5.2';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -415,9 +415,50 @@
     if (typeof Event === 'function') {
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
+      el.dispatchEvent(new Event('blur', { bubbles: true }));
     }
     destacarCampo(el);
     return true;
+  }
+
+  function limparValorTextoSilencioso(el) {
+    if (!el || el.disabled || el.readOnly) return;
+    if (!String(el.value || '').trim()) return;
+    const tag = String(el.tagName || '').toUpperCase();
+    const proto = tag === 'TEXTAREA'
+      ? (window.HTMLTextAreaElement ? window.HTMLTextAreaElement.prototype : null)
+      : (window.HTMLInputElement ? window.HTMLInputElement.prototype : null);
+    const desc = proto ? Object.getOwnPropertyDescriptor(proto, 'value') : null;
+    if (desc && typeof desc.set === 'function') {
+      desc.set.call(el, '');
+    } else {
+      el.value = '';
+    }
+    if (typeof Event === 'function') {
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+
+  function extrairDocumentosPacientePayload(payload) {
+    if (!payload || typeof payload !== 'object') {
+      return { cns15: '', cpf11: '', docBuscaCadweb: '', resumoDocs: '' };
+    }
+    const cnsDig = String(payload.nu_cns || '').replace(/\D/g, '');
+    const cpfDig = String(payload.cpf || '').replace(/\D/g, '');
+    let cns15 = '';
+    let cpf11 = '';
+    if (cnsDig.length === 15) cns15 = cnsDig;
+    else if (cnsDig.length === 11) cpf11 = cnsDig;
+    if (cpfDig.length === 11) cpf11 = cpfDig;
+    else if (cpfDig.length === 15 && !cns15) cns15 = cpfDig;
+    const docExtra = (!cns15 && !cpf11) ? (cnsDig || cpfDig) : '';
+    const docBuscaCadweb = cns15 || cpf11 || docExtra;
+    const partes = [];
+    if (cns15) partes.push(`CNS ${cns15}`);
+    if (cpf11) partes.push(`CPF ${cpf11}`);
+    if (!partes.length && docExtra) partes.push(`Doc ${docExtra}`);
+    return { cns15, cpf11, docBuscaCadweb, resumoDocs: partes.join(' · ') };
   }
 
   function definirCheckbox(el, marcado, avisos, nomeCampo) {
@@ -1135,44 +1176,42 @@
     const preenchidos = [];
     const avisos = [];
 
-    function extrairDocumentosPacientePayload(payload) {
-      if (!payload || typeof payload !== 'object') {
-        return { cns15: '', cpf11: '', docBuscaCadweb: '', resumoDocs: '' };
-      }
-      const cnsDig = String(payload.nu_cns || '').replace(/\D/g, '');
-      const cpfDig = String(payload.cpf || '').replace(/\D/g, '');
-      let cns15 = '';
-      let cpf11 = '';
-      if (cnsDig.length === 15) cns15 = cnsDig;
-      else if (cnsDig.length === 11) cpf11 = cnsDig;
-      if (cpfDig.length === 11) cpf11 = cpfDig;
-      else if (cpfDig.length === 15 && !cns15) cns15 = cpfDig;
-      const docExtra = (!cns15 && !cpf11) ? (cnsDig || cpfDig) : '';
-      const docBuscaCadweb = cns15 || cpf11 || docExtra;
-      const partes = [];
-      if (cns15) partes.push(`CNS ${cns15}`);
-      if (cpf11) partes.push(`CPF ${cpf11}`);
-      if (!partes.length && docExtra) partes.push(`Doc ${docExtra}`);
-      return { cns15, cpf11, docBuscaCadweb, resumoDocs: partes.join(' · ') };
-    }
-
     if (tela === 'cadweb_busca') {
       const docs = extrairDocumentosPacientePayload(payload);
+      const forcadoDig = String(payload.doc_cadweb_forcado || '').replace(/\D/g, '');
+      const docFinalCadweb = forcadoDig || docs.docBuscaCadweb;
+      const documentoTipo = docFinalCadweb.length === 11
+        ? 'CPF'
+        : (docFinalCadweb.length === 15 ? 'CNS' : (docFinalCadweb ? 'DOC' : null));
       const elCpfSeparado = document.querySelector('input[name="nu_cpf"], input[name="cpf"]');
       if (elCpfSeparado) {
-        if (docs.cns15) {
+        if (forcadoDig && forcadoDig.length === 11) {
+          if (definirValorTexto(elCpfSeparado, forcadoDig, avisos, 'cpf')) {
+            preenchidos.push('cpf');
+          }
+        } else if (forcadoDig && forcadoDig.length === 15) {
           const elCns = document.querySelector('input[name="nu_cns"]');
-          if (definirValorTexto(elCns, docs.cns15, avisos, 'nu_cns')) {
+          if (definirValorTexto(elCns, forcadoDig, avisos, 'nu_cns')) {
             preenchidos.push('nu_cns');
           }
+        } else {
+          if (docs.cns15) {
+            const elCns = document.querySelector('input[name="nu_cns"]');
+            if (definirValorTexto(elCns, docs.cns15, avisos, 'nu_cns')) {
+              preenchidos.push('nu_cns');
+            }
+          }
+          if (docs.cpf11 && definirValorTexto(elCpfSeparado, docs.cpf11, avisos, 'cpf')) {
+            preenchidos.push('cpf');
+          }
         }
-        if (docs.cpf11 && definirValorTexto(elCpfSeparado, docs.cpf11, avisos, 'cpf')) {
-          preenchidos.push('cpf');
-        }
-      } else if (docs.docBuscaCadweb) {
+      } else if (docFinalCadweb) {
         const elCns = document.querySelector('input[name="nu_cns"]');
-        if (definirValorTexto(elCns, docs.docBuscaCadweb, avisos, 'nu_cns')) {
+        if (definirValorTexto(elCns, docFinalCadweb, avisos, 'nu_cns')) {
           preenchidos.push('nu_cns');
+          limparValorTextoSilencioso(document.querySelector('input[name="nome_paciente"]'));
+          limparValorTextoSilencioso(document.querySelector('input[name="nome_mae"]'));
+          limparValorTextoSilencioso(document.querySelector('input[name="dt_nascimento"]'));
         }
       }
 
@@ -1186,12 +1225,16 @@
         if (payload.dt_nascimento && definirValorTexto(document.querySelector('input[name="dt_nascimento"]'), payload.dt_nascimento, avisos, 'dt_nascimento')) {
           preenchidos.push('dt_nascimento');
         }
+        if (preenchidos.length > 0) {
+          avisos.push('Sem CPF/CNS carregados (preenchido por nome) — digite o CPF (11) ou CNS (15) no painel para pesquisar por documento.');
+        }
       }
 
       return {
         ok: preenchidos.length > 0,
         tela,
         preenchidos,
+        documentoTipo,
         avisos,
         pathname,
         frameName
@@ -1811,6 +1854,50 @@
       padding: 7px 9px !important;
       border: 1px solid rgba(15, 23, 42, 0.08) !important;
     }
+    #mano-float-doc-box {
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 5px !important;
+    }
+    #mano-float-doc-input {
+      width: 100% !important;
+      height: 34px !important;
+      padding: 0 9px !important;
+      border: 1px solid #cbd5e1 !important;
+      border-radius: 8px !important;
+      font-size: 12px !important;
+      font-weight: 700 !important;
+      color: #0f172a !important;
+      background: #ffffff !important;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important;
+    }
+    #mano-float-doc-input.mf-doc-warn {
+      border-color: #d97706 !important;
+      background: #fffbeb !important;
+    }
+    #mano-float-doc-hint {
+      font-size: 10.5px !important;
+      font-weight: 700 !important;
+      color: #475569 !important;
+    }
+    #mano-float-doc-hint.mf-doc-warn {
+      color: #92400e !important;
+    }
+    #mano-float-doc-btns {
+      display: flex !important;
+      gap: 5px !important;
+    }
+    .mf-doc-toggle {
+      flex: 1 !important;
+      height: 24px !important;
+      border-radius: 6px !important;
+      border: 1px solid #93c5fd !important;
+      background: #eff6ff !important;
+      color: #1e3a8a !important;
+      font-size: 10.5px !important;
+      font-weight: 700 !important;
+      cursor: pointer !important;
+    }
     #mano-float-exames {
       width: 100% !important;
       min-height: 54px !important;
@@ -1957,7 +2044,8 @@
         fechado: false,
         posLeft: null,
         posTop: null,
-        payload: null
+        payload: null,
+        ultimoDocAutoKey: ''
       };
     }
     return window.__manoFloatUiState;
@@ -2025,7 +2113,7 @@
       hdrName.textContent = 'Mano SISREG';
       const hdrBadge = document.createElement('span');
       hdrBadge.className = 'mf-hdr-badge';
-      hdrBadge.textContent = 'v1.5';
+      hdrBadge.textContent = 'v1.5.2';
       hdrTitle.appendChild(hdrIco);
       hdrTitle.appendChild(hdrName);
       hdrTitle.appendChild(hdrBadge);
@@ -2085,6 +2173,35 @@
       const bairroStatusEl = document.createElement('div');
       bairroStatusEl.id = 'mano-float-bairro-status';
       bairroStatusEl.hidden = true;
+
+      const docBoxEl = document.createElement('div');
+      docBoxEl.id = 'mano-float-doc-box';
+      docBoxEl.hidden = true;
+      const docInputEl = document.createElement('input');
+      docInputEl.id = 'mano-float-doc-input';
+      docInputEl.type = 'text';
+      docInputEl.maxLength = 20;
+      docInputEl.placeholder = 'CPF (11) ou Cartão SUS (15 dígitos)';
+      const docHintEl = document.createElement('div');
+      docHintEl.id = 'mano-float-doc-hint';
+      const docBtnsEl = document.createElement('div');
+      docBtnsEl.id = 'mano-float-doc-btns';
+      docBtnsEl.hidden = true;
+      const btnUseCns = document.createElement('button');
+      btnUseCns.id = 'mano-float-use-cns';
+      btnUseCns.type = 'button';
+      btnUseCns.className = 'mf-doc-toggle';
+      btnUseCns.textContent = 'Usar CNS (15)';
+      const btnUseCpf = document.createElement('button');
+      btnUseCpf.id = 'mano-float-use-cpf';
+      btnUseCpf.type = 'button';
+      btnUseCpf.className = 'mf-doc-toggle';
+      btnUseCpf.textContent = 'Usar CPF (11)';
+      docBtnsEl.appendChild(btnUseCns);
+      docBtnsEl.appendChild(btnUseCpf);
+      docBoxEl.appendChild(docInputEl);
+      docBoxEl.appendChild(docBtnsEl);
+      docBoxEl.appendChild(docHintEl);
 
       const examesEl = document.createElement('textarea');
       examesEl.id = 'mano-float-exames';
@@ -2174,6 +2291,7 @@
       corpo.appendChild(stepperEl);
       corpo.appendChild(resumoEl);
       corpo.appendChild(bairroStatusEl);
+      corpo.appendChild(docBoxEl);
       corpo.appendChild(examesEl);
       corpo.appendChild(acoesRow);
       corpo.appendChild(navRow);
@@ -2199,6 +2317,33 @@
         });
       }
 
+      if (typeof docInputEl.addEventListener === 'function') {
+        docInputEl.addEventListener('input', () => {
+          const dig = String(docInputEl.value || '').replace(/\D/g, '');
+          btnPreencher.disabled = !(st.payload || dig.length > 0);
+        });
+      }
+
+      if (typeof btnUseCns.addEventListener === 'function') {
+        btnUseCns.addEventListener('click', () => {
+          const docsClick = extrairDocumentosPacientePayload(st.payload);
+          if (docsClick.cns15) {
+            docInputEl.value = docsClick.cns15;
+            btnPreencher.disabled = false;
+          }
+        });
+      }
+
+      if (typeof btnUseCpf.addEventListener === 'function') {
+        btnUseCpf.addEventListener('click', () => {
+          const docsClick = extrairDocumentosPacientePayload(st.payload);
+          if (docsClick.cpf11) {
+            docInputEl.value = docsClick.cpf11;
+            btnPreencher.disabled = false;
+          }
+        });
+      }
+
       if (typeof examesEl.addEventListener === 'function') {
         examesEl.addEventListener('input', () => {
           const temEx = Boolean(String(examesEl.value || '').trim());
@@ -2210,16 +2355,20 @@
         btnPreencher.addEventListener('click', () => {
           const telaClick = detectarTelaSisreg();
           const txtEx = String(examesEl.value || '').trim();
+          const docDigClick = String(docInputEl.value || '').replace(/\D/g, '');
           const payloadEfetivo = telaClick === 'marcar_procedimentos'
             ? { ...(st.payload || {}), procedimento_nome: txtEx || st.payload?.procedimento_nome || '' }
-            : st.payload;
+            : (telaClick === 'cadweb_busca' && docDigClick
+              ? { ...(st.payload || {}), doc_cadweb_forcado: docDigClick }
+              : st.payload);
           if (!payloadEfetivo) return;
           const res = preencherTelaSisreg(payloadEfetivo);
           feedbackEl.hidden = false;
           if (res && res.ok && Array.isArray(res.preenchidos) && res.preenchidos.length > 0) {
-            if (feedbackEl.style) feedbackEl.style.color = '#065f46';
-            const av = res.avisos && res.avisos.length > 0 ? ` (${res.avisos.join('; ')})` : '';
-            feedbackEl.textContent = `Preenchido: ${res.preenchidos.join(', ')}${av}`;
+            if (feedbackEl.style) feedbackEl.style.color = res.avisos && res.avisos.length > 0 && !res.documentoTipo ? '#92400e' : '#065f46';
+            const tipoDocTag = res.documentoTipo ? ` (${res.documentoTipo})` : '';
+            const av = res.avisos && res.avisos.length > 0 ? ` — ${res.avisos.join('; ')}` : '';
+            feedbackEl.textContent = `Preenchido: ${res.preenchidos.join(', ')}${tipoDocTag}${av}`;
           } else {
             if (feedbackEl.style) feedbackEl.style.color = '#b91c1c';
             const av = res && res.avisos && res.avisos.length > 0 ? res.avisos.join('; ') : 'Nenhum campo encontrado nesta tela.';
@@ -2356,20 +2505,46 @@
     if (box.style) box.style.width = st.minimizado ? '210px' : '318px';
 
     const p = st.payload;
+    const docsResumo = extrairDocumentosPacientePayload(p);
     if (resumoTextNode) {
       if (p) {
         const nm = p.nome_paciente || '(Sem nome)';
-        const cnsDig = String(p.nu_cns || '').replace(/\D/g, '');
-        const cpfDig = String(p.cpf || '').replace(/\D/g, '');
-        const cns15 = cnsDig.length === 15 ? cnsDig : (cpfDig.length === 15 ? cpfDig : '');
-        const cpf11 = cpfDig.length === 11 ? cpfDig : (cnsDig.length === 11 ? cnsDig : '');
-        const partesDoc = [];
-        if (cns15) partesDoc.push(`CNS ${cns15}`);
-        if (cpf11) partesDoc.push(`CPF ${cpf11}`);
-        if (!partesDoc.length && (cnsDig || cpfDig)) partesDoc.push(`Doc ${cnsDig || cpfDig}`);
-        resumoTextNode.textContent = partesDoc.length ? `${nm} · ${partesDoc.join(' · ')}` : nm;
+        resumoTextNode.textContent = docsResumo.resumoDocs ? `${nm} · ${docsResumo.resumoDocs}` : nm;
       } else {
         resumoTextNode.textContent = 'Nenhum paciente na memória. Envie pela Prévia Regulação ou /admin/mano.';
+      }
+    }
+
+    const docBoxNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-doc-box') : null;
+    const docInputNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-doc-input') : null;
+    const docHintNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-doc-hint') : null;
+    const docBtnsNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-doc-btns') : null;
+    const ehBuscaCadweb = telaAtual === 'cadweb_busca';
+    if (docBoxNode) {
+      docBoxNode.hidden = !ehBuscaCadweb;
+      if (ehBuscaCadweb && docInputNode) {
+        const chavePaciente = p ? `${p.patient_id || ''}|${p.enviado_em || ''}|${docsResumo.docBuscaCadweb}` : '__vazio__';
+        if (st.ultimoDocAutoKey !== chavePaciente) {
+          st.ultimoDocAutoKey = chavePaciente;
+          docInputNode.value = docsResumo.docBuscaCadweb || '';
+        }
+        const temDocAtual = Boolean(String(docInputNode.value || '').replace(/\D/g, ''));
+        docInputNode.className = temDocAtual ? '' : 'mf-doc-warn';
+        if (docBtnsNode) {
+          docBtnsNode.hidden = !(docsResumo.cns15 && docsResumo.cpf11);
+        }
+        if (docHintNode) {
+          if (temDocAtual) {
+            docHintNode.className = '';
+            const dgLen = String(docInputNode.value || '').replace(/\D/g, '').length;
+            docHintNode.textContent = dgLen === 11
+              ? 'Pronto para pesquisar por CPF (11 dígitos).'
+              : (dgLen === 15 ? 'Pronto para pesquisar por CNS (15 dígitos).' : 'Documento pronto para preencher.');
+          } else {
+            docHintNode.className = 'mf-doc-warn';
+            docHintNode.textContent = '⚠️ Sem CPF/CNS — digite aqui para pesquisar por documento.';
+          }
+        }
       }
     }
 
@@ -2426,8 +2601,9 @@
         btnFillNode.hidden = true;
       } else {
         btnFillNode.hidden = false;
+        const temDocPainel = Boolean(ehBuscaCadweb && docInputNode && String(docInputNode.value || '').replace(/\D/g, ''));
         const rotulosBotao = {
-          cadweb_busca: 'Preencher Busca CADWEB',
+          cadweb_busca: temDocPainel ? 'Preencher CPF / CNS' : 'Preencher Busca CADWEB',
           marcar_passo1: 'Preencher Passo 1',
           marcar_procedimentos: 'Marcar Exames (Passo 2)',
           marcar_final: 'Preencher Formulário Final'
@@ -2436,7 +2612,7 @@
         if (btnFillLblNode) btnFillLblNode.textContent = rotulo;
         btnFillNode.setAttribute?.('aria-label', rotulo);
         const temEx = Boolean(examesNode && String(examesNode.value || '').trim());
-        btnFillNode.disabled = ehPasso2 ? !(p || temEx) : !p;
+        btnFillNode.disabled = ehPasso2 ? !(p || temEx) : (ehBuscaCadweb ? !(p || temDocPainel) : !p);
       }
     }
 

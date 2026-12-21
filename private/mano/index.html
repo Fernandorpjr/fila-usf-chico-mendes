@@ -172,6 +172,8 @@
                 Nome da Mãe
                 <input id="f-nome_mae" name="nome_mae" type="text" maxlength="180" />
               </label>
+
+              <div id="mano-previa-resumo" class="mano-previa-resumo" hidden></div>
             </div>
 
             <div class="mano-section">
@@ -205,12 +207,15 @@
               </label>
 
               <label>
-                Exame(s) / Procedimento(s) Solicitado(s) — Passo 2
+                <span class="mano-label-row">
+                  <span>Exame(s) / Procedimento(s) Solicitado(s) — Passo 2</span>
+                  <span id="mano-exames-count" class="mano-exames-count" hidden></span>
+                </span>
                 <div class="mano-cat-search-wrap">
                   <input id="mano-catalogo-busca" type="search" maxlength="120" placeholder="Buscar no catálogo oficial SISREG por nome ou código 10 dígitos (ex.: abdome total ou 0205020046)..." autocomplete="off" />
                   <div id="mano-catalogo-sugestoes" class="mano-cat-sugestoes" hidden></div>
                 </div>
-                <textarea id="f-procedimento_nome" name="procedimento_nome" rows="3" maxlength="500" placeholder="Digite ou cole 1 exame por linha (nome completo e/ou código SISREG de 10 dígitos). Ex.: ULTRA-SONOGRAFIA DE ABDOMEN TOTAL (0205020046)"></textarea>
+                <textarea id="f-procedimento_nome" name="procedimento_nome" rows="5" maxlength="2500" placeholder="Digite ou cole 1 exame por linha (nome completo e/ou código SISREG de 10 dígitos). Ex.: ULTRA-SONOGRAFIA DE ABDOMEN TOTAL (0205020046)"></textarea>
               </label>
 
               <div class="grid-2">
