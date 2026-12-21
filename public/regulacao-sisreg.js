@@ -1797,8 +1797,17 @@
           payload.pa ? `PA: ${payload.pa}` : '',
           linhasEx.length > 0 ? `${linhasEx.length} exame(s)${qtdCod ? ` (${qtdCod} c/ cód.)` : ''}` : ''
         ].filter(Boolean).join(' · ');
-        const avisoVer = (msg.version && msg.version !== '1.5.3')
-          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.5.3)`
+        const versaoMenor = (a, b) => {
+          const pa = String(a || '').split('.').map(n => parseInt(n, 10) || 0);
+          const pb = String(b || '').split('.').map(n => parseInt(n, 10) || 0);
+          for (let i = 0; i < 3; i++) {
+            if ((pa[i] || 0) < (pb[i] || 0)) return true;
+            if ((pa[i] || 0) > (pb[i] || 0)) return false;
+          }
+          return false;
+        };
+        const avisoVer = (msg.version && versaoMenor(msg.version, '1.6.0'))
+          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.6.0)`
           : '';
         if (typeof showToast === 'function') showToast(`🚀 Enviado para Extensão SISREG (${resumoEnviado})${avisoVer}!`);
       } else if (typeof showToast === 'function') {

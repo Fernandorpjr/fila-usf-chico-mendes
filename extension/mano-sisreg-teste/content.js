@@ -1,11 +1,11 @@
-// Content script do Mano SISREG III (v1.5.3)
+// Content script do Mano SISREG III (v1.6.0)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.5.3';
+  const MANO_EXT_VERSION = '1.6.0';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -864,6 +864,34 @@
     return s;
   }
 
+  const SIGLAS_LAB_CURTAS_IGNORAR_EXCLUIDAS = new Set([
+    'doppler', 'direito', 'direita', 'esquerdo', 'esquerda', 'bilateral',
+    'parede', 'total', 'superior', 'inferior', 'rins', 'bexiga', 'ldl', 'hdl',
+    'vldl', 'livre', 'igg', 'igm', 'ige', 'iga', 'anti', 'com', 'sem', 'pelve'
+  ]);
+
+  function temCodigoSisreg10(txt) {
+    return /\b0\d{9}\b|\b0\d\.\d{2}\.\d{2}\.\d{3}-\d\b/.test(String(txt || ''));
+  }
+
+  function limparSiglasParentesesRedundantes(texto) {
+    return String(texto || '').replace(/\(([^()]{1,18})\)/g, (match, inner) => {
+      const limpo = String(inner || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+      if (!limpo) return ' ';
+      if (limpo.includes(' ') || limpo.includes(',') || SIGLAS_LAB_CURTAS_IGNORAR_EXCLUIDAS.has(limpo)) {
+        return match;
+      }
+      if (/^[a-z0-9]{1,6}$/.test(limpo)) {
+        return ' ';
+      }
+      return match;
+    });
+  }
+
   function decomporTextoProcedimentoSisreg(raw, ehRotuloDom = false) {
     let texto = String(raw || '').replace(/\s+/g, ' ').trim();
     let codigoSisreg = null;
@@ -890,7 +918,8 @@
       .replace(/\s+/g, ' ')
       .trim();
 
-    const nomeCanonic = normalizarNomeClinicoExame(nomeSemCodigos);
+    const nomeParaTokens = limparSiglasParentesesRedundantes(nomeSemCodigos);
+    const nomeCanonic = normalizarNomeClinicoExame(nomeParaTokens);
     const tokens = nomeCanonic
       ? nomeCanonic.split(' ').filter(t => t.length >= 2 && !STOPWORDS_EXAME_SISREG.has(t))
       : [];
@@ -944,17 +973,59 @@
   const TAGS_INLINE_TEXTO_CB = new Set(['SPAN', 'FONT', 'B', 'STRONG', 'I', 'EM', 'SMALL', 'LABEL', 'A', 'U']);
   const TAGS_PARADA_CB = new Set(['BR', 'HR', 'INPUT', 'TR', 'TD', 'TH', 'LI', 'DIV', 'P', 'TABLE']);
 
+  function coletarColunasSeguintesTd(td) {
+    const colPartes = [];
+    let proxTd = td ? td.nextElementSibling : null;
+    let colPassos = 0;
+    while (proxTd && colPassos < 8 && !elementoTemCheckbox(proxTd)) {
+      colPassos += 1;
+      const txtProx = String(proxTd.textContent || '').replace(/\s+/g, ' ').trim();
+      if (txtProx) colPartes.push(txtProx);
+      proxTd = proxTd.nextElementSibling;
+    }
+    return colPartes.join(' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function anexarCodigoValueSeNecessario(txt, cb) {
+    const base = String(txt || '').trim();
+    if (temCodigoSisreg10(base)) return base;
+    const valStr = String(cb && cb.value !== undefined ? cb.value : '').trim();
+    const mCodVal = valStr.match(/\b(0\d{9})\b/);
+    if (mCodVal) {
+      return base ? `${base} ${mCodVal[1]}` : mCodVal[1];
+    }
+    return base;
+  }
+
   function obterRotuloCheckboxProcedimento(cb) {
     if (!cb) return '';
+
+    if (typeof cb.closest === 'function') {
+      const trUnico = cb.closest('tr');
+      if (trUnico && containerTemUmUnicoCheckbox(trUnico)) {
+        const txtTr = String(trUnico.textContent || '').replace(/\s+/g, ' ').trim();
+        if (txtTr.length >= 3) return anexarCodigoValueSeNecessario(txtTr, cb);
+      }
+    }
+
     if (cb.labels && cb.labels[0] && containerTemUmUnicoCheckbox(cb.labels[0])) {
       const lbl = String(cb.labels[0].textContent || cb.labels[0].text || '').replace(/\s+/g, ' ').trim();
-      if (lbl) return lbl;
+      if (lbl) {
+        if (!temCodigoSisreg10(lbl) && typeof cb.closest === 'function') {
+          const tdLbl = cb.closest('td, th');
+          if (tdLbl && containerTemUmUnicoCheckbox(tdLbl)) {
+            const extraCols = coletarColunasSeguintesTd(tdLbl);
+            if (extraCols) return anexarCodigoValueSeNecessario(`${lbl} ${extraCols}`, cb);
+          }
+        }
+        return anexarCodigoValueSeNecessario(lbl, cb);
+      }
     }
     if (typeof cb.closest === 'function') {
       const lblClosest = cb.closest('label');
       if (lblClosest && containerTemUmicoCheckboxSafe(lblClosest)) {
         const txtLbl = String(lblClosest.textContent || '').replace(/\s+/g, ' ').trim();
-        if (txtLbl) return txtLbl;
+        if (txtLbl) return anexarCodigoValueSeNecessario(txtLbl, cb);
       }
     }
 
@@ -987,7 +1058,16 @@
       irmao = irmao.nextSibling;
     }
     const txtIrmaos = partes.join(' ').replace(/\s+/g, ' ').trim();
-    if (txtIrmaos.length >= 3) return txtIrmaos;
+    if (txtIrmaos.length >= 3) {
+      if (!temCodigoSisreg10(txtIrmaos) && typeof cb.closest === 'function') {
+        const tdIrm = cb.closest('td, th');
+        if (tdIrm && containerTemUmUnicoCheckbox(tdIrm)) {
+          const extraCols = coletarColunasSeguintesTd(tdIrm);
+          if (extraCols) return anexarCodigoValueSeNecessario(`${txtIrmaos} ${extraCols}`, cb);
+        }
+      }
+      return anexarCodigoValueSeNecessario(txtIrmaos, cb);
+    }
 
     // Layout tabular multi-coluna: <td>[cb]</td><td>NOME</td><td>0205020046</td><td>1401998</td>
     // Concatena colunas seguintes até encontrar outro checkbox na mesma linha.
@@ -995,32 +1075,26 @@
       const td = cb.closest('td, th');
       if (td && containerTemUmUnicoCheckbox(td)) {
         const txtTd = String(td.textContent || '').replace(/\s+/g, ' ').trim();
-        if (txtTd.length >= 3) return txtTd;
-        const colPartes = [];
-        let proxTd = td.nextElementSibling;
-        let colPassos = 0;
-        while (proxTd && colPassos < 8 && !elementoTemCheckbox(proxTd)) {
-          colPassos += 1;
-          const txtProx = String(proxTd.textContent || '').replace(/\s+/g, ' ').trim();
-          if (txtProx) colPartes.push(txtProx);
-          proxTd = proxTd.nextElementSibling;
-        }
-        const txtCols = colPartes.join(' ').replace(/\s+/g, ' ').trim();
-        if (txtCols.length >= 3) return txtCols;
+        const extraCols = coletarColunasSeguintesTd(td);
+        const combinado = [txtTd, extraCols].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+        if (combinado.length >= 3) return anexarCodigoValueSeNecessario(combinado, cb);
       }
-      const trOuLi = cb.closest('tr, li');
-      if (trOuLi && containerTemUmUnicoCheckbox(trOuLi)) {
-        const txtTr = String(trOuLi.textContent || '').replace(/\s+/g, ' ').trim();
-        if (txtTr.length >= 3) return txtTr;
+      const li = cb.closest('li');
+      if (li && containerTemUmUnicoCheckbox(li)) {
+        const txtLi = String(li.textContent || '').replace(/\s+/g, ' ').trim();
+        if (txtLi.length >= 3) return anexarCodigoValueSeNecessario(txtLi, cb);
       }
     }
 
     if (cb.parentElement && containerTemUmUnicoCheckbox(cb.parentElement)) {
       const txtPai = String(cb.parentElement.textContent || '').replace(/\s+/g, ' ').trim();
-      if (txtPai.length >= 3) return txtPai;
+      if (txtPai.length >= 3) return anexarCodigoValueSeNecessario(txtPai, cb);
     }
 
-    return String(cb.getAttribute?.('aria-label') || cb.getAttribute?.('title') || '').trim();
+    return anexarCodigoValueSeNecessario(
+      String(cb.getAttribute?.('aria-label') || cb.getAttribute?.('title') || '').trim(),
+      cb
+    );
   }
 
   function containerTemUmicoCheckboxSafe(el) {
@@ -1088,30 +1162,84 @@
     return score >= 25 ? score : null;
   }
 
+  function temConflitoClinicoDireto(q, c) {
+    if (!q || !c || !q.tokens || !c.tokens) return false;
+    const qTemDir = q.tokens.some(t => LADOS_DIR_EXAME.has(t));
+    const qTemEsq = q.tokens.some(t => LADOS_ESQ_EXAME.has(t));
+    const cTemDir = c.tokens.some(t => LADOS_DIR_EXAME.has(t));
+    const cTemEsq = c.tokens.some(t => LADOS_ESQ_EXAME.has(t));
+    if (qTemDir && !qTemEsq && cTemEsq && !cTemDir) return true;
+    if (qTemEsq && !qTemDir && cTemDir && !cTemEsq) return true;
+
+    if (q.tokens.length > 0) {
+      if (q.tokens.includes('doppler') !== c.tokens.includes('doppler')) return true;
+      if (q.tokens.includes('parede') !== c.tokens.includes('parede')) return true;
+      if (q.tokens.includes('anti') !== c.tokens.includes('anti')) return true;
+      const qSup = q.tokens.includes('superior');
+      const qTot = q.tokens.includes('total');
+      const cSup = c.tokens.includes('superior');
+      const cTot = c.tokens.includes('total');
+      if (qSup && !qTot && cTot && !cSup) return true;
+      if (qTot && !qSup && cSup && !cTot) return true;
+    }
+    return false;
+  }
+
+  function pontuarSobreposicaoDentroCodigo(q, c) {
+    if (temConflitoClinicoDireto(q, c)) return null;
+    if (q.nomeCanonic && q.nomeCanonic === c.nomeCanonic) return 1000;
+    let hits = 0;
+    const cMatched = new Set();
+    for (let i = 0; i < q.tokens.length; i++) {
+      for (let j = 0; j < c.tokens.length; j++) {
+        if (tokenExameCasa(q.tokens[i], c.tokens[j])) {
+          hits++;
+          cMatched.add(j);
+          break;
+        }
+      }
+    }
+    if (hits === 0) return null;
+    let pen = 0;
+    for (let j = 0; j < c.tokens.length; j++) {
+      if (cMatched.has(j)) continue;
+      if (QUALIFICADORES_CRITICOS_EXAME.has(c.tokens[j])) pen += 30;
+      else if (LADOS_DIR_EXAME.has(c.tokens[j]) || LADOS_ESQ_EXAME.has(c.tokens[j])) pen += 15;
+      else pen += 5;
+    }
+    return hits * 40 - pen;
+  }
+
   function selecionarCheckboxProcedimentoSeguro(itensCb, itemDesejado) {
     const q = decomporTextoProcedimentoSisreg(itemDesejado, false);
     if (!q.codigoSisreg && q.tokens.length === 0) {
       return { entry: null, motivoAmbiguidade: null };
     }
 
+    const telaTemCodigos = itensCb.some(e => Boolean(e.parsed && e.parsed.codigoSisreg));
     let pool = itensCb;
     if (q.codigoSisreg) {
       const poolCodigo = itensCb.filter(e => e.parsed && e.parsed.codigoSisreg === q.codigoSisreg);
-      if (q.tokens.length === 0) {
-        if (poolCodigo.length === 1) {
+      if (poolCodigo.length === 1) {
+        if (q.tokens.length === 0 || !temConflitoClinicoDireto(q, poolCodigo[0].parsed)) {
           return { entry: poolCodigo[0], motivoAmbiguidade: null };
         }
-        if (poolCodigo.length > 1) {
+        return { entry: null, motivoAmbiguidade: null };
+      }
+      if (poolCodigo.length > 1) {
+        if (q.tokens.length === 0) {
           const exemplos = poolCodigo.slice(0, 3).map(e => e.parsed.nomeSemCodigos).join(' / ');
           return {
             entry: null,
             motivoAmbiguidade: `Código SISREG ${q.codigoSisreg} vale para ${poolCodigo.length} exames nesta tela (${exemplos}). Informe também o nome completo.`
           };
         }
-        return { entry: null, motivoAmbiguidade: null };
-      }
-      if (poolCodigo.length > 0) {
         pool = poolCodigo;
+      } else if (telaTemCodigos) {
+        const exatoMesmoNome = itensCb.find(
+          e => e.parsed && !e.parsed.codigoSisreg && q.nomeCanonic && e.parsed.nomeCanonic === q.nomeCanonic
+        );
+        return { entry: exatoMesmoNome || null, motivoAmbiguidade: null };
       }
     }
 
@@ -1121,6 +1249,16 @@
       const sc = pontuarCandidatoExameSisreg(q, entry.parsed);
       if (sc !== null) {
         ranqueados.push({ entry, score: sc });
+      }
+    }
+
+    if (ranqueados.length === 0 && q.codigoSisreg && pool.length > 1 && pool !== itensCb) {
+      for (let i = 0; i < pool.length; i++) {
+        const entry = pool[i];
+        const sc = pontuarSobreposicaoDentroCodigo(q, entry.parsed);
+        if (sc !== null) {
+          ranqueados.push({ entry, score: sc });
+        }
       }
     }
 
@@ -1854,50 +1992,6 @@
       padding: 7px 9px !important;
       border: 1px solid rgba(15, 23, 42, 0.08) !important;
     }
-    #mano-float-doc-box {
-      display: flex !important;
-      flex-direction: column !important;
-      gap: 5px !important;
-    }
-    #mano-float-doc-input {
-      width: 100% !important;
-      height: 34px !important;
-      padding: 0 9px !important;
-      border: 1px solid #cbd5e1 !important;
-      border-radius: 8px !important;
-      font-size: 12px !important;
-      font-weight: 700 !important;
-      color: #0f172a !important;
-      background: #ffffff !important;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important;
-    }
-    #mano-float-doc-input.mf-doc-warn {
-      border-color: #d97706 !important;
-      background: #fffbeb !important;
-    }
-    #mano-float-doc-hint {
-      font-size: 10.5px !important;
-      font-weight: 700 !important;
-      color: #475569 !important;
-    }
-    #mano-float-doc-hint.mf-doc-warn {
-      color: #92400e !important;
-    }
-    #mano-float-doc-btns {
-      display: flex !important;
-      gap: 5px !important;
-    }
-    .mf-doc-toggle {
-      flex: 1 !important;
-      height: 24px !important;
-      border-radius: 6px !important;
-      border: 1px solid #93c5fd !important;
-      background: #eff6ff !important;
-      color: #1e3a8a !important;
-      font-size: 10.5px !important;
-      font-weight: 700 !important;
-      cursor: pointer !important;
-    }
     #mano-float-exames {
       width: 100% !important;
       min-height: 54px !important;
@@ -2045,8 +2139,8 @@
         posLeft: null,
         posTop: null,
         payload: null,
-        ultimoDocAutoKey: '',
-        ultimoExamesAutoKey: ''
+        ultimoExamesAutoKey: '',
+        ultimoAutoPreenchimentoKey: ''
       };
     }
     return window.__manoFloatUiState;
@@ -2114,7 +2208,7 @@
       hdrName.textContent = 'Mano SISREG';
       const hdrBadge = document.createElement('span');
       hdrBadge.className = 'mf-hdr-badge';
-      hdrBadge.textContent = 'v1.5.3';
+      hdrBadge.textContent = 'v1.6.0';
       hdrTitle.appendChild(hdrIco);
       hdrTitle.appendChild(hdrName);
       hdrTitle.appendChild(hdrBadge);
@@ -2174,35 +2268,6 @@
       const bairroStatusEl = document.createElement('div');
       bairroStatusEl.id = 'mano-float-bairro-status';
       bairroStatusEl.hidden = true;
-
-      const docBoxEl = document.createElement('div');
-      docBoxEl.id = 'mano-float-doc-box';
-      docBoxEl.hidden = true;
-      const docInputEl = document.createElement('input');
-      docInputEl.id = 'mano-float-doc-input';
-      docInputEl.type = 'text';
-      docInputEl.maxLength = 20;
-      docInputEl.placeholder = 'CPF (11) ou Cartão SUS (15 dígitos)';
-      const docHintEl = document.createElement('div');
-      docHintEl.id = 'mano-float-doc-hint';
-      const docBtnsEl = document.createElement('div');
-      docBtnsEl.id = 'mano-float-doc-btns';
-      docBtnsEl.hidden = true;
-      const btnUseCns = document.createElement('button');
-      btnUseCns.id = 'mano-float-use-cns';
-      btnUseCns.type = 'button';
-      btnUseCns.className = 'mf-doc-toggle';
-      btnUseCns.textContent = 'Usar CNS (15)';
-      const btnUseCpf = document.createElement('button');
-      btnUseCpf.id = 'mano-float-use-cpf';
-      btnUseCpf.type = 'button';
-      btnUseCpf.className = 'mf-doc-toggle';
-      btnUseCpf.textContent = 'Usar CPF (11)';
-      docBtnsEl.appendChild(btnUseCns);
-      docBtnsEl.appendChild(btnUseCpf);
-      docBoxEl.appendChild(docInputEl);
-      docBoxEl.appendChild(docBtnsEl);
-      docBoxEl.appendChild(docHintEl);
 
       const examesEl = document.createElement('textarea');
       examesEl.id = 'mano-float-exames';
@@ -2292,7 +2357,6 @@
       corpo.appendChild(stepperEl);
       corpo.appendChild(resumoEl);
       corpo.appendChild(bairroStatusEl);
-      corpo.appendChild(docBoxEl);
       corpo.appendChild(examesEl);
       corpo.appendChild(acoesRow);
       corpo.appendChild(navRow);
@@ -2318,33 +2382,6 @@
         });
       }
 
-      if (typeof docInputEl.addEventListener === 'function') {
-        docInputEl.addEventListener('input', () => {
-          const dig = String(docInputEl.value || '').replace(/\D/g, '');
-          btnPreencher.disabled = !(st.payload || dig.length > 0);
-        });
-      }
-
-      if (typeof btnUseCns.addEventListener === 'function') {
-        btnUseCns.addEventListener('click', () => {
-          const docsClick = extrairDocumentosPacientePayload(st.payload);
-          if (docsClick.cns15) {
-            docInputEl.value = docsClick.cns15;
-            btnPreencher.disabled = false;
-          }
-        });
-      }
-
-      if (typeof btnUseCpf.addEventListener === 'function') {
-        btnUseCpf.addEventListener('click', () => {
-          const docsClick = extrairDocumentosPacientePayload(st.payload);
-          if (docsClick.cpf11) {
-            docInputEl.value = docsClick.cpf11;
-            btnPreencher.disabled = false;
-          }
-        });
-      }
-
       if (typeof examesEl.addEventListener === 'function') {
         examesEl.addEventListener('input', () => {
           const temEx = Boolean(String(examesEl.value || '').trim());
@@ -2356,12 +2393,9 @@
         btnPreencher.addEventListener('click', () => {
           const telaClick = detectarTelaSisreg();
           const txtEx = String(examesEl.value || '').trim();
-          const docDigClick = String(docInputEl.value || '').replace(/\D/g, '');
           const payloadEfetivo = telaClick === 'marcar_procedimentos'
             ? { ...(st.payload || {}), procedimento_nome: txtEx || st.payload?.procedimento_nome || '' }
-            : (telaClick === 'cadweb_busca' && docDigClick
-              ? { ...(st.payload || {}), doc_cadweb_forcado: docDigClick }
-              : st.payload);
+            : st.payload;
           if (!payloadEfetivo) return;
           const res = preencherTelaSisreg(payloadEfetivo);
           feedbackEl.hidden = false;
@@ -2507,45 +2541,20 @@
 
     const p = st.payload;
     const docsResumo = extrairDocumentosPacientePayload(p);
+    const ehBuscaCadweb = telaAtual === 'cadweb_busca';
     if (resumoTextNode) {
       if (p) {
         const nm = p.nome_paciente || '(Sem nome)';
-        resumoTextNode.textContent = docsResumo.resumoDocs ? `${nm} · ${docsResumo.resumoDocs}` : nm;
+        if (ehBuscaCadweb && docsResumo.resumoDocs) {
+          const docPrincipal = docsResumo.cns15
+            ? `CNS ${docsResumo.cns15}`
+            : (docsResumo.cpf11 ? `CPF ${docsResumo.cpf11}` : docsResumo.resumoDocs);
+          resumoTextNode.textContent = `${nm} · ${docPrincipal}`;
+        } else {
+          resumoTextNode.textContent = nm;
+        }
       } else {
         resumoTextNode.textContent = 'Nenhum paciente na memória. Envie pela Prévia Regulação ou /admin/mano.';
-      }
-    }
-
-    const docBoxNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-doc-box') : null;
-    const docInputNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-doc-input') : null;
-    const docHintNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-doc-hint') : null;
-    const docBtnsNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-doc-btns') : null;
-    const ehBuscaCadweb = telaAtual === 'cadweb_busca';
-    if (docBoxNode) {
-      docBoxNode.hidden = !ehBuscaCadweb;
-      if (ehBuscaCadweb && docInputNode) {
-        const chavePaciente = p ? `${p.patient_id || ''}|${p.enviado_em || ''}|${docsResumo.docBuscaCadweb}` : '__vazio__';
-        if (st.ultimoDocAutoKey !== chavePaciente) {
-          st.ultimoDocAutoKey = chavePaciente;
-          docInputNode.value = docsResumo.docBuscaCadweb || '';
-        }
-        const temDocAtual = Boolean(String(docInputNode.value || '').replace(/\D/g, ''));
-        docInputNode.className = temDocAtual ? '' : 'mf-doc-warn';
-        if (docBtnsNode) {
-          docBtnsNode.hidden = !(docsResumo.cns15 && docsResumo.cpf11);
-        }
-        if (docHintNode) {
-          if (temDocAtual) {
-            docHintNode.className = '';
-            const dgLen = String(docInputNode.value || '').replace(/\D/g, '').length;
-            docHintNode.textContent = dgLen === 11
-              ? 'Pronto para pesquisar por CPF (11 dígitos).'
-              : (dgLen === 15 ? 'Pronto para pesquisar por CNS (15 dígitos).' : 'Documento pronto para preencher.');
-          } else {
-            docHintNode.className = 'mf-doc-warn';
-            docHintNode.textContent = '⚠️ Sem CPF/CNS — digite aqui para pesquisar por documento.';
-          }
-        }
       }
     }
 
@@ -2606,18 +2615,17 @@
         btnFillNode.hidden = true;
       } else {
         btnFillNode.hidden = false;
-        const temDocPainel = Boolean(ehBuscaCadweb && docInputNode && String(docInputNode.value || '').replace(/\D/g, ''));
         const rotulosBotao = {
-          cadweb_busca: temDocPainel ? 'Preencher CPF / CNS' : 'Preencher Busca CADWEB',
-          marcar_passo1: 'Preencher Passo 1',
-          marcar_procedimentos: 'Marcar Exames (Passo 2)',
-          marcar_final: 'Preencher Formulário Final'
+          cadweb_busca: 'Reaplicar Busca',
+          marcar_passo1: 'Reaplicar Passo 1',
+          marcar_procedimentos: 'Reaplicar Exames',
+          marcar_final: 'Reaplicar Final'
         };
         const rotulo = rotulosBotao[telaAtual] || 'Preencher Tela';
         if (btnFillLblNode) btnFillLblNode.textContent = rotulo;
         btnFillNode.setAttribute?.('aria-label', rotulo);
         const temEx = Boolean(examesNode && String(examesNode.value || '').trim());
-        btnFillNode.disabled = ehPasso2 ? !(p || temEx) : (ehBuscaCadweb ? !(p || temDocPainel) : !p);
+        btnFillNode.disabled = ehPasso2 ? !(p || temEx) : !p;
       }
     }
 
@@ -2658,6 +2666,32 @@
 
     if (travaFinalNode) {
       travaFinalNode.hidden = telaAtual !== 'marcar_final';
+    }
+
+    const feedbackNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-feedback') : null;
+    if (p && (telaAtual === 'cadweb_busca' || telaAtual === 'marcar_passo1' || telaAtual === 'marcar_procedimentos' || telaAtual === 'marcar_final')) {
+      const autoKey = `${telaAtual}|${p.patient_id || ''}|${p.enviado_em || ''}|${docsResumo.docBuscaCadweb || ''}|${p.procedimento_nome || ''}`;
+      if (st.ultimoAutoPreenchimentoKey !== autoKey) {
+        st.ultimoAutoPreenchimentoKey = autoKey;
+        const resAuto = preencherTelaSisreg(p);
+        if (feedbackNode) {
+          feedbackNode.hidden = false;
+          if (resAuto && resAuto.ok && Array.isArray(resAuto.preenchidos) && resAuto.preenchidos.length > 0) {
+            if (feedbackNode.style) {
+              feedbackNode.style.color = resAuto.avisos && resAuto.avisos.length > 0 && !resAuto.documentoTipo ? '#92400e' : '#065f46';
+            }
+            const tipoDocTag = resAuto.documentoTipo ? ` (${resAuto.documentoTipo})` : '';
+            const av = resAuto.avisos && resAuto.avisos.length > 0 ? ` — ${resAuto.avisos.join('; ')}` : '';
+            feedbackNode.textContent = `⚡ Automático: ${resAuto.preenchidos.join(', ')}${tipoDocTag}${av}`;
+          } else {
+            if (feedbackNode.style) feedbackNode.style.color = '#b91c1c';
+            const av = resAuto && resAuto.avisos && resAuto.avisos.length > 0
+              ? resAuto.avisos.join('; ')
+              : 'Nenhum campo encontrado nesta tela.';
+            feedbackNode.textContent = `⚡ Automático: ${av}`;
+          }
+        }
+      }
     }
 
     return box;

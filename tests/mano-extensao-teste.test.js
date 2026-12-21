@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão Mano SISREG III v1.5.3 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e trava estrita na última fase', () => {
+test('Extensão Mano SISREG III v1.6.0 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e trava estrita na última fase', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.5.3');
+  assert.equal(manifest.version, '1.6.0');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.background?.service_worker, 'background.js');
 
@@ -720,10 +720,10 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(okRes.attrs['data-mano-ext-version'], '1.5.3');
+  assert.equal(okRes.attrs['data-mano-ext-version'], '1.6.0');
   assert.equal(okRes.posted.length, 1);
   assert.equal(okRes.posted[0].msg.type, 'MANO_EXT_READY');
-  assert.equal(okRes.posted[0].msg.version, '1.5.3');
+  assert.equal(okRes.posted[0].msg.version, '1.6.0');
 
   // 1b) Também conecta na raiz '/' (Prévia Regulação) no domínio oficial
   const raizRes = await executarBridge({
@@ -738,7 +738,7 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.5.3');
+  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.6.0');
   assert.equal(raizRes.posted.length, 1);
   assert.equal(raizRes.posted[0].msg.type, 'MANO_EXT_READY');
   assert.equal(raizRes.posted[0].msg.temDados, true);
@@ -1764,7 +1764,7 @@ test('content.js (v1.5.0): marcação inteligente por Nome Completo e/ou Código
   }
 });
 
-test('content.js (v1.5.2): painel flutuante na Etapa 1 (cadweb_busca) exibe campo rápido CPF/CNS pré-preenchido e aceita digitação manual', () => {
+test('content.js (v1.6.0): preenchimento automático na Etapa 1 sem botões CNS/CPF na tela + resumo limpo nas demais etapas', () => {
   const code = fs.readFileSync(path.join(EXT_DIR, 'content.js'), 'utf8');
   const byId = new Map();
   const makeNode = (tag) => {
@@ -1798,12 +1798,20 @@ test('content.js (v1.5.2): painel flutuante na Etapa 1 (cadweb_busca) exibe camp
   const elCns = makeNode('input');
   elCns.name = 'nu_cns';
   elCns.getAttribute = k => (k === 'name' ? 'nu_cns' : (k === 'type' ? 'text' : null));
+  const elNome = makeNode('input');
+  elNome.name = 'nome_paciente';
+  elNome.value = 'RESIDUAL ANTIGO';
+  elNome.getAttribute = k => (k === 'name' ? 'nome_paciente' : (k === 'type' ? 'text' : null));
   const doc = {
     body,
     head,
     createElement: makeNode,
     getElementById: id => byId.get(id) || null,
-    querySelector: sel => (String(sel || '').includes('nu_cns') ? elCns : null),
+    querySelector: sel => {
+      if (String(sel || '').includes('nu_cns')) return elCns;
+      if (String(sel || '').includes('nome_paciente')) return elNome;
+      return null;
+    },
     querySelectorAll: () => [],
     addEventListener() {}
   };
@@ -1829,6 +1837,7 @@ test('content.js (v1.5.2): painel flutuante na Etapa 1 (cadweb_busca) exibe camp
   });
   vm.runInContext(code, ctx);
 
+  // Ao montar na Etapa 1, preenche automaticamente CPF sem clicar e sem poluir a tela com botões Usar CNS / Usar CPF
   win.__manoMontarPainelFlutuante({
     patient_id: 101,
     enviado_em: 1000,
@@ -1836,21 +1845,109 @@ test('content.js (v1.5.2): painel flutuante na Etapa 1 (cadweb_busca) exibe camp
     cpf: '12345678901'
   });
 
-  const docBox = byId.get('mano-float-doc-box');
-  const docInput = byId.get('mano-float-doc-input');
-  const btnFill = byId.get('mano-float-btn-preencher');
-  const btnLbl = byId.get('mano-float-preencher-lbl');
-  assert.ok(docBox);
-  assert.equal(docBox.hidden, false);
-  assert.equal(docInput.value, '12345678901');
-  assert.equal(btnFill.disabled, false);
-  assert.equal(btnLbl.textContent, 'Preencher CPF / CNS');
-
-  btnFill.listeners.click();
+  assert.equal(byId.get('mano-float-doc-box'), undefined);
+  assert.equal(byId.get('mano-float-use-cns'), undefined);
+  assert.equal(byId.get('mano-float-use-cpf'), undefined);
   assert.equal(elCns.value, '12345678901');
+  assert.equal(elNome.value, '');
+  assert.match(byId.get('mano-float-resumo-text').textContent, /CPF 12345678901/);
+  assert.match(byId.get('mano-float-feedback').textContent, /Automático:.*CPF/);
 });
 
-test('content.js (v1.5.3): painel flutuante no Passo 2 atualiza #mano-float-exames ao trocar de paciente', () => {
+test('content.js (v1.6.0): Passo 2 lê código de 10 dígitos em célula vizinha, remove siglas curtas entre parênteses e bloqueia código inexistente', () => {
+  const code = fs.readFileSync(path.join(EXT_DIR, 'content.js'), 'utf8');
+
+  function makeCbNomeECodigoSeparados(name, nomeTexto, codSisreg, codInterno) {
+    const cb = {
+      tagName: 'INPUT',
+      checked: false,
+      disabled: false,
+      readOnly: false,
+      style: {},
+      labels: [{ textContent: nomeTexto, querySelectorAll: () => [] }],
+      getAttribute(k) {
+        if (k === 'name') return name;
+        if (k === 'type') return 'checkbox';
+        return null;
+      },
+      dispatchEvent() {},
+      scrollIntoView() {}
+    };
+    const tdCodInt = { nodeType: 1, tagName: 'TD', textContent: codInterno, nextElementSibling: null, querySelectorAll: () => [] };
+    const tdCod = { nodeType: 1, tagName: 'TD', textContent: codSisreg, nextElementSibling: tdCodInt, querySelectorAll: () => [] };
+    const ownTd = {
+      nodeType: 1,
+      tagName: 'TD',
+      textContent: nomeTexto,
+      nextElementSibling: tdCod,
+      querySelectorAll: sel => (sel && sel.includes('checkbox') ? [cb] : [])
+    };
+    cb.closest = sel => (sel && sel.includes('td') ? ownTd : null);
+    return cb;
+  }
+
+  function rodarPasso2(checkboxes) {
+    const cidHid = { tagName: 'INPUT', getAttribute: k => (k === 'type' ? 'hidden' : 'cid10') };
+    const countEl = { tagName: 'INPUT', value: '0', style: {}, getAttribute: () => 'count', dispatchEvent() {} };
+    const doc = {
+      body: null,
+      querySelector(sel) {
+        if (sel === 'input[name="cid10"]') return cidHid;
+        if (sel === 'input[name="count"]') return countEl;
+        if (sel === 'input[type="checkbox"][name^="pa"]') return checkboxes[0] || null;
+        return null;
+      },
+      querySelectorAll(sel) {
+        if (sel === 'input[type="checkbox"][name^="pa"]') return checkboxes;
+        return [];
+      }
+    };
+    const win = {
+      location: { host: 'sisregiii.saude.gov.br', pathname: '/cgi-bin/marcar' },
+      name: 'f_principal',
+      get top() { return {}; }
+    };
+    const ctx = vm.createContext({
+      window: win, document: doc,
+      Set, Array, Boolean, String, Number, Object, Math, RegExp, parseInt,
+      Event: class FakeEvent { constructor(t) { this.type = t; } },
+      chrome: undefined
+    });
+    vm.runInContext(code, ctx);
+    return { win, countEl };
+  }
+
+  const cbs = [
+    makeCbNomeECodigoSeparados('pa1', 'HEMOGRAMA COMPLETO', '0202020380', '1101001'),
+    makeCbNomeECodigoSeparados('pa2', 'DOSAGEM DE GLICOSE', '0202010473', '1101002'),
+    makeCbNomeECodigoSeparados('pa3', 'CREATININA', '0202010317', '1101003'),
+    makeCbNomeECodigoSeparados('pa4', 'CLEARANCE DE CREATININA', '0202050025', '1101004'),
+    makeCbNomeECodigoSeparados('pa5', 'ULTRA-SONOGRAFIA DE PAREDE ABDOMINAL', '0205020046', '1401979'),
+    makeCbNomeECodigoSeparados('pa6', 'ULTRA-SONOGRAFIA DE ABDOMEN TOTAL', '0205020046', '1401998')
+  ];
+
+  const { win, countEl } = rodarPasso2(cbs);
+  const res = win.__manoPreencherTelaSisreg({
+    procedimento_nome: [
+      'HEMOGRAMA COMPLETO (HGCOM) (0202020380)',
+      'GLICEMIA DE JEJUM (GLC) (0202010473)',
+      'CREATININA (CN) (0202010317)',
+      'ULTRA-SONOGRAFIA DE ABDOMEN TOTAL (0205020046)',
+      'EXAME COM CODIGO INEXISTENTE CREATININA (0202999999)'
+    ].join('\n')
+  });
+
+  // Marca exatamente os 4 exames certos pelo código+palavra; NÃO marca Clearance nem o código inexistente
+  assert.deepEqual(
+    cbs.filter(c => c.checked).map(c => c.getAttribute('name')),
+    ['pa1', 'pa2', 'pa3', 'pa6']
+  );
+  assert.equal(countEl.value, '4');
+  assert.equal(res.preenchidos.length, 4);
+  assert.match(res.avisos.join(' '), /0202999999/);
+});
+
+test('content.js (v1.6.0): painel flutuante no Passo 2 atualiza #mano-float-exames ao trocar de paciente e oculta CPF/CNS do resumo', () => {
   const code = fs.readFileSync(path.join(EXT_DIR, 'content.js'), 'utf8');
   const byId = new Map();
   const makeNode = (tag) => ({
@@ -1911,10 +2008,12 @@ test('content.js (v1.5.3): painel flutuante no Passo 2 atualiza #mano-float-exam
     patient_id: 1,
     enviado_em: 100,
     nome_paciente: 'PACIENTE UM',
+    nu_cns: '700000000000001',
     procedimento_nome: 'HEMOGRAMA COMPLETO (HGCOM) (0202020380)'
   });
   const ex = byId.get('mano-float-exames');
   assert.equal(ex.value, 'HEMOGRAMA COMPLETO (HGCOM) (0202020380)');
+  assert.equal(byId.get('mano-float-resumo-text').textContent, 'PACIENTE UM');
 
   win.__manoMontarPainelFlutuante({
     patient_id: 2,
