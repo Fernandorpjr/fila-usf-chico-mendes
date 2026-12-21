@@ -209,7 +209,10 @@
               <label>
                 <span class="mano-label-row">
                   <span>Exame(s) / Procedimento(s) Solicitado(s) — Passo 2</span>
-                  <span id="mano-exames-count" class="mano-exames-count" hidden></span>
+                  <span class="mano-label-actions">
+                    <button id="btn-mapear-exames-ia-mano" class="btn btn-sm btn-ia-mini" type="button" title="Interpreta abreviações e preenche os códigos SISREG de 10 dígitos usando IA (sem enviar dados do paciente)">✨ Resolver códigos c/ IA</button>
+                    <span id="mano-exames-count" class="mano-exames-count" hidden></span>
+                  </span>
                 </span>
                 <div class="mano-cat-search-wrap">
                   <input id="mano-catalogo-busca" type="search" maxlength="120" placeholder="Buscar no catálogo oficial SISREG por nome ou código 10 dígitos (ex.: abdome total ou 0205020046)..." autocomplete="off" />

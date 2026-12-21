@@ -10,6 +10,10 @@ const {
   verificarEnderecoRecife,
   calcularIdadeDataBR,
   buscarProcedimentosSisreg,
+  ehRotuloGenericoExame,
+  ehContextoPedidoExame,
+  expandirAbreviacoesExame,
+  mapearExamesComIaNoCatalogo,
   formatarObservacaoSisreg,
   normalizarResultadoOcrSisreg,
   inferirSetorDestinoDevolucao,
@@ -742,4 +746,139 @@ test('Etapa 4 Frontend OCR: orientação EXIF, limite 1400px, PDF 2,8 MB, trava 
   assert.ok(receitasFront.includes('alerta_ilegibilidade'));
   assert.ok(sisregFront.includes('Lendo documento'));
   assert.ok(sisregFront.includes('data.alerta_ilegibilidade'));
+});
+
+test('mapearExamesComIaNoCatalogo resolves all clinic lab abbreviations, blocks Consulta matches, deduplicates, ignores generic headers and validates AI output strictly', async () => {
+  const catPath = path.join(__dirname, '..', 'data', 'sisreg-catalogo-padrao.json');
+  const cat = JSON.parse(fs.readFileSync(catPath, 'utf8'));
+  const lista = cat.procedimentos;
+
+  assert.equal(ehRotuloGenericoExame('Exames laboratoriais diversos'), true);
+  assert.equal(ehRotuloGenericoExame('Hemograma completo'), false);
+  assert.equal(ehContextoPedidoExame(['HIV', 'Hemog.', 'Urocul'], 'Exames laboratoriais diversos'), true);
+  assert.equal(ehContextoPedidoExame(['Consulta em Hepatologia'], 'Consulta'), false);
+  assert.deepEqual(expandirAbreviacoesExame('Col. T.+Fr'), ['COLESTEROL TOTAL (CT)', 'COLESTEROL (HDL)', 'COLESTEROL (LDL)']);
+
+  const pedidosClinica = [
+    'Exames laboratoriais diversos',
+    'Ac. Fol.',
+    'Ac. Urico',
+    'Bilir. T.+F',
+    'Col. T.+Fr',
+    'Creat.',
+    'Prot. T + F',
+    'Rubeolag',
+    'HIV',
+    'Hemog.',
+    'Urocul',
+    'Atpo',
+    'VITAMINA B12',
+    'VITAMINA B12',
+    'VITAMINA B12',
+    'TGO',
+    'TGO',
+    'TGP',
+    'TGP'
+  ];
+
+  let promptEnviado = '';
+  let textoEnviado = '';
+  const mockIa = async ({ prompt, textoUsuario }) => {
+    promptEnviado = prompt;
+    textoEnviado = textoUsuario;
+    return {
+      ok: true,
+      provider: 'groq',
+      model: 'openai/gpt-oss-20b',
+      parsed: {
+        mapeamentos: [
+          // Tenta retornar Consulta para HIV (deve ser bloqueado pela allowlist!)
+          { termo: 'HIV', itens: [{ code: '0301010072', name: 'CONSULTA EM HEPATOLOGIA - HEPATITE COM INFECCAO POR HIV' }] },
+          // Tenta inventar código falso (deve ser descartado!)
+          { termo: 'EXAME_INVENTADO_XYZ', itens: [{ code: '9999999999', name: 'EXAME QUE NAO EXISTE' }] }
+        ]
+      }
+    };
+  };
+
+  const res = await mapearExamesComIaNoCatalogo({
+    termos: pedidosClinica,
+    catalogoLista: lista,
+    especialidade: 'Exames laboratoriais diversos',
+    usarIa: true,
+    textoIaImpl: mockIa
+  });
+
+  const textoResolvido = res.linhas_resolvidas.join('\n');
+  for (const cod of [
+    '0202010406', // Folato (Ac. Fol.)
+    '0202010120', // Acido Urico
+    '0202010201', // Bilirrubina Total e Fracoes
+    '0202010295', // Colesterol Total
+    '0202010279', // Colesterol HDL
+    '0202010287', // Colesterol LDL
+    '0202010317', // Creatinina
+    '0202010627', // Proteinas Totais e Fracoes
+    '0202030814', // Rubeola IgG
+    '0202020380', // Hemograma Completo
+    '0202080080', // Cultura Urina (Urocul)
+    '0202030555', // Anti-TPO (Atpo)
+    '0202010708', // Vitamina B12? let's assert by name/count below
+    '0202010643', // TGO? assert by name/count below
+    '0202010651'  // TGP? assert by name/count below
+  ].slice(0, 12)) {
+    assert.ok(textoResolvido.includes(`(${cod})`), `Faltou código ${cod} em:\n${textoResolvido}`);
+  }
+
+  // Cabeçalho genérico ignorado
+  assert.equal(/Exames laboratoriais diversos/i.test(textoResolvido), false);
+  assert.equal(res.nao_encontrados.some(x => /diversos/i.test(x)), false);
+
+  // HIV NUNCA pode virar Consulta em Hepatologia (0301010072)
+  assert.equal(textoResolvido.includes('0301010072'), false);
+  assert.equal(/CONSULTA EM HEPATOLOGIA/i.test(textoResolvido), false);
+  assert.ok(res.nao_encontrados.includes('HIV'));
+
+  // Deduplicação: VITAMINA B12, TGO e TGP devem aparecer exatamente 1 vez cada
+  assert.equal(res.linhas_resolvidas.filter(l => /VITAMINA B12/i.test(l)).length, 1);
+  assert.equal(res.linhas_resolvidas.filter(l => /\bTGO\b|OXALACETICA/i.test(l)).length, 1);
+  assert.equal(res.linhas_resolvidas.filter(l => /\bTGP\b|PIRUVICA/i.test(l)).length, 1);
+
+  // IA foi acionada SOMENTE para pendentes (HIV) sem nenhum dado pessoal
+  assert.equal(res.ia_usada, true);
+  assert.ok(promptEnviado.includes('catalogo_oficial'));
+  assert.ok(textoEnviado.includes('HIV'));
+  assert.equal(/cpf|cns|paciente_nome|telefone|endereco/i.test(textoEnviado), false);
+});
+
+test('mapearExamesComIaNoCatalogo accepts valid AI mapping for unseen shorthand and rejects hallucinated codes', async () => {
+  const catPath = path.join(__dirname, '..', 'data', 'sisreg-catalogo-padrao.json');
+  const cat = JSON.parse(fs.readFileSync(catPath, 'utf8'));
+  const lista = cat.procedimentos;
+
+  const mockIa = async () => ({
+    ok: true,
+    provider: 'groq',
+    model: 'openai/gpt-oss-20b',
+    parsed: {
+      mapeamentos: [
+        { termo: 'Bilirr. T/F abreviado', itens: [{ code: '0202010201', name: 'BILIRRUBINA TOTAL E FRACOES (BIL)' }] },
+        { termo: 'Alucinacao', itens: [{ code: '0202999999', name: 'EXAME FALSO' }] }
+      ]
+    }
+  });
+
+  const res = await mapearExamesComIaNoCatalogo({
+    termos: ['Bilirr. T/F abreviado', 'Alucinacao'],
+    catalogoLista: lista,
+    especialidade: 'Patologia Clinica',
+    usarIa: true,
+    textoIaImpl: mockIa
+  });
+
+  assert.equal(res.ia_usada, true);
+  assert.equal(res.ia_provider, 'groq');
+  assert.ok(res.linhas_resolvidas.some(l => l.includes('0202010201')));
+  assert.equal(res.linhas_resolvidas.some(l => l.includes('0202999999')), false);
+  assert.ok(res.nao_encontrados.includes('Alucinacao'));
 });

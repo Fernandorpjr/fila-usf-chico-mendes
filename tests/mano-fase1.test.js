@@ -198,7 +198,8 @@ test('Mano Fase 1 (Segurança Admin & Privacidade): bloqueia 401/403 para não-a
   const frontHtml = fs.readFileSync(path.join(ROOT, 'private', 'mano', 'index.html'), 'utf8');
   const frontJs = fs.readFileSync(path.join(ROOT, 'private', 'mano', 'mano.js'), 'utf8');
   assert.equal(libManoSrc.includes('ocr-ai'), true);
-  assert.equal(libManoSrc.includes('groq'), false);
+  assert.equal(libManoSrc.includes('api.groq.com'), false);
+  assert.equal(libManoSrc.includes('mapearExamesComIaNoCatalogo'), true);
   assert.equal(libManoSrc.includes('multer'), false);
   assert.equal(frontHtml.includes('type="file"'), false);
   assert.equal(frontHtml.includes('id="btn-ler-ia-mano"'), true);
@@ -1048,5 +1049,79 @@ test('Mano v1.5.3: ranking e desambiguação no catálogo real (777 procedimento
     if (termo === 'Creatinina' || termo === 'Ureia') assert.equal(/CLEARANCE/i.test(enr.procedimento_nome), false);
     if (termo === 'USG abdomen total') assert.equal(/DOPPLER|PAREDE/i.test(enr.procedimento_nome), false);
     if (termo === 'Ultrassonografia de parede abdominal') assert.equal(/PAREDE ABDOMINAL/i.test(enr.procedimento_nome), true);
+  }
+});
+
+test('POST /api/admin/mano/mapear-exames-ia protege 401/403 e mapeia abreviações sem PII usando IA mockada', async () => {
+  const express = require('express');
+  const http = require('node:http');
+  const app = express();
+  app.use(express.json());
+  const mockPool = { query: async () => ({ rows: [] }) };
+  let iaChamada = false;
+  setupMano(app, mockPool, {
+    getSessionFromRequest: req => {
+      if (req.headers['x-role'] === 'admin') return { role: 'admin', usuario: 'adm' };
+      if (req.headers['x-role'] === 'regulador') return { role: 'regulador', usuario: 'reg' };
+      if (req.headers['x-role'] === 'gerente') return { role: 'gerente', usuario: 'ger' };
+      return null;
+    },
+    isValidAdminPass: () => false,
+    isValidReguladorPass: () => false,
+    textoIaImpl: async ({ textoUsuario }) => {
+      iaChamada = true;
+      assert.equal(/JOAO|MARIA|CPF|CNS/i.test(textoUsuario), false);
+      return {
+        ok: true,
+        provider: 'groq',
+        model: 'openai/gpt-oss-20b',
+        parsed: {
+          mapeamentos: [
+            { termo: 'HIV', itens: [{ code: '0301010072', name: 'CONSULTA EM HEPATOLOGIA - HEPATITE COM INFECCAO POR HIV' }] }
+          ]
+        }
+      };
+    }
+  });
+
+  const server = http.createServer(app);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    const rAnon = await fetch(`${baseUrl}/api/admin/mano/mapear-exames-ia`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ procedimento_nome: 'Hemog.' })
+    });
+    assert.equal(rAnon.status, 401);
+
+    const rGer = await fetch(`${baseUrl}/api/admin/mano/mapear-exames-ia`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-role': 'gerente' },
+      body: JSON.stringify({ procedimento_nome: 'Hemog.' })
+    });
+    assert.equal(rGer.status, 403);
+
+    const rReg = await fetch(`${baseUrl}/api/admin/mano/mapear-exames-ia`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-role': 'regulador' },
+      body: JSON.stringify({
+        pa: 'Exames laboratoriais diversos',
+        procedimento_nome: 'Exames laboratoriais diversos\nAc. Fol.\nUrocul\nAtpo\nRubeolag\nHIV\nVITAMINA B12\nVITAMINA B12'
+      })
+    });
+    assert.equal(rReg.status, 200);
+    const data = await rReg.json();
+    assert.equal(data.ok, true);
+    assert.equal(iaChamada, true);
+    assert.ok(data.procedimento_nome.includes('0202010406'));
+    assert.ok(data.procedimento_nome.includes('0202080080'));
+    assert.ok(data.procedimento_nome.includes('0202030555'));
+    assert.ok(data.procedimento_nome.includes('0202030814'));
+    assert.equal(data.procedimento_nome.includes('0301010072'), false);
+    assert.equal(data.procedimento_nome.split(/\r?\n/).filter(l => /VITAMINA B12/i.test(l)).length, 1);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
   }
 });

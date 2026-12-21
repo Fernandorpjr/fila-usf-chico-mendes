@@ -235,6 +235,20 @@
     iono: ['sodio', 'potassio', 'iono'],
     lipidograma: ['colesterol'],
     vdrl: ['vdrl', 'sifilis'],
+    hemog: ['hemograma completo', 'hemograma'],
+    hmg: ['hemograma completo', 'hemograma'],
+    creat: ['creatinina'],
+    urocul: ['cultura para identificacao de bacterias urina', 'cultura urina'],
+    urocultura: ['cultura para identificacao de bacterias urina', 'cultura urina'],
+    atpo: ['antiperoxidase', 'anti tpo', 'atpo'],
+    rubeolag: ['rubeola anticorpos igg', 'rubg'],
+    rubeolam: ['rubeola anticorpos igm'],
+    ptf: ['proteinas totais e fracoes'],
+    btf: ['bilirrubina total e fracoes'],
+    folico: ['dosagem de folato', 'folato'],
+    folato: ['dosagem de folato', 'folato'],
+    ast: ['tgo'],
+    alt: ['tgp'],
     laboratorio: ['exames de laboratorio', 'patologia clinica'],
     lab: ['exames de laboratorio', 'patologia clinica'],
     'exames de laboratorio': ['exames de laboratorio', 'patologia clinica']
@@ -1098,7 +1112,10 @@
                 <div class="sisreg-box sisreg-box-proc">
                   <div class="sisreg-box-head">
                     <span>🔎 Onde está no SISREG</span>
-                    <button type="button" class="sisreg-mini-link" onclick="trocarAbaCopilotoRegulacao('busca')">Abrir Busca Completa →</button>
+                    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                      <button type="button" id="sisreg-btn-mapear-ia" class="btn btn-sm" style="background:#ede9fe;color:#5b21b6;border:1px solid #c4b5fd;font-weight:800;padding:2px 8px;border-radius:999px;font-size:11px;" onclick="mapearExamesComIaCopiloto()" title="Interpreta abreviações e preenche códigos SISREG usando IA (sem dados do paciente)">✨ Mapear exames c/ IA</button>
+                      <button type="button" class="sisreg-mini-link" onclick="trocarAbaCopilotoRegulacao('busca')">Abrir Busca Completa →</button>
+                    </div>
                   </div>
                   <div id="sisreg-proc-sugestoes">
                     <div class="sisreg-muted">Anexe ou pesquise um procedimento para ver o código e o grupo no SISREG.</div>
@@ -1519,27 +1536,152 @@
     return false;
   }
 
+  const ROTULOS_GENERICOS_FRONT = new Set([
+    'exame',
+    'exames',
+    'exame laboratorial',
+    'exames laboratoriais',
+    'exames laboratoriais diversos',
+    'exames laboratoriais de rotina',
+    'exames de laboratorio',
+    'exames de sangue',
+    'exames de rotina',
+    'exames gerais',
+    'exames de imagem',
+    'patologia clinica',
+    'laboratorio',
+    'solicitacao de exames',
+    'pedido de exames'
+  ]);
+
+  function ehRotuloGenericoFront(termo) {
+    const n = normSisregFront(termo)
+      .replace(/[.,;:!?()[\]]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!n) return true;
+    if (ROTULOS_GENERICOS_FRONT.has(n)) return true;
+    return /^exames?\s+laboratoriais?(?:\s+diversos|\s+de\s+rotina|\s+gerais)?$/.test(n);
+  }
+
+  function ehTermoConsultaExplicitoFront(termo) {
+    const n = normSisregFront(termo);
+    return /^(?:primeira\s+)?consulta\b|^encaminhamento\s+para\s+consulta\b|^avaliacao\s+em\b/.test(n);
+  }
+
+  function ehContextoPedidoExameFront(termos, especialidade = '') {
+    const espNorm = normSisregFront(especialidade);
+    const lista = (Array.isArray(termos) ? termos : [termos])
+      .map(t => String(t || '').trim())
+      .filter(Boolean);
+    if (ehTermoConsultaExplicitoFront(espNorm) && !lista.some(t => !ehTermoConsultaExplicitoFront(t) && !ehRotuloGenericoFront(t))) {
+      return false;
+    }
+    const rxExame = /\b(?:laborat|exames?\b|hemog|hmg|glic|creat|urocul|uroc\b|tgo|tgp|ast\b|alt\b|tsh|t4\b|t4l|psa|colesterol|col\b|bilir|folato|folic|fol\b|urico|proteina|prot\b|rubeola|vitamina|b12|ferrit|fosforo|magnesio|potassio|sodio|ureia|eas\b|vdrl|atpo|tpo|pcr\b|vhs\b|epf\b|hba1c|hiv\b|hepato?b|hbsag|anti\s*h|usg\b|ultrassom|ultrasson|ultra-son|raio\s*x|rx\b|tomograf|tc\b|ressonanc|rnm\b|ecg\b|mamograf|densitometr|espirometr)/;
+    if (espNorm && rxExame.test(espNorm) && !ehTermoConsultaExplicitoFront(espNorm)) {
+      return true;
+    }
+    let qtdExame = 0;
+    let qtdConsulta = 0;
+    for (const t of lista) {
+      const tn = normSisregFront(t);
+      if (ehTermoConsultaExplicitoFront(tn)) qtdConsulta++;
+      else if (rxExame.test(tn) || ehRotuloGenericoFront(tn)) qtdExame++;
+    }
+    return qtdExame > 0 && qtdExame >= qtdConsulta;
+  }
+
+  function expandirAbreviacoesFront(termoRaw) {
+    const raw = String(termoRaw || '').trim();
+    if (!raw) return [];
+    const normBase = normSisregFront(raw).replace(/\s+/g, ' ').trim();
+    const compact = normBase.replace(/[.,;:]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+    if (/\b(?:col(?:esterol)?\s*(?:t(?:ot(?:al)?)?\s*(?:e|\+|\/)?\s*fr(?:a[cç](?:oes|ao)?)?|total\s*e\s*fracoes)|ct\s*\+\s*f|lipidograma)\b/.test(compact)) {
+      return ['COLESTEROL TOTAL (CT)', 'COLESTEROL (HDL)', 'COLESTEROL (LDL)'];
+    }
+    if (/\btgo\s*(?:\/|\+|&|\be\b)\s*tgp\b|\bast\s*(?:\/|\+|&|\be\b)\s*alt\b/.test(normBase)) {
+      return ['TGO', 'TGP'];
+    }
+    if (/\bureia\s*(?:e|\+|\/)\s*creat(?:inina)?\b/.test(compact)) {
+      return ['UREIA', 'CREATININA'];
+    }
+    if (/\brubeola\s*(?:igg\s*(?:e|\+|\/)\s*igm|igm\s*(?:e|\+|\/)\s*igg)\b/.test(compact)) {
+      return ['RUBEOLA , ANTICORPOS IGG', 'RUBEOLA , ANTICORPOS IGM'];
+    }
+
+    const regras = [
+      [/^(?:hemog(?:r(?:ama)?)?|hmg|hc)$/, 'HEMOGRAMA COMPLETO'],
+      [/^(?:creat(?:in(?:ina)?)?|cr)$/, 'CREATININA'],
+      [/^(?:ac\s*urico|acido\s*urico)$/, 'ACIDO URICO'],
+      [/^(?:ac\s*fol(?:ico)?|acido\s*folico|folato)$/, 'DOSAGEM DE FOLATO'],
+      [/^(?:bilir(?:rubina(?:s)?)?\s*t(?:ot(?:al|ais)?)?\s*(?:\+|e|\/)?\s*f(?:r(?:ac(?:ao|oes))?)?|bt\s*\+?\s*f|bilirrubinas?\s+totais?\s+e\s+fracoes)$/, 'BILIRRUBINA TOTAL E FRACOES'],
+      [/^(?:prot(?:eina(?:s)?)?\s*t(?:ot(?:al|ais)?)?\s*(?:\+|e|\/)?\s*f(?:r(?:ac(?:ao|oes))?)?|pt\s*\+?\s*f|proteinas?\s+totais?\s+e\s+fracoes)$/, 'PROTEINAS TOTAIS E FRACOES'],
+      [/^(?:urocul(?:tura)?|uroc|cultura\s+de\s+urina)$/, 'CULTURA PARA IDENTIFICACAO DE BACTERIAS (URINA)'],
+      [/^(?:atpo|anti\s*-?\s*tpo|antiperoxidase)$/, 'ANTIPEROXIDASE /ANTI TPO'],
+      [/^(?:rubeola\s*g|rubeola\s+igg|rubg)$/, 'RUBEOLA , ANTICORPOS IGG'],
+      [/^(?:rubeola\s*m|rubeola\s+igm|rubm)$/, 'RUBEOLA , ANTICORPOS IGM'],
+      [/^ast$/, 'TGO'],
+      [/^alt$/, 'TGP'],
+      [/^(?:gj|glic)$/, 'GLICEMIA DE JEJUM'],
+      [/^(?:t4l|t4\s*livre)$/, 'TIROXINA LIVRE (T4 LIVRE)'],
+      [/^(?:b12|vit\s*b12|vitamina\s*b12)$/, 'VITAMINA B12'],
+      [/^(?:vit\s*d|vitamina\s*d|25\s*oh\s*d)$/, 'VITAMINA D'],
+      [/^ferrit(?:ina)?$/, 'FERRITINA'],
+      [/^(?:trig|trigl|triglicerid(?:e|i)os)$/, 'TRIGLICERIDEOS'],
+      [/^(?:fosf\s*alc|fa)$/, 'FOSFATASE ALCALINA'],
+      [/^(?:ggt|gama\s*-?\s*gt)$/, 'GAMA-GLUTAMIL-TRANSFERASE'],
+      [/^pcr$/, 'PROTEINA C REATIVA'],
+      [/^vhs$/, 'VELOCIDADE DE HEMOSSEDIMENTACAO'],
+      [/^epf$/, 'PARASITOLOGICO DE FEZES']
+    ];
+    for (const [rx, alvo] of regras) {
+      if (rx.test(compact)) return [alvo];
+    }
+    return [raw];
+  }
+
+  function chaveUnicaProcedimentoFront(proc) {
+    const code = String(proc?.code || '').replace(/\D/g, '');
+    const nomeSemParen = normSisregFront(String(proc?.name || '').replace(/\([^)]*\)/g, ' '));
+    const temVarAnat = /\b(direit|esquerd|urina|boca|ferida|lagrimal|orofaringe|uretral|vaginal|fezes|parede|abdomen|superior|total|doppler|mama|tireoide|pelvic|transvaginal|obstetric|prostata)\b/.test(nomeSemParen);
+    if (/^0\d{9}$/.test(code) && !temVarAnat) return `cod:${code}`;
+    return `item:${code}|${nomeSemParen}`;
+  }
+
   function resolverProcedimentosComCodigosPrevia(sugestoesRaw, procsRaw, espVal) {
     let sugestoes = Array.isArray(sugestoesRaw) ? sugestoesRaw : [];
     const procs = dividirTermosExamesFront(procsRaw);
     const espLimpa = String(espVal || '').trim();
-    const rotulosGenericos = new Set([
-      'exame laboratorial',
-      'exames laboratoriais',
-      'exames de laboratorio',
-      'patologia clinica',
-      'exames de sangue',
-      'exames de imagem',
-      'exame',
-      'exames'
-    ]);
+    const contextoExame = ehContextoPedidoExameFront(procs, espLimpa);
+    const tipoFiltro = contextoExame ? 'Exame' : null;
+    const temProcsEspecificos = sugestoes.some(g => g && !ehRotuloGenericoFront(g.termo)) ||
+      procs.some(p => !ehRotuloGenericoFront(p));
 
     if (sugestoes.length === 0 && (_sisregCatalogo?.procedimentos || []).length > 0) {
-      const termosFallback = procs.length > 0 ? procs : dividirTermosExamesFront(espLimpa);
+      const baseTermos = procs.length > 0 ? procs : dividirTermosExamesFront(espLimpa);
+      const filtrados = temProcsEspecificos ? baseTermos.filter(t => !ehRotuloGenericoFront(t)) : [];
+      const termosFallback = [];
+      const vistosT = new Set();
+      for (const bt of filtrados) {
+        for (const exp of expandirAbreviacoesFront(bt)) {
+          if (ehRotuloGenericoFront(exp)) continue;
+          const k = normSisregFront(exp);
+          if (k && !vistosT.has(k)) {
+            vistosT.add(k);
+            termosFallback.push(exp);
+          }
+        }
+      }
       const idade = calcularIdadeFront(_copilotoState.dados?.paciente_dn);
       const tipoVaga = _copilotoState.dados?.tipo_vaga || null;
       sugestoes = termosFallback.map(termo => {
-        const res = buscarProcedimentosFront(termo, { idade, tipoVaga, limite: 5 });
+        const res = buscarProcedimentosFront(termo, {
+          tipo: ehTermoConsultaExplicitoFront(termo) ? null : tipoFiltro,
+          idade,
+          tipoVaga,
+          limite: 5
+        });
         return {
           termo,
           resultados: res,
@@ -1550,11 +1692,17 @@
 
     const lista = [];
     const vistos = new Set();
+    const chavesUnicas = new Set();
     const votosPa = new Map();
 
-    const addLinha = (txt) => {
+    const addLinha = (txt, procObj = null) => {
       const limpo = String(txt || '').trim();
       if (!limpo) return;
+      if (procObj) {
+        const kProc = chaveUnicaProcedimentoFront(procObj);
+        if (chavesUnicas.has(kProc)) return;
+        chavesUnicas.add(kProc);
+      }
       const chave = normSisregFront(limpo);
       if (!chave || vistos.has(chave)) return;
       vistos.add(chave);
@@ -1567,14 +1715,11 @@
       votosPa.set(pa, (votosPa.get(pa) || 0) + 1);
     };
 
-    const temProcsEspecificos = sugestoes.some(g => g && !rotulosGenericos.has(normSisregFront(g.termo))) ||
-      procs.some(p => !rotulosGenericos.has(normSisregFront(p)));
-
     for (const grupo of sugestoes) {
       if (!grupo || typeof grupo !== 'object') continue;
       if (grupo.selecionadoIdx === -1) continue;
       const termo = String(grupo.termo || '').trim();
-      if (temProcsEspecificos && rotulosGenericos.has(normSisregFront(termo)) && grupo.selecionadoIdx === undefined) {
+      if (temProcsEspecificos && ehRotuloGenericoFront(termo) && grupo.selecionadoIdx === undefined) {
         continue;
       }
       const resultados = Array.isArray(grupo.resultados) ? grupo.resultados : [];
@@ -1583,7 +1728,7 @@
         const codEsc = String(escolhido.code || '').replace(/\D/g, '');
         const linhaEsc = /^0\d{9}$/.test(codEsc) ? `${escolhido.name} (${codEsc})` : escolhido.name;
         votarPa(escolhido.hierarchy);
-        addLinha(linhaEsc);
+        addLinha(linhaEsc, escolhido);
         continue;
       }
 
@@ -1592,30 +1737,33 @@
         const codTop = String(top.code || '').replace(/\D/g, '');
         const linha = /^0\d{9}$/.test(codTop) ? `${top.name} (${codTop})` : top.name;
         votarPa(top.hierarchy);
-        addLinha(linha);
-      } else if (termo && !(temProcsEspecificos && rotulosGenericos.has(normSisregFront(termo)))) {
+        addLinha(linha, top);
+      } else if (termo && !(temProcsEspecificos && ehRotuloGenericoFront(termo))) {
         addLinha(termo);
       }
     }
 
-    const jaTemTermo = (cand) => {
-      const cn = normSisregFront(cand);
-      if (!cn) return true;
-      for (const existente of lista) {
-        const en = normSisregFront(existente);
-        if (en === cn || (cn.length >= 6 && en.includes(cn))) return true;
+    // Não reinjetar termos brutos quando sugestões já vieram resolvidas/expandidas pelo servidor
+    if (sugestoes.length === 0) {
+      const jaTemTermo = (cand) => {
+        const cn = normSisregFront(cand);
+        if (!cn) return true;
+        for (const existente of lista) {
+          const en = normSisregFront(existente);
+          if (en === cn || (cn.length >= 6 && en.includes(cn))) return true;
+        }
+        return false;
+      };
+
+      for (const p of procs) {
+        if (temProcsEspecificos && ehRotuloGenericoFront(p)) continue;
+        if (!jaTemTermo(p)) addLinha(p);
       }
-      return false;
-    };
 
-    for (const p of procs) {
-      if (temProcsEspecificos && rotulosGenericos.has(normSisregFront(p))) continue;
-      if (!jaTemTermo(p)) addLinha(p);
-    }
-
-    if (lista.length === 0 && espLimpa) {
-      for (const parte of dividirTermosExamesFront(espLimpa)) {
-        addLinha(parte);
+      if (lista.length === 0 && espLimpa && !ehRotuloGenericoFront(espLimpa)) {
+        for (const parte of dividirTermosExamesFront(espLimpa)) {
+          addLinha(parte);
+        }
       }
     }
 
@@ -1806,8 +1954,8 @@
           }
           return false;
         };
-        const avisoVer = (msg.version && versaoMenor(msg.version, '1.6.0'))
-          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.6.0)`
+        const avisoVer = (msg.version && versaoMenor(msg.version, '1.6.1'))
+          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.6.1)`
           : '';
         if (typeof showToast === 'function') showToast(`🚀 Enviado para Extensão SISREG (${resumoEnviado})${avisoVer}!`);
       } else if (typeof showToast === 'function') {
@@ -2207,21 +2355,40 @@
       if (data.ok && data.dados) {
         _copilotoState.dados = mesclarDadosSisreg(_copilotoState.dados, data.dados, acumular);
         if (!acumular) _copilotoState.telefoneConferido = false;
-        _copilotoState.sugestoes = Array.isArray(data.sugestoes_procedimentos) ? data.sugestoes_procedimentos : [];
+        const sugestoesSrv = Array.isArray(data.sugestoes_procedimentos) ? data.sugestoes_procedimentos : [];
+        if (acumular && Array.isArray(_copilotoState.sugestoes) && _copilotoState.sugestoes.length > 0 && sugestoesSrv.length > 0) {
+          const vistosSug = new Set(_copilotoState.sugestoes.map(g => normSisregFront(g?.termo)));
+          for (const ns of sugestoesSrv) {
+            const k = normSisregFront(ns?.termo);
+            if (k && !vistosSug.has(k)) {
+              vistosSug.add(k);
+              _copilotoState.sugestoes.push(ns);
+            }
+          }
+        } else if (sugestoesSrv.length > 0) {
+          _copilotoState.sugestoes = sugestoesSrv;
+        }
         incrementarContadorLidasHoje();
         const tagProv = formatarTagProvedorSisreg(data);
+        const tagIaMap = data.mapeamento_ia?.usada ? ' · ✨ Códigos via IA' : '';
         if (statusEl && !renderBannerReceitaNoSisreg(statusEl, data.alerta_receita, tagProv)) {
           statusEl.style.display = 'block';
           if (data.alerta_ilegibilidade) {
             statusEl.className = 'pr-status-box warn';
-            statusEl.textContent = `⚠️ ${data.alerta_ilegibilidade} · ${tagProv}`;
+            statusEl.textContent = `⚠️ ${data.alerta_ilegibilidade} · ${tagProv}${tagIaMap}`;
           } else {
             statusEl.className = 'pr-status-box ok';
-            statusEl.textContent = `✅ Leitura concluída! Confira os alertas, o telefone e copie as observações para o SISREG. · ${tagProv}`;
+            statusEl.textContent = `✅ Leitura concluída! Confira os alertas, o telefone e copie as observações para o SISREG. · ${tagProv}${tagIaMap}`;
           }
         }
         renderEstadoFormularioCopiloto();
-        rebuscarProcedimentosCopiloto();
+        if (sugestoesSrv.length > 0) {
+          renderSugestoesCopiloto();
+          atualizarValidacoesAoVivoCopiloto();
+          atualizarResumoBarraManoPrevia();
+        } else {
+          rebuscarProcedimentosCopiloto();
+        }
       } else {
         exibirStatusErroOcrComRetry(
           statusEl,
@@ -2872,54 +3039,115 @@
     await garantirCatalogoSisregCarregado();
     const d = _copilotoState.dados;
     const idade = calcularIdadeFront(d.paciente_dn);
-    const rotulosGenericos = new Set([
-      'exame laboratorial',
-      'exames laboratoriais',
-      'exames de laboratorio',
-      'patologia clinica',
-      'exames de sangue',
-      'exames de imagem',
-      'exame',
-      'exames'
-    ]);
     const termos = [];
+    const vistos = new Set();
     const addTermo = (t) => {
       const limpo = String(t || '').trim();
       if (!limpo) return;
-      if (!termos.some(x => normSisregFront(x) === normSisregFront(limpo))) {
-        termos.push(limpo);
+      for (const exp of expandirAbreviacoesFront(limpo)) {
+        const k = normSisregFront(exp);
+        if (k && !vistos.has(k)) {
+          vistos.add(k);
+          termos.push(exp);
+        }
       }
     };
     const listaProcs = dividirTermosExamesFront(d.procedimentos_pedidos || []);
     const listaEsp = dividirTermosExamesFront(d.especialidade_ou_exame || '');
-    const temEspecificos = listaProcs.some(p => !rotulosGenericos.has(normSisregFront(p)));
+    const temEspecificos = listaProcs.some(p => !ehRotuloGenericoFront(p));
     if (temEspecificos) {
       listaProcs.forEach(p => {
-        if (!rotulosGenericos.has(normSisregFront(p))) addTermo(p);
+        if (!ehRotuloGenericoFront(p)) addTermo(p);
       });
       listaEsp.forEach(p => {
-        if (!rotulosGenericos.has(normSisregFront(p))) addTermo(p);
+        if (!ehRotuloGenericoFront(p)) addTermo(p);
       });
     } else {
-      listaEsp.forEach(addTermo);
-      listaProcs.forEach(addTermo);
+      listaEsp.filter(p => !ehRotuloGenericoFront(p)).forEach(addTermo);
+      listaProcs.filter(p => !ehRotuloGenericoFront(p)).forEach(addTermo);
     }
 
-    _copilotoState.sugestoes = termos.map(termo => {
+    const tipoFiltro = ehContextoPedidoExameFront(termos, d.especialidade_ou_exame || '') ? 'Exame' : null;
+    const chavesUnicas = new Set();
+    const sugs = [];
+    for (const termo of termos) {
       const resultados = buscarProcedimentosFront(termo, {
+        tipo: ehTermoConsultaExplicitoFront(termo) ? null : tipoFiltro,
         idade,
         tipoVaga: d.tipo_vaga || null,
         limite: 5
       });
-      return {
+      const selIdx = temVencedorClaroCatalogoFront(termo, resultados) ? 0 : null;
+      if (selIdx === 0 && resultados[0]) {
+        const ch = chaveUnicaProcedimentoFront(resultados[0]);
+        if (chavesUnicas.has(ch)) continue;
+        chavesUnicas.add(ch);
+      }
+      sugs.push({
         termo,
         resultados,
-        selecionadoIdx: temVencedorClaroCatalogoFront(termo, resultados) ? 0 : null
-      };
-    });
+        selecionadoIdx: selIdx,
+        origem: selIdx === 0 ? 'catalogo' : 'nao_encontrado'
+      });
+    }
+    _copilotoState.sugestoes = sugs;
     renderSugestoesCopiloto();
     atualizarValidacoesAoVivoCopiloto();
     atualizarResumoBarraManoPrevia();
+  }
+
+  async function mapearExamesComIaCopiloto() {
+    const btn = document.getElementById('sisreg-btn-mapear-ia');
+    const d = _copilotoState.dados || {};
+    const termos = [];
+    const listaProcs = dividirTermosExamesFront(d.procedimentos_pedidos || []);
+    const espVal = String(document.getElementById('sr-especialidade')?.value || d.especialidade_ou_exame || '').trim();
+    if (listaProcs.length > 0) termos.push(...listaProcs);
+    else if (espVal) termos.push(...dividirTermosExamesFront(espVal));
+    if (termos.length === 0) {
+      if (typeof showToast === 'function') showToast('Informe ao menos um exame ou leia a ficha antes de mapear com IA.', true);
+      return;
+    }
+    const origTxt = btn ? btn.textContent : '✨ Mapear exames c/ IA';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '⏳ Mapeando...';
+    }
+    try {
+      const idade = calcularIdadeFront(d.paciente_dn);
+      const { data } = await fetchJsonSisregComTimeout(`${getApiUrlBase()}/sisreg/mapear-exames-ia`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          termos,
+          especialidade: espVal,
+          idade,
+          tipo_vaga: d.tipo_vaga || null
+        })
+      }, 18000);
+      if (!data?.ok) {
+        throw new Error(data?.error || 'Não foi possível mapear os exames com IA.');
+      }
+      _copilotoState.sugestoes = Array.isArray(data.sugestoes_procedimentos) ? data.sugestoes_procedimentos : [];
+      renderSugestoesCopiloto();
+      atualizarValidacoesAoVivoCopiloto();
+      atualizarResumoBarraManoPrevia();
+      const naoEnc = Array.isArray(data.nao_encontrados) ? data.nao_encontrados.length : 0;
+      const provTxt = data.ia_usada && data.ia_provider ? ` (${data.ia_provider})` : '';
+      if (typeof showToast === 'function') {
+        showToast(
+          `✨ ${Number(data.total_resolvidos || 0)} exame(s) mapeado(s)${provTxt}${naoEnc > 0 ? ` · ${naoEnc} sem equivalente na tabela` : ''}`,
+          naoEnc > 0
+        );
+      }
+    } catch (err) {
+      if (typeof showToast === 'function') showToast(`⚠️ ${err?.message || 'Erro ao mapear exames.'}`, true);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = origTxt;
+      }
+    }
   }
 
   function renderSugestoesCopiloto() {
@@ -2968,9 +3196,12 @@
         </div>
       `;
       }).join('');
+      const badgeIa = grupo.origem === 'ia'
+        ? ` <span style="display:inline-block;padding:1px 6px;border-radius:999px;background:#ede9fe;color:#5b21b6;border:1px solid #c4b5fd;font-size:10px;font-weight:800;">✨ IA</span>`
+        : '';
       return `
         <div style="margin-bottom:8px;">
-          <div style="font-size:11px;font-weight:800;color:#475569;margin-bottom:4px;">Pedido identificado: <b style="color:#0f172a;">${escSisreg(grupo.termo)}</b></div>
+          <div style="font-size:11px;font-weight:800;color:#475569;margin-bottom:4px;">Pedido identificado: <b style="color:#0f172a;">${escSisreg(grupo.termo)}</b>${badgeIa}</div>
           ${itensHtml}
         </div>
       `;
@@ -5406,4 +5637,5 @@
   window.enviarPreviaParaExtensaoMano = enviarPreviaParaExtensaoMano;
   window.abrirPreviaNoManoAdmin = abrirPreviaNoManoAdmin;
   window.selecionarSugestaoPreviaParaMano = selecionarSugestaoPreviaParaMano;
+  window.mapearExamesComIaCopiloto = mapearExamesComIaCopiloto;
 })();

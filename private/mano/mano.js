@@ -827,6 +827,56 @@
 
     el('f-procedimento_nome')?.addEventListener('input', atualizarContadorExames);
 
+    el('btn-mapear-exames-ia-mano')?.addEventListener('click', async () => {
+      const tx = el('f-procedimento_nome');
+      const bruto = String(tx?.value || '').trim();
+      if (!bruto) {
+        definirFeedback('Digite ou cole os exames antes de resolver os códigos com IA.', true);
+        return;
+      }
+      const btn = el('btn-mapear-exames-ia-mano');
+      const origTxt = btn ? btn.textContent : '✨ Resolver códigos c/ IA';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '⏳ Resolvendo...';
+      }
+      definirFeedback('✨ Interpretando exames e buscando códigos oficiais SISREG (sem dados do paciente)...');
+      try {
+        const res = await apiJson('/api/admin/mano/mapear-exames-ia', {
+          method: 'POST',
+          body: JSON.stringify({
+            procedimento_nome: bruto,
+            pa: String(el('f-pa')?.value || '').trim()
+          })
+        });
+        if (tx && res.procedimento_nome) {
+          tx.value = res.procedimento_nome;
+        }
+        const fPa = el('f-pa');
+        if (fPa && res.pa_sugerido) {
+          const paAtualNorm = String(fPa.value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+          if (!paAtualNorm || ['exame', 'exames', 'consulta', 'consultas', 'ultrassonografia', 'usg', 'laboratorio'].includes(paAtualNorm)) {
+            fPa.value = res.pa_sugerido;
+          }
+        }
+        atualizarContadorExames();
+        const naoEnc = Array.isArray(res.nao_encontrados) ? res.nao_encontrados : [];
+        const infoProv = res.ia_usada && res.ia_provider ? ` (IA: ${res.ia_provider})` : '';
+        const avisoNao = naoEnc.length > 0 ? ` · Não encontrado na tabela local: ${naoEnc.join('; ')}` : '';
+        definirFeedback(
+          `✅ ${Number(res.total_resolvidos || 0)} exame(s) mapeado(s) com código SISREG${infoProv}${avisoNao}`,
+          naoEnc.length > 0
+        );
+      } catch (err) {
+        definirFeedback(`⚠️ ${err.message || 'Não foi possível resolver os exames agora.'}`, true);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = origTxt;
+        }
+      }
+    });
+
     el('btn-ler-ia-mano')?.addEventListener('click', async () => {
       if (!_selecionado || _lendoIa) return;
       const btnIa = el('btn-ler-ia-mano');
@@ -968,7 +1018,7 @@
         nu_cns: campos.nu_cns || campos.cpf || ''
       });
       if (respExt && respExt.ok) {
-        atualizarSeloExtensao(true, respExt.version || _extVersao || '1.6.0', true);
+        atualizarSeloExtensao(true, respExt.version || _extVersao || '1.6.1', true);
         const temDoc = Boolean(String(campos.nu_cns || '').replace(/\D/g, '') || String(campos.cpf || '').replace(/\D/g, ''));
         if (temDoc) {
           definirFeedback('✅ Dados enviados para a memória da Extensão! Vá na aba do SISREG III e use o painel flutuante.');

@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão Mano SISREG III v1.6.0 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e trava estrita na última fase', () => {
+test('Extensão Mano SISREG III v1.6.1 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e trava estrita na última fase', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.6.0');
+  assert.equal(manifest.version, '1.6.1');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.background?.service_worker, 'background.js');
 
@@ -720,10 +720,10 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(okRes.attrs['data-mano-ext-version'], '1.6.0');
+  assert.equal(okRes.attrs['data-mano-ext-version'], '1.6.1');
   assert.equal(okRes.posted.length, 1);
   assert.equal(okRes.posted[0].msg.type, 'MANO_EXT_READY');
-  assert.equal(okRes.posted[0].msg.version, '1.6.0');
+  assert.equal(okRes.posted[0].msg.version, '1.6.1');
 
   // 1b) Também conecta na raiz '/' (Prévia Regulação) no domínio oficial
   const raizRes = await executarBridge({
@@ -738,7 +738,7 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.6.0');
+  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.6.1');
   assert.equal(raizRes.posted.length, 1);
   assert.equal(raizRes.posted[0].msg.type, 'MANO_EXT_READY');
   assert.equal(raizRes.posted[0].msg.temDados, true);
@@ -2022,4 +2022,101 @@ test('content.js (v1.6.0): painel flutuante no Passo 2 atualiza #mano-float-exam
     procedimento_nome: 'CREATININA (CN) (0202010317)\nUREIA (UREA) (0202010694)'
   });
   assert.equal(ex.value, 'CREATININA (CN) (0202010317)\nUREIA (UREA) (0202010694)');
+});
+
+test('content.js (v1.6.1): Passo 2 deduplica checkboxes já marcados, ignora cabeçalho genérico e expande abreviações diretas', () => {
+  const code = fs.readFileSync(path.join(EXT_DIR, 'content.js'), 'utf8');
+  function makeCb(name, texto, codSisreg) {
+    const cb = {
+      tagName: 'INPUT',
+      checked: false,
+      disabled: false,
+      readOnly: false,
+      style: {},
+      labels: [{ textContent: `${texto} ${codSisreg}`, querySelectorAll: () => [] }],
+      getAttribute(k) {
+        if (k === 'name') return name;
+        if (k === 'type') return 'checkbox';
+        return null;
+      },
+      dispatchEvent() {},
+      scrollIntoView() {}
+    };
+    const ownTd = {
+      nodeType: 1,
+      tagName: 'TD',
+      textContent: `${texto} ${codSisreg}`,
+      nextElementSibling: null,
+      querySelectorAll: sel => (sel && sel.includes('checkbox') ? [cb] : [])
+    };
+    cb.closest = sel => (sel && sel.includes('td') ? ownTd : null);
+    return cb;
+  }
+
+  const cbs = [
+    makeCb('pa1', 'VITAMINA B12 (B12)', '0202010708'),
+    makeCb('pa2', 'TGO', '0202010643'),
+    makeCb('pa3', 'TGP', '0202010651'),
+    makeCb('pa4', 'DOSAGEM DE FOLATO (FOL)', '0202010406'),
+    makeCb('pa5', 'HEMOGRAMA COMPLETO (HGCOM)', '0202020380'),
+    makeCb('pa6', 'CULTURA PARA IDENTIFICACAO DE BACTERIAS (URINA)', '0202080080'),
+    makeCb('pa7', 'ANTIPEROXIDASE /ANTI TPO (ATPO)', '0202030555'),
+    makeCb('pa8', 'RUBEOLA , ANTICORPOS IGG (RUBG)', '0202030814')
+  ];
+  const cidHid = { tagName: 'INPUT', getAttribute: k => (k === 'type' ? 'hidden' : 'cid10') };
+  const countEl = { tagName: 'INPUT', value: '0', style: {}, getAttribute: () => 'count', dispatchEvent() {} };
+  const doc = {
+    body: null,
+    querySelector(sel) {
+      if (sel === 'input[name="cid10"]') return cidHid;
+      if (sel === 'input[name="count"]') return countEl;
+      if (sel === 'input[type="checkbox"][name^="pa"]') return cbs[0];
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel === 'input[type="checkbox"][name^="pa"]') return cbs;
+      return [];
+    }
+  };
+  const win = {
+    location: { host: 'sisregiii.saude.gov.br', pathname: '/cgi-bin/marcar' },
+    name: 'f_principal',
+    get top() { return {}; }
+  };
+  const ctx = vm.createContext({
+    window: win,
+    document: doc,
+    Event: class Event { constructor(t) { this.type = t; } },
+    chrome: undefined,
+    console,
+    setTimeout,
+    clearTimeout,
+    Array, Object, String, Number, Boolean, RegExp, Set, Math, Date, parseInt, isNaN
+  });
+  vm.runInContext(code, ctx, { filename: 'content.js' });
+
+  const res = win.__manoPreencherTelaSisreg({
+    procedimento_nome: [
+      'Exames laboratoriais diversos',
+      'VITAMINA B12',
+      'VITAMINA B12 (0202010708)',
+      'TGO',
+      'AST',
+      'TGP',
+      'ALT',
+      'Ac. Fol.',
+      'Hemog.',
+      'Urocul',
+      'Atpo',
+      'Rubeolag'
+    ].join('\n')
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(cbs.every(c => c.checked), true);
+  assert.equal(res.preenchidos.filter(p => /VITAMINA B12/i.test(p)).length, 1);
+  assert.equal(res.preenchidos.filter(p => /\bTGO\b/i.test(p)).length, 1);
+  assert.equal(res.preenchidos.filter(p => /\bTGP\b/i.test(p)).length, 1);
+  assert.equal(res.avisos.some(a => /diversos/i.test(a)), false);
+  assert.equal(res.avisos.length, 0);
 });

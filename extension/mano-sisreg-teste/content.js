@@ -1,11 +1,11 @@
-// Content script do Mano SISREG III (v1.6.0)
+// Content script do Mano SISREG III (v1.6.1)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.6.0';
+  const MANO_EXT_VERSION = '1.6.1';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -851,6 +851,16 @@
       .replace(/\btsh\b/g, 'hormonio tireoestimulante')
       .replace(/\bt4\s+livre\b|\bt4l\b/g, 'tiroxina livre')
       .replace(/\bglicemia\b/g, 'glicose')
+      .replace(/\bhemog(?:r(?:ama)?)?\b|\bhmg\b/g, 'hemograma completo')
+      .replace(/\bcreat(?:in(?:ina)?)?\b/g, 'creatinina')
+      .replace(/\bac\s+urico\b/g, 'acido urico')
+      .replace(/\bac\s+fol(?:ico)?\b|\bacido\s+folico\b/g, 'dosagem de folato')
+      .replace(/\bbilir\s+t\s*(?:\+)?\s*f\b|\bbilirrubina\s+t\s*(?:\+)?\s*f\b/g, 'bilirrubina total e fracoes')
+      .replace(/\bprot\s+t\s*(?:\+)?\s*f\b|\bproteina(?:s)?\s+t\s*(?:\+)?\s*f\b/g, 'proteinas totais e fracoes')
+      .replace(/\burocul(?:tura)?\b|\buroc\b|\bcultura\s+de\s+urina\b/g, 'cultura para identificacao de bacterias urina')
+      .replace(/\batpo\b|\banti\s+tpo\b/g, 'antiperoxidase anti tpo')
+      .replace(/\brubeolag\b|\brubeola\s+g\b|\brubg\b/g, 'rubeola anticorpos igg')
+      .replace(/\brubeolam\b|\brubeola\s+m\b|\brubm\b/g, 'rubeola anticorpos igm')
       .replace(/\bpsa\b/g, 'antigeno prostatico especifico')
       .replace(/\bvdrl\b/g, 'teste nao treponemico')
       .replace(/\bbeta\s*hcg\b|\bbhcg\b/g, 'gonadotrofina corionica')
@@ -867,7 +877,9 @@
   const SIGLAS_LAB_CURTAS_IGNORAR_EXCLUIDAS = new Set([
     'doppler', 'direito', 'direita', 'esquerdo', 'esquerda', 'bilateral',
     'parede', 'total', 'superior', 'inferior', 'rins', 'bexiga', 'ldl', 'hdl',
-    'vldl', 'livre', 'igg', 'igm', 'ige', 'iga', 'anti', 'com', 'sem', 'pelve'
+    'vldl', 'livre', 'igg', 'igm', 'ige', 'iga', 'anti', 'com', 'sem', 'pelve',
+    'urina', 'boca', 'ferida', 'fezes', 'sangue', 'soro', 'jejum', 'saliva',
+    'pele', 'unha', 'liquor'
   ]);
 
   function temCodigoSisreg10(txt) {
@@ -1454,7 +1466,23 @@
         };
       }
 
-      const solicitados = dividirItensProcedimentosSolicitados(bruto);
+      const solicitadosRaw = dividirItensProcedimentosSolicitados(bruto);
+      const ehCabecalhoGenerico = txt => {
+        const n = normTexto(txt).replace(/[.,;:!?()[\]]+/g, ' ').replace(/\s+/g, ' ').trim();
+        return !n || /^exames?\s+laboratoriais?(?:\s+diversos|\s+de\s+rotina|\s+gerais)?$/.test(n) ||
+          n === 'exames de laboratorio' || n === 'exames de sangue' || n === 'solicitacao de exames' ||
+          n === 'pedido de exames' || n === 'exame' || n === 'exames' || n === 'patologia clinica';
+      };
+      const temEspecificosSol = solicitadosRaw.some(s => !ehCabecalhoGenerico(s));
+      const solicitados = [];
+      const itensVistos = [];
+      for (const sRaw of solicitadosRaw) {
+        if (temEspecificosSol && ehCabecalhoGenerico(sRaw)) continue;
+        const chaveS = normTexto(sRaw).replace(/\s+/g, ' ').trim();
+        if (!chaveS || itensVistos.indexOf(chaveS) !== -1) continue;
+        itensVistos.push(chaveS);
+        solicitados.push(sRaw);
+      }
 
       const todosCb = Array.from(document.querySelectorAll('input[type="checkbox"][name^="pa"]'));
       const itensCb = todosCb
@@ -1475,6 +1503,7 @@
       const maxCount = Number.isFinite(maxCountRaw) && maxCountRaw > 0 ? maxCountRaw : null;
       let totalMarcados = todosCb.filter(cb => Boolean(cb && cb.checked)).length;
       let primeiroMarcado = null;
+      const cbProcessados = [];
 
       for (const item of solicitados) {
         if (maxCount !== null && totalMarcados >= maxCount) {
@@ -1491,6 +1520,10 @@
           continue;
         }
         const cb = match.cb;
+        if (cbProcessados.indexOf(cb) !== -1) {
+          continue;
+        }
+        cbProcessados.push(cb);
         if (!cb.checked) {
           cb.checked = true;
           if (typeof Event === 'function') {
