@@ -1,11 +1,11 @@
-// Content script do Mano SISREG III (v1.5.2)
+// Content script do Mano SISREG III (v1.5.3)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.5.2';
+  const MANO_EXT_VERSION = '1.5.3';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -2045,7 +2045,8 @@
         posLeft: null,
         posTop: null,
         payload: null,
-        ultimoDocAutoKey: ''
+        ultimoDocAutoKey: '',
+        ultimoExamesAutoKey: ''
       };
     }
     return window.__manoFloatUiState;
@@ -2113,7 +2114,7 @@
       hdrName.textContent = 'Mano SISREG';
       const hdrBadge = document.createElement('span');
       hdrBadge.className = 'mf-hdr-badge';
-      hdrBadge.textContent = 'v1.5.2';
+      hdrBadge.textContent = 'v1.5.3';
       hdrTitle.appendChild(hdrIco);
       hdrTitle.appendChild(hdrName);
       hdrTitle.appendChild(hdrBadge);
@@ -2587,8 +2588,12 @@
     const ehPasso2 = telaAtual === 'marcar_procedimentos';
     if (examesNode) {
       examesNode.hidden = !ehPasso2;
-      if (ehPasso2 && !String(examesNode.value || '').trim() && p && p.procedimento_nome) {
-        examesNode.value = p.procedimento_nome;
+      if (ehPasso2) {
+        const chaveExames = p ? `${p.patient_id || ''}|${p.enviado_em || ''}|${p.procedimento_nome || ''}` : '__vazio__';
+        if (st.ultimoExamesAutoKey !== chaveExames) {
+          st.ultimoExamesAutoKey = chaveExames;
+          examesNode.value = (p && p.procedimento_nome) || '';
+        }
       }
     }
 

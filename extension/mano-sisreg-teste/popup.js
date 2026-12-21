@@ -1,4 +1,4 @@
-// Popup do Mano SISREG III (v1.5.2)
+// Popup do Mano SISREG III (v1.5.3)
 // Lê o payload temporário em RAM (chrome.storage.session), detecta a tela atual
 // do SISREG III e preenche visivelmente apenas os campos da tela aberta.
 const SISREG_ORIGIN_PREFIX = 'https://sisregiii.saude.gov.br/';
@@ -23,6 +23,7 @@ let _tabIdAtual = null;
 let _payloadAtivo = null;
 let _telaPrincipal = null;
 let _statusBairroAtual = null;
+let _ultimoExamesPopupKey = '';
 
 function definirFeedback(texto, isErro = false) {
   const el = document.getElementById('feedback');
@@ -45,8 +46,13 @@ function atualizarBoxPasso2() {
   if (!box) return;
   const ehPasso2 = _telaPrincipal === 'marcar_procedimentos';
   box.hidden = !ehPasso2;
-  if (ehPasso2 && txt && !String(txt.value || '').trim() && _payloadAtivo?.procedimento_nome) {
-    txt.value = _payloadAtivo.procedimento_nome;
+  if (ehPasso2 && txt) {
+    const p = _payloadAtivo;
+    const chaveEx = p ? `${p.patient_id || ''}|${p.enviado_em || ''}|${p.procedimento_nome || ''}` : '__vazio__';
+    if (_ultimoExamesPopupKey !== chaveEx) {
+      _ultimoExamesPopupKey = chaveEx;
+      txt.value = (p && p.procedimento_nome) || '';
+    }
   }
 }
 
@@ -281,7 +287,7 @@ async function inspecionarTabSisreg() {
     _telaPrincipal = escolherTelaPrincipal(frames);
     _ultimoDiagnostico = {
       extensao: 'mano-sisreg',
-      versao: '1.5.2',
+      versao: '1.5.3',
       coletadoEm: new Date().toISOString(),
       telaPrincipal: _telaPrincipal,
       totalFrames: frames.length,

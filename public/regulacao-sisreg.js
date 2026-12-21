@@ -229,6 +229,8 @@
     psa: ['antigeneo prostatico', 'psa'],
     tsh: ['tireoestimulante', 'tsh'],
     hba1c: ['hemoglobina glicosilada', 'hbgl'],
+    glicose: ['glicemia de jejum', 'glicemia', 'glicose'],
+    glicemia: ['glicemia de jejum', 'glicemia'],
     eas: ['sumario de urina', 'eas'],
     iono: ['sodio', 'potassio', 'iono'],
     lipidograma: ['colesterol'],
@@ -674,6 +676,46 @@
     return 0;
   }
 
+  function ajustarScoreQualificadoresFront(baseQuery, nameRawNorm) {
+    const b = String(baseQuery || '').trim();
+    const n = String(nameRawNorm || '').trim();
+    if (!n) return 0;
+    let delta = 0;
+    const regrasPenalidade = [
+      [/\bdoppler\b/, 28],
+      [/\bclearance\b/, 28],
+      [/\bdesidrogenase\b|\bg6pd\b/, 55],
+      [/\bpos[\s-]*prandial\b|\bcurva\b|\btolerancia\b/, 22],
+      [/(?:^|\s)anti[\s-]/, 25],
+      [/\bparede\b/, 22],
+      [/\bcontraste\b/, 15]
+    ];
+    for (const [rx, pen] of regrasPenalidade) {
+      if (rx.test(n) && !rx.test(b)) delta -= pen;
+    }
+    const nomeSemParen = n.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+    const baseLimpa = b
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/\b(?:usg|us|ultrassom)\b/g, 'ultra-sonografia')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (baseLimpa) {
+      const nomeUni = nomeSemParen.replace(/ultra[\s-]*sonograf[ia]+/g, 'ultrassonografia');
+      const baseUni = baseLimpa.replace(/ultra[\s-]*sonograf[ia]+/g, 'ultrassonografia');
+      if (nomeSemParen === baseLimpa || nomeUni === baseUni) {
+        delta += 25;
+      } else if (
+        nomeSemParen.startsWith(`dosagem de ${baseLimpa}`) ||
+        nomeUni.startsWith(`ultrassonografia de ${baseUni}`) ||
+        nomeUni.startsWith(`ultrassonografia do ${baseUni}`) ||
+        nomeUni.startsWith(`ultrassonografia da ${baseUni}`)
+      ) {
+        delta += 18;
+      }
+    }
+    return delta;
+  }
+
   function buscarProcedimentosFront(query, opts = {}) {
     const lista = _sisregCatalogo?.procedimentos || [];
     const qStr = String(query || '').trim();
@@ -771,6 +813,7 @@
         score = 20;
       }
 
+      score += ajustarScoreQualificadoresFront(base, nameRawNorm);
       score += pontuarFaixaEtariaFront(nameRawNorm, hierNorm, idade);
 
       const isRetorno = /\bretorno\b/.test(nameRawNorm);
@@ -781,7 +824,7 @@
       resultados.push({ ...proc, score });
     }
 
-    resultados.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, 'pt-BR'));
+    resultados.sort((a, b) => b.score - a.score || a.name.length - b.name.length || a.name.localeCompare(b.name, 'pt-BR'));
     return resultados.slice(0, limite);
   }
 
@@ -1406,11 +1449,105 @@
     return { nomeprofsol: med, crm };
   }
 
+  function dividirTermosExamesFront(raw) {
+    if (Array.isArray(raw)) {
+      const out = [];
+      for (const item of raw) {
+        for (const sub of dividirTermosExamesFront(String(item || ''))) {
+          out.push(sub);
+        }
+      }
+      return out;
+    }
+    const s = String(raw || '').trim();
+    if (!s) return [];
+    const partes = [];
+    let atual = '';
+    let prof = 0;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === '(') {
+        prof++;
+        atual += ch;
+      } else if (ch === ')') {
+        prof = Math.max(0, prof - 1);
+        atual += ch;
+      } else if (prof === 0 && (ch === '\n' || ch === '\r' || ch === ';' || ch === ',')) {
+        const limpo = atual.trim();
+        if (limpo) partes.push(limpo);
+        atual = '';
+      } else {
+        atual += ch;
+      }
+    }
+    const fim = atual.trim();
+    if (fim) partes.push(fim);
+    return partes;
+  }
+
+  function temVencedorClaroCatalogoFront(termo, resultados) {
+    if (!Array.isArray(resultados) || resultados.length === 0) return false;
+    if (resultados.length === 1) return true;
+    const top = resultados[0];
+    const segundo = resultados[1];
+    const normSemParen = (v) => normSisregFront(String(v || '').replace(/\([^)]*\)/g, ' '));
+    const termoNorm = normSemParen(termo);
+    const topNorm = normSemParen(top?.name);
+    if (topNorm && termoNorm && topNorm === termoNorm) return true;
+    if ((Number(top?.score || 0) - Number(segundo?.score || 0)) >= 12) return true;
+
+    const codTop = String(top?.code || '').replace(/\D/g, '');
+    const codSeg = String(segundo?.code || '').replace(/\D/g, '');
+    const temConflito = (a, b) => {
+      const na = normSisregFront(a?.name || '');
+      const nb = normSisregFront(b?.name || '');
+      if (/\bdireit/.test(na) !== /\bdireit/.test(nb)) return true;
+      if (/\besquerd/.test(na) !== /\besquerd/.test(nb)) return true;
+      if (/\bparede\b/.test(na) !== /\bparede\b/.test(nb)) return true;
+      if (/\bdoppler\b/.test(na) !== /\bdoppler\b/.test(nb)) return true;
+      if (/\bsuperior\b/.test(na) !== /\bsuperior\b/.test(nb)) return true;
+      return false;
+    };
+    if (/^0\d{9}$/.test(codTop) && codTop === codSeg && !temConflito(top, segundo)) {
+      const conflitaOutro = resultados.slice(1).some(r => {
+        const cr = String(r?.code || '').replace(/\D/g, '');
+        const perto = (Number(top?.score || 0) - Number(r?.score || 0)) < 12;
+        return perto && (cr !== codTop || temConflito(top, r));
+      });
+      if (!conflitaOutro) return true;
+    }
+    return false;
+  }
+
   function resolverProcedimentosComCodigosPrevia(sugestoesRaw, procsRaw, espVal) {
-    const sugestoes = Array.isArray(sugestoesRaw) ? sugestoesRaw : [];
-    const procs = Array.isArray(procsRaw)
-      ? procsRaw.map(p => String(p || '').trim()).filter(Boolean)
-      : [];
+    let sugestoes = Array.isArray(sugestoesRaw) ? sugestoesRaw : [];
+    const procs = dividirTermosExamesFront(procsRaw);
+    const espLimpa = String(espVal || '').trim();
+    const rotulosGenericos = new Set([
+      'exame laboratorial',
+      'exames laboratoriais',
+      'exames de laboratorio',
+      'patologia clinica',
+      'exames de sangue',
+      'exames de imagem',
+      'exame',
+      'exames'
+    ]);
+
+    if (sugestoes.length === 0 && (_sisregCatalogo?.procedimentos || []).length > 0) {
+      const termosFallback = procs.length > 0 ? procs : dividirTermosExamesFront(espLimpa);
+      const idade = calcularIdadeFront(_copilotoState.dados?.paciente_dn);
+      const tipoVaga = _copilotoState.dados?.tipo_vaga || null;
+      sugestoes = termosFallback.map(termo => {
+        const res = buscarProcedimentosFront(termo, { idade, tipoVaga, limite: 5 });
+        return {
+          termo,
+          resultados: res,
+          selecionadoIdx: temVencedorClaroCatalogoFront(termo, res) ? 0 : null
+        };
+      });
+    }
+
     const lista = [];
     const vistos = new Set();
     const votosPa = new Map();
@@ -1430,29 +1567,37 @@
       votosPa.set(pa, (votosPa.get(pa) || 0) + 1);
     };
 
+    const temProcsEspecificos = sugestoes.some(g => g && !rotulosGenericos.has(normSisregFront(g.termo))) ||
+      procs.some(p => !rotulosGenericos.has(normSisregFront(p)));
+
     for (const grupo of sugestoes) {
       if (!grupo || typeof grupo !== 'object') continue;
+      if (grupo.selecionadoIdx === -1) continue;
       const termo = String(grupo.termo || '').trim();
+      if (temProcsEspecificos && rotulosGenericos.has(normSisregFront(termo)) && grupo.selecionadoIdx === undefined) {
+        continue;
+      }
       const resultados = Array.isArray(grupo.resultados) ? grupo.resultados : [];
-      const top = resultados[0] || null;
-      const segundo = resultados[1] || null;
-      const termoNorm = normSisregFront(termo);
-      const topNorm = top ? normSisregFront(top.name) : '';
-      const diffOk = top && (!segundo || (Number(top.score || 0) - Number(segundo.score || 0)) >= 12);
-      const matchExato = top && topNorm && termoNorm && topNorm === termoNorm;
+      if (Number.isInteger(grupo.selecionadoIdx) && grupo.selecionadoIdx >= 0 && resultados[grupo.selecionadoIdx]) {
+        const escolhido = resultados[grupo.selecionadoIdx];
+        const codEsc = String(escolhido.code || '').replace(/\D/g, '');
+        const linhaEsc = /^0\d{9}$/.test(codEsc) ? `${escolhido.name} (${codEsc})` : escolhido.name;
+        votarPa(escolhido.hierarchy);
+        addLinha(linhaEsc);
+        continue;
+      }
 
-      if (top && (resultados.length === 1 || diffOk || matchExato)) {
+      const top = resultados[0] || null;
+      if (top && temVencedorClaroCatalogoFront(termo, resultados)) {
         const codTop = String(top.code || '').replace(/\D/g, '');
         const linha = /^0\d{9}$/.test(codTop) ? `${top.name} (${codTop})` : top.name;
         votarPa(top.hierarchy);
         addLinha(linha);
-      } else if (termo) {
+      } else if (termo && !(temProcsEspecificos && rotulosGenericos.has(normSisregFront(termo)))) {
         addLinha(termo);
       }
     }
 
-    const espLimpa = String(espVal || '').trim();
-    const espNorm = normSisregFront(espLimpa);
     const jaTemTermo = (cand) => {
       const cn = normSisregFront(cand);
       if (!cn) return true;
@@ -1464,15 +1609,14 @@
     };
 
     for (const p of procs) {
+      if (temProcsEspecificos && rotulosGenericos.has(normSisregFront(p))) continue;
       if (!jaTemTermo(p)) addLinha(p);
     }
 
     if (lista.length === 0 && espLimpa) {
-      for (const parte of espLimpa.split(/\s*[;\n]+\s*/).map(s => s.trim()).filter(Boolean)) {
+      for (const parte of dividirTermosExamesFront(espLimpa)) {
         addLinha(parte);
       }
-    } else if (lista.length > 0 && espNorm && procs.length === 0 && sugestoes.length === 0) {
-      addLinha(espLimpa);
     }
 
     let paVal = '';
@@ -1495,7 +1639,8 @@
     const d = _copilotoState.dados || {};
     const valDom = (id, fallback) => {
       const el = document.getElementById(id);
-      return el ? String(el.value || '').trim() : String(fallback || '').trim();
+      const domVal = el ? String(el.value || '').trim() : '';
+      return domVal || String(fallback || '').trim();
     };
     const espVal = valDom('sr-especialidade', d.especialidade_ou_exame);
     const procs = Array.isArray(d.procedimentos_pedidos)
@@ -1552,6 +1697,25 @@
     };
   }
 
+  function atualizarResumoBarraManoPrevia() {
+    const elResumo = document.getElementById('sisreg-mano-resumo-envio');
+    if (!elResumo) return;
+    const payload = montarPayloadManoDaPrevia();
+    const docTxt = payload.nu_cns
+      ? `CNS ${payload.nu_cns}`
+      : (payload.cpf ? `CPF ${payload.cpf}` : '⚠️ Sem CPF/CNS');
+    const linhasEx = String(payload.procedimento_nome || '')
+      .split(/\r?\n/)
+      .map(s => s.trim())
+      .filter(Boolean);
+    const comCod = linhasEx.filter(l => /\b0\d{9}\b/.test(l)).length;
+    const exTxt = linhasEx.length > 0
+      ? `${linhasEx.length} exame(s)${comCod > 0 ? ` (${comCod} com código)` : ''}`
+      : 'Sem exames';
+    elResumo.textContent = `${docTxt} · ${exTxt}`;
+    elResumo.style.color = (payload.nu_cns || payload.cpf) ? '#1e3a8a' : '#b45309';
+  }
+
   function sincronizarBarraManoPrevia() {
     const permitido = isAdminManoPermitido();
     const existente = document.getElementById('sisreg-mano-admin-bar');
@@ -1559,7 +1723,10 @@
       if (existente) existente.remove();
       return;
     }
-    if (existente) return;
+    if (existente) {
+      atualizarResumoBarraManoPrevia();
+      return;
+    }
     const ancora = document.getElementById('sisreg-alertas-dinamicos');
     if (!ancora || !ancora.parentNode) return;
     const bar = document.createElement('div');
@@ -1567,13 +1734,17 @@
     bar.className = 'sisreg-box';
     bar.style.cssText = 'background:#eef2ff;border-color:#818cf8;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;';
     bar.innerHTML = `
-      <span style="font-size:12px;font-weight:800;color:#3730a3;">📋 Mano SISREG (Admin)</span>
+      <div style="display:flex;flex-direction:column;gap:2px;">
+        <span style="font-size:12px;font-weight:800;color:#3730a3;">📋 Mano SISREG (Admin)</span>
+        <span id="sisreg-mano-resumo-envio" style="font-size:11px;font-weight:700;color:#1e3a8a;"></span>
+      </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
         <button type="button" id="sisreg-btn-enviar-mano-ext" class="btn btn-primary btn-sm" style="background:#15803d;border-color:#15803d;" onclick="enviarPreviaParaExtensaoMano()">🚀 Enviar p/ Extensão SISREG</button>
         <button type="button" id="sisreg-btn-abrir-mano" class="btn btn-outline btn-sm" onclick="abrirPreviaNoManoAdmin()">📋 Abrir no Mano</button>
       </div>
     `;
     ancora.insertAdjacentElement('afterend', bar);
+    atualizarResumoBarraManoPrevia();
   }
 
   function enviarPreviaParaExtensaoMano() {
@@ -1597,6 +1768,11 @@
       }).catch(() => {});
     }
 
+    const payloadExt = {
+      ...payload,
+      nu_cns: payload.nu_cns || payload.cpf || ''
+    };
+
     const requestId = `previa_mano_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     let finalizado = false;
     const onResp = event => {
@@ -1610,17 +1786,21 @@
         const docResumo = payload.nu_cns
           ? `CNS ${payload.nu_cns}`
           : (payload.cpf ? `CPF ${payload.cpf}` : 'Sem CPF/CNS');
-        const qtdEx = String(payload.procedimento_nome || '')
+        const linhasEx = String(payload.procedimento_nome || '')
           .split(/\r?\n/)
           .map(s => s.trim())
-          .filter(Boolean).length;
+          .filter(Boolean);
+        const qtdCod = linhasEx.filter(l => /\b0\d{9}\b/.test(l)).length;
         const resumoEnviado = [
           payload.nome_paciente || 'Paciente',
           docResumo,
           payload.pa ? `PA: ${payload.pa}` : '',
-          qtdEx > 0 ? `${qtdEx} exame(s)` : ''
+          linhasEx.length > 0 ? `${linhasEx.length} exame(s)${qtdCod ? ` (${qtdCod} c/ cód.)` : ''}` : ''
         ].filter(Boolean).join(' · ');
-        if (typeof showToast === 'function') showToast(`🚀 Enviado para Extensão SISREG (${resumoEnviado})!`);
+        const avisoVer = (msg.version && msg.version !== '1.5.3')
+          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.5.3)`
+          : '';
+        if (typeof showToast === 'function') showToast(`🚀 Enviado para Extensão SISREG (${resumoEnviado})${avisoVer}!`);
       } else if (typeof showToast === 'function') {
         showToast(msg.error || '⚠️ Extensão Mano não respondeu. Recarregue a extensão em chrome://extensions.', true);
       }
@@ -1632,7 +1812,7 @@
     }, 2000);
     window.addEventListener('message', onResp);
     window.postMessage(
-      { source: 'MANO_PAGE', type: 'MANO_EXT_ENVIAR_PAYLOAD', requestId, payload },
+      { source: 'MANO_PAGE', type: 'MANO_EXT_ENVIAR_PAYLOAD', requestId, payload: payloadExt },
       window.location.origin
     );
   }
@@ -2163,6 +2343,7 @@
     renderVisualizadorCopiloto();
     atualizarPillPacienteVinculado();
     atualizarValidacoesAoVivoCopiloto();
+    atualizarResumoBarraManoPrevia();
   }
 
   function onCampoSisregAlterado(campo, valor) {
@@ -2186,6 +2367,7 @@
       rebuscarProcedimentosCopiloto();
     }
     atualizarValidacoesAoVivoCopiloto();
+    atualizarResumoBarraManoPrevia();
   }
 
   function onInputTelefoneSisreg(val) {
@@ -2669,25 +2851,66 @@
     });
   }
 
+  function selecionarSugestaoPreviaParaMano(gIdx, rIdx) {
+    const grupo = _copilotoState.sugestoes?.[gIdx];
+    if (!grupo || !Array.isArray(grupo.resultados) || !grupo.resultados[rIdx]) return;
+    grupo.selecionadoIdx = grupo.selecionadoIdx === rIdx ? -1 : rIdx;
+    renderSugestoesCopiloto();
+    atualizarResumoBarraManoPrevia();
+  }
+
   async function rebuscarProcedimentosCopiloto() {
     await garantirCatalogoSisregCarregado();
     const d = _copilotoState.dados;
     const idade = calcularIdadeFront(d.paciente_dn);
+    const rotulosGenericos = new Set([
+      'exame laboratorial',
+      'exames laboratoriais',
+      'exames de laboratorio',
+      'patologia clinica',
+      'exames de sangue',
+      'exames de imagem',
+      'exame',
+      'exames'
+    ]);
     const termos = [];
-    if (d.especialidade_ou_exame && d.especialidade_ou_exame.trim()) termos.push(d.especialidade_ou_exame.trim());
-    (d.procedimentos_pedidos || []).forEach(p => {
-      if (p && !termos.some(t => normSisregFront(t) === normSisregFront(p))) termos.push(p);
-    });
-    _copilotoState.sugestoes = termos.map(termo => ({
-      termo,
-      resultados: buscarProcedimentosFront(termo, {
+    const addTermo = (t) => {
+      const limpo = String(t || '').trim();
+      if (!limpo) return;
+      if (!termos.some(x => normSisregFront(x) === normSisregFront(limpo))) {
+        termos.push(limpo);
+      }
+    };
+    const listaProcs = dividirTermosExamesFront(d.procedimentos_pedidos || []);
+    const listaEsp = dividirTermosExamesFront(d.especialidade_ou_exame || '');
+    const temEspecificos = listaProcs.some(p => !rotulosGenericos.has(normSisregFront(p)));
+    if (temEspecificos) {
+      listaProcs.forEach(p => {
+        if (!rotulosGenericos.has(normSisregFront(p))) addTermo(p);
+      });
+      listaEsp.forEach(p => {
+        if (!rotulosGenericos.has(normSisregFront(p))) addTermo(p);
+      });
+    } else {
+      listaEsp.forEach(addTermo);
+      listaProcs.forEach(addTermo);
+    }
+
+    _copilotoState.sugestoes = termos.map(termo => {
+      const resultados = buscarProcedimentosFront(termo, {
         idade,
         tipoVaga: d.tipo_vaga || null,
         limite: 5
-      })
-    }));
+      });
+      return {
+        termo,
+        resultados,
+        selecionadoIdx: temVencedorClaroCatalogoFront(termo, resultados) ? 0 : null
+      };
+    });
     renderSugestoesCopiloto();
     atualizarValidacoesAoVivoCopiloto();
+    atualizarResumoBarraManoPrevia();
   }
 
   function renderSugestoesCopiloto() {
@@ -2699,7 +2922,8 @@
       return;
     }
 
-    box.innerHTML = sugs.map(grupo => {
+    const showBtnMano = isAdminManoPermitido();
+    box.innerHTML = sugs.map((grupo, gIdx) => {
       const lista = grupo.resultados || [];
       if (lista.length === 0) {
         return `
@@ -2712,7 +2936,12 @@
           </div>
         `;
       }
-      const itensHtml = lista.slice(0, 4).map((p, idx) => `
+      const itensHtml = lista.slice(0, 4).map((p, idx) => {
+        const selecionado = grupo.selecionadoIdx === idx;
+        const btnMano = showBtnMano
+          ? `<button type="button" class="btn btn-sm" style="background:${selecionado ? '#15803d' : '#f1f5f9'};color:${selecionado ? '#fff' : '#0f172a'};border:1px solid ${selecionado ? '#15803d' : '#cbd5e1'};font-weight:800;" onclick="selecionarSugestaoPreviaParaMano(${gIdx}, ${idx})">${selecionado ? '✅ No envio SISREG' : '➕ Enviar este'}</button>`
+          : '';
+        return `
         <div class="sisreg-match-item ${idx === 0 ? 'top' : ''}">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
             <div>
@@ -2720,14 +2949,16 @@
               <span class="sisreg-type-tag ${normSisregFront(p.type)}">${escSisreg(p.type)}</span>
               <strong style="font-size:12.5px;color:#0f172a;">${escSisreg(p.name)}</strong>
             </div>
-            <div style="display:flex;gap:4px;">
+            <div style="display:flex;gap:4px;flex-wrap:wrap;">
+              ${btnMano}
               <button type="button" class="btn btn-primary btn-sm" onclick="copiarProcedimentoByInfo('${encodeURIComponent(p.code || '')}','Cód. Procedimento')">📋 Cód.</button>
               <button type="button" class="btn btn-outline btn-sm" onclick="copiarProcedimentoByInfo('${encodeURIComponent(p.name || '')}','Nome do Procedimento')">📋 Nome</button>
             </div>
           </div>
           <div class="sisreg-hier-path">📍 Onde achar no SISREG: <strong>${escSisreg(p.hierarchy || 'Grupo principal')}</strong></div>
         </div>
-      `).join('');
+      `;
+      }).join('');
       return `
         <div style="margin-bottom:8px;">
           <div style="font-size:11px;font-weight:800;color:#475569;margin-bottom:4px;">Pedido identificado: <b style="color:#0f172a;">${escSisreg(grupo.termo)}</b></div>
@@ -5165,4 +5396,5 @@
   window.montarPayloadManoDaPrevia = montarPayloadManoDaPrevia;
   window.enviarPreviaParaExtensaoMano = enviarPreviaParaExtensaoMano;
   window.abrirPreviaNoManoAdmin = abrirPreviaNoManoAdmin;
+  window.selecionarSugestaoPreviaParaMano = selecionarSugestaoPreviaParaMano;
 })();

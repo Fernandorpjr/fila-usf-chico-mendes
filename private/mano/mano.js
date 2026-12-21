@@ -906,7 +906,8 @@
         if (_extensaoConectada) {
           const respExt = await enviarMensagemExtensao('MANO_EXT_ENVIAR_PAYLOAD', {
             patient_id: _selecionado.patient_id,
-            ...campos
+            ...campos,
+            nu_cns: campos.nu_cns || campos.cpf || ''
           }, 1200);
           if (respExt && respExt.ok) {
             atualizarSeloExtensao(true, respExt.version || _extVersao || '1.0.7', true);
@@ -963,10 +964,11 @@
 
       const respExt = await enviarMensagemExtensao('MANO_EXT_ENVIAR_PAYLOAD', {
         patient_id: _selecionado.patient_id,
-        ...campos
+        ...campos,
+        nu_cns: campos.nu_cns || campos.cpf || ''
       });
       if (respExt && respExt.ok) {
-        atualizarSeloExtensao(true, respExt.version || _extVersao || '1.5.2', true);
+        atualizarSeloExtensao(true, respExt.version || _extVersao || '1.5.3', true);
         const temDoc = Boolean(String(campos.nu_cns || '').replace(/\D/g, '') || String(campos.cpf || '').replace(/\D/g, ''));
         if (temDoc) {
           definirFeedback('✅ Dados enviados para a memória da Extensão! Vá na aba do SISREG III e use o painel flutuante.');

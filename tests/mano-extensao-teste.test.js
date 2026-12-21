@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão Mano SISREG III v1.5.2 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e trava estrita na última fase', () => {
+test('Extensão Mano SISREG III v1.5.3 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e trava estrita na última fase', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.5.2');
+  assert.equal(manifest.version, '1.5.3');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.background?.service_worker, 'background.js');
 
@@ -720,10 +720,10 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(okRes.attrs['data-mano-ext-version'], '1.5.2');
+  assert.equal(okRes.attrs['data-mano-ext-version'], '1.5.3');
   assert.equal(okRes.posted.length, 1);
   assert.equal(okRes.posted[0].msg.type, 'MANO_EXT_READY');
-  assert.equal(okRes.posted[0].msg.version, '1.5.2');
+  assert.equal(okRes.posted[0].msg.version, '1.5.3');
 
   // 1b) Também conecta na raiz '/' (Prévia Regulação) no domínio oficial
   const raizRes = await executarBridge({
@@ -738,7 +738,7 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.5.2');
+  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.5.3');
   assert.equal(raizRes.posted.length, 1);
   assert.equal(raizRes.posted[0].msg.type, 'MANO_EXT_READY');
   assert.equal(raizRes.posted[0].msg.temDados, true);
@@ -1848,4 +1848,79 @@ test('content.js (v1.5.2): painel flutuante na Etapa 1 (cadweb_busca) exibe camp
 
   btnFill.listeners.click();
   assert.equal(elCns.value, '12345678901');
+});
+
+test('content.js (v1.5.3): painel flutuante no Passo 2 atualiza #mano-float-exames ao trocar de paciente', () => {
+  const code = fs.readFileSync(path.join(EXT_DIR, 'content.js'), 'utf8');
+  const byId = new Map();
+  const makeNode = (tag) => ({
+    tagName: String(tag || '').toUpperCase(),
+    id: '',
+    className: '',
+    type: '',
+    value: '',
+    textContent: '',
+    hidden: false,
+    disabled: false,
+    style: {},
+    children: [],
+    listeners: {},
+    setAttribute(k, v) { this[k] = v; },
+    getAttribute(k) { return this[k] ?? null; },
+    addEventListener(ev, fn) { this.listeners[ev] = fn; },
+    dispatchEvent() {},
+    appendChild(ch) {
+      this.children.push(ch);
+      if (ch && ch.id) byId.set(ch.id, ch);
+      return ch;
+    },
+    remove() {}
+  });
+  const cidHid = makeNode('input');
+  cidHid.getAttribute = k => (k === 'type' ? 'hidden' : 'cid10');
+  const cbPa = makeNode('input');
+  cbPa.getAttribute = k => (k === 'type' ? 'checkbox' : 'pa1101');
+  const doc = {
+    body: makeNode('body'),
+    head: makeNode('head'),
+    createElement: makeNode,
+    getElementById: id => byId.get(id) || null,
+    querySelector: sel => {
+      if (sel === 'input[name="cid10"]') return cidHid;
+      if (sel === 'input[type="checkbox"][name^="pa"]') return cbPa;
+      return null;
+    },
+    querySelectorAll: () => [],
+    addEventListener() {}
+  };
+  const win = {
+    location: { host: 'sisregiii.saude.gov.br', pathname: '/cgi-bin/marcar' },
+    name: 'f_principal',
+    get top() { return {}; }
+  };
+  const ctx = vm.createContext({
+    window: win,
+    document: doc,
+    Set, Array, Boolean, String, Number, Object, Math, RegExp, parseInt,
+    Event: class FakeEvent { constructor(t) { this.type = t; } },
+    chrome: undefined
+  });
+  vm.runInContext(code, ctx);
+
+  win.__manoMontarPainelFlutuante({
+    patient_id: 1,
+    enviado_em: 100,
+    nome_paciente: 'PACIENTE UM',
+    procedimento_nome: 'HEMOGRAMA COMPLETO (HGCOM) (0202020380)'
+  });
+  const ex = byId.get('mano-float-exames');
+  assert.equal(ex.value, 'HEMOGRAMA COMPLETO (HGCOM) (0202020380)');
+
+  win.__manoMontarPainelFlutuante({
+    patient_id: 2,
+    enviado_em: 200,
+    nome_paciente: 'PACIENTE DOIS',
+    procedimento_nome: 'CREATININA (CN) (0202010317)\nUREIA (UREA) (0202010694)'
+  });
+  assert.equal(ex.value, 'CREATININA (CN) (0202010317)\nUREIA (UREA) (0202010694)');
 });

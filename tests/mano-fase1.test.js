@@ -1018,4 +1018,35 @@ test('Mano v1.5.2: enriquecimento de múltiplos exames com código SISREG, promp
   assert.equal(regJs.includes('function resolverProcedimentosComCodigosPrevia('), true);
   assert.equal(regJs.includes('procedimentos_sisreg: resolvido.lista'), true);
   assert.equal(regJs.includes('keepalive: true'), true);
+  assert.equal(regJs.includes('function selecionarSugestaoPreviaParaMano('), true);
+  assert.equal(regJs.includes('sisreg-mano-resumo-envio'), true);
+  assert.equal(regJs.includes('nu_cns: payload.nu_cns || payload.cpf ||'), true);
+});
+
+test('Mano v1.5.3: ranking e desambiguação no catálogo real (777 procedimentos) resolvem exames comuns com código SISREG sem erro clínico', async () => {
+  const { carregarCatalogoSisregAtivo } = require('../lib/sisreg');
+  const cat = await carregarCatalogoSisregAtivo(null);
+  const lista = cat.procedimentos || [];
+  assert.ok(lista.length > 500);
+
+  const casos = [
+    ['Hemograma', '0202020380'],
+    ['Glicose', '0202010473'],
+    ['Glicemia em jejum', '0202010473'],
+    ['Creatinina', '0202010317'],
+    ['Ureia', '0202010694'],
+    ['Colesterol total', '0202010295'],
+    ['Triglicerideos', '0202010678'],
+    ['USG abdomen total', '0205020046'],
+    ['Ultrassonografia de parede abdominal', '0205020046']
+  ];
+  for (const [termo, codEsperado] of casos) {
+    const enr = enriquecerProcedimentosComCatalogo(lista, [termo]);
+    assert.equal(enr.total_resolvidos, 1, `Esperado resolver "${termo}", obteve: ${enr.procedimento_nome}`);
+    assert.ok(enr.procedimento_nome.includes(`(${codEsperado})`), `Esperado código ${codEsperado} para "${termo}", obteve: ${enr.procedimento_nome}`);
+    if (termo === 'Glicose') assert.equal(/G6PD|DESIDROGENASE/i.test(enr.procedimento_nome), false);
+    if (termo === 'Creatinina' || termo === 'Ureia') assert.equal(/CLEARANCE/i.test(enr.procedimento_nome), false);
+    if (termo === 'USG abdomen total') assert.equal(/DOPPLER|PAREDE/i.test(enr.procedimento_nome), false);
+    if (termo === 'Ultrassonografia de parede abdominal') assert.equal(/PAREDE ABDOMINAL/i.test(enr.procedimento_nome), true);
+  }
 });
