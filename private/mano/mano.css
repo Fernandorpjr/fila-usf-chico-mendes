@@ -491,8 +491,16 @@ body {
   align-items: end;
 }
 
+.grid-nome-dn {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(132px, 0.85fr);
+  gap: 12px;
+  align-items: end;
+}
+
 @media (max-width: 640px) {
-  .grid-2 {
+  .grid-2,
+  .grid-nome-dn {
     grid-template-columns: 1fr;
   }
 }

@@ -207,8 +207,21 @@
       if (_filtroStatus === 'concluido' && st !== 'concluido') return false;
       if (!termo) return true;
       const nome = String(item.fila_nome || item.paciente_nome_ocr || '').toLowerCase();
-      const cns = String(item.paciente_cns || item.campos_json?.nu_cns || '').toLowerCase();
-      return nome.includes(termo) || cns.includes(termo) || String(item.patient_id).includes(termo);
+      const docs = extrairDocumentosItemMano(item);
+      const docTexto = [
+        item.paciente_cns,
+        item.campos_json?.nu_cns,
+        item.fila_cartao_sus,
+        item.campos_json?.cpf,
+        item.dados_extras?.paciente_cpf,
+        item.fila_cpf,
+        docs.nu_cns,
+        docs.cpf
+      ].filter(Boolean).join(' ').toLowerCase();
+      const termoDigitos = termo.replace(/\D/g, '');
+      const docDigitos = docTexto.replace(/\D/g, '');
+      const bateDoc = docTexto.includes(termo) || (termoDigitos.length >= 3 && docDigitos.includes(termoDigitos));
+      return nome.includes(termo) || bateDoc || String(item.patient_id).includes(termo);
     });
     if (badge) badge.textContent = filtrados.length === _atendimentos.length ? String(_atendimentos.length) : `${filtrados.length}/${_atendimentos.length}`;
     box.innerHTML = '';
@@ -331,12 +344,53 @@
     return '';
   }
 
+  function extrairDocumentosItemMano(item) {
+    const campos = (item && item.campos_json) || {};
+    const ext = (item && item.dados_extras) || {};
+    let nu_cns = '';
+    let cpf = '';
+
+    const candidatosCns = [campos.nu_cns, item?.paciente_cns, item?.fila_cartao_sus];
+    const candidatosCpf = [campos.cpf, ext.paciente_cpf, item?.fila_cpf];
+
+    for (const raw of candidatosCns) {
+      const s = String(raw || '').trim();
+      if (!s) continue;
+      const dig = s.replace(/\D/g, '');
+      if (dig.length === 15 && !nu_cns) nu_cns = dig;
+      else if (dig.length === 11 && !cpf) cpf = dig;
+    }
+
+    for (const raw of candidatosCpf) {
+      const s = String(raw || '').trim();
+      if (!s) continue;
+      const dig = s.replace(/\D/g, '');
+      if (dig.length === 11 && !cpf) cpf = dig;
+      else if (dig.length === 15 && !nu_cns) nu_cns = dig;
+    }
+
+    if (!nu_cns) {
+      const manualCns = String(campos.nu_cns || '').trim();
+      const digManualCns = manualCns.replace(/\D/g, '');
+      if (manualCns && digManualCns.length !== 11) nu_cns = manualCns;
+    }
+    if (!cpf) {
+      const manualCpf = String(campos.cpf || '').trim();
+      const digManualCpf = manualCpf.replace(/\D/g, '');
+      if (manualCpf && digManualCpf.length !== 15) cpf = manualCpf;
+    }
+
+    return { nu_cns, cpf };
+  }
+
   function preencherFormulario(item) {
     const campos = item.campos_json || {};
     const ext = item.dados_extras || {};
     const medSep = separarMedicoEConselho(item.medico_emitente);
+    const docs = extrairDocumentosItemMano(item);
     const map = {
-      nu_cns: campos.nu_cns || item.paciente_cns || '',
+      nu_cns: docs.nu_cns,
+      cpf: docs.cpf,
       nome_paciente: campos.nome_paciente || item.fila_nome || item.paciente_nome_ocr || '',
       nome_mae: campos.nome_mae || ext.paciente_mae || '',
       dt_nascimento: campos.dt_nascimento || ext.paciente_data_nascimento || '',
@@ -370,7 +424,7 @@
   }
 
   function coletarCamposFormulario() {
-    const ids = ['nu_cns', 'nome_paciente', 'nome_mae', 'dt_nascimento', 'pa', 'procedimento_nome', 'cid10', 'nomeprofsol', 'crm', 'dt_desejada', 'carater', 'observacao'];
+    const ids = ['nu_cns', 'cpf', 'nome_paciente', 'nome_mae', 'dt_nascimento', 'pa', 'procedimento_nome', 'cid10', 'nomeprofsol', 'crm', 'dt_desejada', 'carater', 'observacao'];
     const campos = {};
     for (const k of ids) {
       const input = el(`f-${k}`);
@@ -676,7 +730,7 @@
         });
         const c = (res && res.campos) || {};
         let qtdPreenchidos = 0;
-        const textoIds = ['nu_cns', 'nome_paciente', 'nome_mae', 'dt_nascimento', 'pa', 'procedimento_nome', 'cid10', 'nomeprofsol', 'crm', 'carater', 'observacao'];
+        const textoIds = ['nu_cns', 'cpf', 'nome_paciente', 'nome_mae', 'dt_nascimento', 'pa', 'procedimento_nome', 'cid10', 'nomeprofsol', 'crm', 'carater', 'observacao'];
         for (const k of textoIds) {
           const val = c[k];
           if (val !== undefined && val !== null && String(val).trim() !== '') {

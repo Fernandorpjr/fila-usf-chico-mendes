@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão Mano SISREG III v1.5.0 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e trava estrita na última fase', () => {
+test('Extensão Mano SISREG III v1.5.1 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e trava estrita na última fase', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.5.0');
+  assert.equal(manifest.version, '1.5.1');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.background?.service_worker, 'background.js');
 
@@ -110,6 +110,7 @@ test('background.js sanitiza payload com allowlist estrita e descarta campos pro
   const out = sanitizar({
     patient_id: 42,
     nu_cns: ' 700000000000001 ',
+    cpf: ' 123.456.789-01 ',
     nome_paciente: ' PACIENTE FICTICIO ',
     pa: ' Cardiologia ',
     procedimento_nome: ' Hemograma completo, Glicose, Creatinina ',
@@ -122,6 +123,7 @@ test('background.js sanitiza payload com allowlist estrita e descarta campos pro
 
   assert.equal(out.patient_id, 42);
   assert.equal(out.nu_cns, '700000000000001');
+  assert.equal(out.cpf, '123.456.789-01');
   assert.equal(out.nome_paciente, 'PACIENTE FICTICIO');
   assert.equal(out.pa, 'Cardiologia');
   assert.equal(out.procedimento_nome, 'Hemograma completo, Glicose, Creatinina');
@@ -131,6 +133,9 @@ test('background.js sanitiza payload com allowlist estrita e descarta campos pro
   assert.equal(out.senha, undefined);
   assert.equal(out.imagem_base64, undefined);
   assert.ok(out.expira_em > out.enviado_em);
+  const soCpf = sanitizar({ cpf: '12345678901' });
+  assert.ok(soCpf);
+  assert.equal(soCpf.cpf, '12345678901');
   assert.equal(sanitizar({}), null);
 });
 
@@ -264,6 +269,45 @@ test('content.js detecta telas reais do SISREG III, protege login/assinatura e p
   assert.equal(nomeEl.value, 'PACIENTE FICTICIO');
   assert.equal(maeEl.value, 'MAE FICTICIA');
   assert.equal(dnEl.value, '01/02/1980');
+
+  // 2c) Busca CADWEB apenas com CPF (11 dígitos) -> preenche nu_cns com CPF sem tocar em nome_paciente
+  cnsEl.value = '';
+  nomeEl.value = '';
+  maeEl.value = '';
+  dnEl.value = '';
+  const rCadCpf = cadComCns.win.__manoPreencherTelaSisreg({
+    nu_cns: '',
+    cpf: '123.456.789-01',
+    nome_paciente: 'PACIENTE FICTICIO',
+    nome_mae: 'MAE FICTICIA',
+    dt_nascimento: '01/02/1980'
+  });
+  assert.equal(rCadCpf.ok, true);
+  assert.deepEqual(Array.from(rCadCpf.preenchidos), ['nu_cns']);
+  assert.equal(cnsEl.value, '12345678901');
+  assert.equal(nomeEl.value, '');
+
+  // 2d) Busca CADWEB com CNS e CPF -> prioriza CNS de 15 dígitos em nu_cns
+  cnsEl.value = '';
+  const rCadAmbos = cadComCns.win.__manoPreencherTelaSisreg({
+    nu_cns: '700 0000 0000 0001',
+    cpf: '123.456.789-01',
+    nome_paciente: 'PACIENTE FICTICIO'
+  });
+  assert.equal(rCadAmbos.ok, true);
+  assert.deepEqual(Array.from(rCadAmbos.preenchidos), ['nu_cns']);
+  assert.equal(cnsEl.value, '700000000000001');
+
+  // 2e) Busca CADWEB com CPF digitado dentro de nu_cns -> reconhece 11 dígitos e preenche nu_cns
+  cnsEl.value = '';
+  const rCadCpfNoCns = cadComCns.win.__manoPreencherTelaSisreg({
+    nu_cns: '123.456.789-01',
+    cpf: '',
+    nome_paciente: 'PACIENTE FICTICIO'
+  });
+  assert.equal(rCadCpfNoCns.ok, true);
+  assert.deepEqual(Array.from(rCadCpfNoCns.preenchidos), ['nu_cns']);
+  assert.equal(cnsEl.value, '12345678901');
 
   // 3) Passo 1 de Marcação (/cgi-bin/marcar) -> pa (com sinônimos reais do SISREG Recife), ret, cid10, cpfprofsol e nomeprofsol
   const paEl = makeEl('select', { name: 'pa' }, {
@@ -666,10 +710,10 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(okRes.attrs['data-mano-ext-version'], '1.5.0');
+  assert.equal(okRes.attrs['data-mano-ext-version'], '1.5.1');
   assert.equal(okRes.posted.length, 1);
   assert.equal(okRes.posted[0].msg.type, 'MANO_EXT_READY');
-  assert.equal(okRes.posted[0].msg.version, '1.5.0');
+  assert.equal(okRes.posted[0].msg.version, '1.5.1');
 
   // 1b) Também conecta na raiz '/' (Prévia Regulação) no domínio oficial
   const raizRes = await executarBridge({
@@ -684,7 +728,7 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.5.0');
+  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.5.1');
   assert.equal(raizRes.posted.length, 1);
   assert.equal(raizRes.posted[0].msg.type, 'MANO_EXT_READY');
   assert.equal(raizRes.posted[0].msg.temDados, true);

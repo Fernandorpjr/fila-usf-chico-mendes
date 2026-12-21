@@ -1441,8 +1441,12 @@
     }
 
     const cnsRaw = valDom('sr-cns', d.paciente_cns);
+    const cpfRaw = valDom('sr-cpf', d.paciente_cpf);
     const cnsDigits = cnsRaw.replace(/\D/g, '');
-    const cnsFinal = cnsDigits.length === 15 ? cnsDigits : cnsRaw;
+    const cpfDigits = cpfRaw.replace(/\D/g, '');
+    let cnsFinal = cnsDigits.length === 15 ? cnsDigits : (cnsDigits.length === 11 ? '' : cnsRaw);
+    let cpfFinal = cpfDigits.length === 11 ? cpfDigits : (cnsDigits.length === 11 ? cnsDigits : (cpfDigits.length === 15 ? '' : cpfRaw));
+    if (!cnsFinal && cpfDigits.length === 15) cnsFinal = cpfDigits;
 
     const { nomeprofsol, crm } = separarSolicitanteCrmPrevia(
       valDom('sr-solicitante', d.medico_solicitante),
@@ -1462,6 +1466,7 @@
     return {
       patient_id: _copilotoState.patientId || null,
       nu_cns: cnsFinal,
+      cpf: cpfFinal,
       nome_paciente: valDom('sr-nome', d.paciente_nome || _copilotoState.patientNomeFila),
       nome_mae: valDom('sr-mae', d.paciente_mae),
       dt_nascimento: valDom('sr-dn', d.paciente_dn),
@@ -1504,7 +1509,7 @@
     if (!isAdminManoPermitido()) return;
     const payload = montarPayloadManoDaPrevia();
     const temDado = Boolean(
-      payload.nu_cns || payload.nome_paciente || payload.pa ||
+      payload.nu_cns || payload.cpf || payload.nome_paciente || payload.pa ||
       payload.procedimento_nome || payload.cid10 || payload.observacao
     );
     if (!temDado) {

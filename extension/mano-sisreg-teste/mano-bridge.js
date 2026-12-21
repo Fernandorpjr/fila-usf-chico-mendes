@@ -1,7 +1,7 @@
 // Ponte segura entre a página /admin/mano e o Service Worker da extensão (v1.0.2).
 // Aceita mensagens exclusivamente da mesma origem e do próprio projeto FILA.
 (function () {
-  const EXT_VERSION = '1.5.0';
+  const EXT_VERSION = '1.5.1';
   const STORAGE_KEY = 'mano_payload_ativo';
   const PAYLOAD_TTL_MS = 30 * 60 * 1000;
   const MSG_REINSTALAR =
@@ -42,6 +42,7 @@
     const sanitizado = {
       patient_id,
       nu_cns: limparStr(raw.nu_cns, 25),
+      cpf: limparStr(raw.cpf, 20),
       nome_paciente: limparStr(raw.nome_paciente, 180),
       nome_mae: limparStr(raw.nome_mae, 180),
       dt_nascimento: limparStr(raw.dt_nascimento, 15),
@@ -58,7 +59,7 @@
       enviado_em: now,
       expira_em: now + PAYLOAD_TTL_MS
     };
-    const temDado = Boolean(sanitizado.nu_cns || sanitizado.nome_paciente || sanitizado.pa || sanitizado.procedimento_nome || sanitizado.nomeprofsol || sanitizado.cid10 || sanitizado.observacao);
+    const temDado = Boolean(sanitizado.nu_cns || sanitizado.cpf || sanitizado.nome_paciente || sanitizado.pa || sanitizado.procedimento_nome || sanitizado.nomeprofsol || sanitizado.cid10 || sanitizado.observacao);
     return temDado ? sanitizado : null;
   }
 
@@ -68,6 +69,7 @@
       patient_id: payload.patient_id || null,
       nome_paciente: payload.nome_paciente || '',
       nu_cns: payload.nu_cns || '',
+      cpf: payload.cpf || '',
       pa: payload.pa || '',
       procedimento_nome: payload.procedimento_nome || '',
       nomeprofsol: payload.nomeprofsol || '',

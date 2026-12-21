@@ -8,6 +8,9 @@ const {
   extrairAnexoMaisRecentePrevia,
   sanitizarCamposMano,
   validarCodigoSolicitacaoMano,
+  PROMPT_OCR_MANO_SISREG,
+  separarDigitosCnsCpfMano,
+  normalizarCamposOcrMano,
   limparSolicitacoesManoExpiradas
 } = require('../lib/mano');
 const {
@@ -70,6 +73,8 @@ function criarMockPoolMano(initialState = {}) {
               qtd_anexos: rp.qtd_anexos,
               anexos_meta: rp.anexos_meta,
               fila_nome: p.nome || null,
+              fila_cpf: p.cpf || null,
+              fila_cartao_sus: p.cartao_sus || null,
               fila_setor: p.setor || null,
               fila_status: p.status || null,
               mano_status: m.status || 'pendente',
@@ -91,6 +96,8 @@ function criarMockPoolMano(initialState = {}) {
           rows: [{
             ...rp,
             fila_nome: p.nome || null,
+            fila_cpf: p.cpf || null,
+            fila_cartao_sus: p.cartao_sus || null,
             fila_setor: p.setor || null,
             fila_status: p.status || null,
             mano_status: m.status || null,
@@ -873,4 +880,68 @@ test('Mano v1.5 (Perfil Regulador, Exclusão Individual, Limpar Concluídos e Li
   const appSrc = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
   assert.equal(appSrc.includes('function syncReguladorManoMenuButton('), true);
   assert.equal(appSrc.includes('permitir_regulador: true'), true);
+});
+
+test('Mano v1.5.1: suporte completo a CPF (11 dígitos) e Cartão SUS/CNS (15 dígitos) no backend, SQL e UI', async () => {
+  // 1) Prompt OCR pede explicitamente CPF e CNS
+  assert.equal(PROMPT_OCR_MANO_SISREG.includes('"cpf"'), true);
+  assert.equal(PROMPT_OCR_MANO_SISREG.includes('"nu_cns"'), true);
+
+  // 2) sanitizarCamposMano preserva cpf
+  const san = sanitizarCamposMano({ cpf: '123.456.789-01', nu_cns: '700000000000001' });
+  assert.equal(san.cpf, '123.456.789-01');
+  assert.equal(san.nu_cns, '700000000000001');
+
+  // 3) separarDigitosCnsCpfMano e normalizarCamposOcrMano separam CPF e CNS corretamente
+  assert.deepEqual(separarDigitosCnsCpfMano('123.456.789-01', ''), { nu_cns: null, cpf: '12345678901' });
+  assert.deepEqual(separarDigitosCnsCpfMano('700 0000 0000 0001', '123.456.789-01'), {
+    nu_cns: '700000000000001',
+    cpf: '12345678901'
+  });
+  const normSoCpf = normalizarCamposOcrMano({ cpf: '123.456.789-01', nu_cns: null, paciente_nome: 'PACIENTE FICTICIO' });
+  assert.equal(normSoCpf.cpf, '12345678901');
+  assert.equal(normSoCpf.nu_cns, undefined);
+  const normCpfNoCns = normalizarCamposOcrMano({ nu_cns: '123.456.789-01' });
+  assert.equal(normCpfNoCns.cpf, '12345678901');
+  assert.equal(normCpfNoCns.nu_cns, undefined);
+
+  // 4) UI do Mano contém #f-cpf e #f-nu_cns
+  const manoHtml = fs.readFileSync(path.join(ROOT, 'private', 'mano', 'index.html'), 'utf8');
+  assert.equal(manoHtml.includes('id="f-cpf"'), true);
+  assert.equal(manoHtml.includes('id="f-nu_cns"'), true);
+
+  // 5) GET /api/admin/mano/atendimentos retorna fila_cpf e fila_cartao_sus
+  const mockPool = criarMockPoolMano({
+    patients: [{ id: 77, nome: 'PACIENTE FICTICIO CPF', cpf: '123.456.789-01', cartao_sus: '700000000000001', setor: 'Médico', status: 'aguardando' }],
+    receitas_previas: [{
+      id: 770,
+      patient_id: 77,
+      tipo_receita: 'encaminhamento',
+      fila_sugerida: 'Regulação',
+      paciente_nome_ocr: 'PACIENTE FICTICIO CPF',
+      paciente_cns: null,
+      tem_imagem: true,
+      qtd_anexos: 1
+    }]
+  });
+  const app = express();
+  app.use(express.json());
+  setupMano(app, mockPool, {
+    getSessionFromRequest: () => ({ role: 'admin', usuario: 'admin' }),
+    isValidAdminPass: () => true
+  });
+  const server = await new Promise(resolve => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  try {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/mano/atendimentos`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.atendimentos.length, 1);
+    assert.equal(body.atendimentos[0].fila_cpf, '123.456.789-01');
+    assert.equal(body.atendimentos[0].fila_cartao_sus, '700000000000001');
+    assert.equal(mockPool.queries.some(q => q.sql.includes('p.cpf AS fila_cpf') && q.sql.includes('p.cartao_sus AS fila_cartao_sus')), true);
+  } finally {
+    server.close();
+  }
 });

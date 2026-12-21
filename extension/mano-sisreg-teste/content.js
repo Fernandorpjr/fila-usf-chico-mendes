@@ -1,11 +1,11 @@
-// Content script do Mano SISREG III (v1.5.0)
+// Content script do Mano SISREG III (v1.5.1)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.5.0';
+  const MANO_EXT_VERSION = '1.5.1';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -1135,14 +1135,48 @@
     const preenchidos = [];
     const avisos = [];
 
+    function extrairDocumentosPacientePayload(payload) {
+      if (!payload || typeof payload !== 'object') {
+        return { cns15: '', cpf11: '', docBuscaCadweb: '', resumoDocs: '' };
+      }
+      const cnsDig = String(payload.nu_cns || '').replace(/\D/g, '');
+      const cpfDig = String(payload.cpf || '').replace(/\D/g, '');
+      let cns15 = '';
+      let cpf11 = '';
+      if (cnsDig.length === 15) cns15 = cnsDig;
+      else if (cnsDig.length === 11) cpf11 = cnsDig;
+      if (cpfDig.length === 11) cpf11 = cpfDig;
+      else if (cpfDig.length === 15 && !cns15) cns15 = cpfDig;
+      const docExtra = (!cns15 && !cpf11) ? (cnsDig || cpfDig) : '';
+      const docBuscaCadweb = cns15 || cpf11 || docExtra;
+      const partes = [];
+      if (cns15) partes.push(`CNS ${cns15}`);
+      if (cpf11) partes.push(`CPF ${cpf11}`);
+      if (!partes.length && docExtra) partes.push(`Doc ${docExtra}`);
+      return { cns15, cpf11, docBuscaCadweb, resumoDocs: partes.join(' · ') };
+    }
+
     if (tela === 'cadweb_busca') {
-      const cnsDigitos = String(payload.nu_cns || '').replace(/\D/g, '');
-      if (cnsDigitos) {
+      const docs = extrairDocumentosPacientePayload(payload);
+      const elCpfSeparado = document.querySelector('input[name="nu_cpf"], input[name="cpf"]');
+      if (elCpfSeparado) {
+        if (docs.cns15) {
+          const elCns = document.querySelector('input[name="nu_cns"]');
+          if (definirValorTexto(elCns, docs.cns15, avisos, 'nu_cns')) {
+            preenchidos.push('nu_cns');
+          }
+        }
+        if (docs.cpf11 && definirValorTexto(elCpfSeparado, docs.cpf11, avisos, 'cpf')) {
+          preenchidos.push('cpf');
+        }
+      } else if (docs.docBuscaCadweb) {
         const elCns = document.querySelector('input[name="nu_cns"]');
-        if (definirValorTexto(elCns, cnsDigitos, avisos, 'nu_cns')) {
+        if (definirValorTexto(elCns, docs.docBuscaCadweb, avisos, 'nu_cns')) {
           preenchidos.push('nu_cns');
         }
-      } else {
+      }
+
+      if (preenchidos.length === 0) {
         if (payload.nome_paciente && definirValorTexto(document.querySelector('input[name="nome_paciente"]'), payload.nome_paciente, avisos, 'nome_paciente')) {
           preenchidos.push('nome_paciente');
         }
@@ -2325,8 +2359,15 @@
     if (resumoTextNode) {
       if (p) {
         const nm = p.nome_paciente || '(Sem nome)';
-        const cns = p.nu_cns ? ` · CNS ${p.nu_cns}` : '';
-        resumoTextNode.textContent = `${nm}${cns}`;
+        const cnsDig = String(p.nu_cns || '').replace(/\D/g, '');
+        const cpfDig = String(p.cpf || '').replace(/\D/g, '');
+        const cns15 = cnsDig.length === 15 ? cnsDig : (cpfDig.length === 15 ? cpfDig : '');
+        const cpf11 = cpfDig.length === 11 ? cpfDig : (cnsDig.length === 11 ? cnsDig : '');
+        const partesDoc = [];
+        if (cns15) partesDoc.push(`CNS ${cns15}`);
+        if (cpf11) partesDoc.push(`CPF ${cpf11}`);
+        if (!partesDoc.length && (cnsDig || cpfDig)) partesDoc.push(`Doc ${cnsDig || cpfDig}`);
+        resumoTextNode.textContent = partesDoc.length ? `${nm} · ${partesDoc.join(' · ')}` : nm;
       } else {
         resumoTextNode.textContent = 'Nenhum paciente na memória. Envie pela Prévia Regulação ou /admin/mano.';
       }

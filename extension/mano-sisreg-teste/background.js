@@ -1,7 +1,7 @@
 // Service Worker da Extensão Mano SISREG III (v1.0.2)
 // Armazena o payload ativo SOMENTE em memória RAM (chrome.storage.session),
 // com expiração automática de 30 minutos e allowlist estrita de campos.
-const EXT_VERSION = '1.5.0';
+const EXT_VERSION = '1.5.1';
 const STORAGE_KEY = 'mano_payload_ativo';
 const PAYLOAD_TTL_MS = 30 * 60 * 1000;
 
@@ -43,6 +43,7 @@ function sanitizarPayloadMano(raw) {
   const sanitizado = {
     patient_id,
     nu_cns: limparStr(raw.nu_cns, 25),
+    cpf: limparStr(raw.cpf, 20),
     nome_paciente: limparStr(raw.nome_paciente, 180),
     nome_mae: limparStr(raw.nome_mae, 180),
     dt_nascimento: limparStr(raw.dt_nascimento, 15),
@@ -62,6 +63,7 @@ function sanitizarPayloadMano(raw) {
 
   const temAlgumDado = Boolean(
     sanitizado.nu_cns ||
+    sanitizado.cpf ||
     sanitizado.nome_paciente ||
     sanitizado.pa ||
     sanitizado.procedimento_nome ||
@@ -79,6 +81,7 @@ function criarResumoPayload(payload) {
     patient_id: payload.patient_id || null,
     nome_paciente: payload.nome_paciente || '',
     nu_cns: payload.nu_cns || '',
+    cpf: payload.cpf || '',
     pa: payload.pa || '',
     procedimento_nome: payload.procedimento_nome || '',
     nomeprofsol: payload.nomeprofsol || '',
@@ -113,7 +116,7 @@ async function salvarPayloadSessao(raw) {
   if (!store) throw new Error('Armazenamento em sessão indisponível no navegador.');
   const payload = sanitizarPayloadMano(raw);
   if (!payload) {
-    throw new Error('Preencha ao menos CNS, Nome, CID-10 ou Observação antes de enviar para a extensão.');
+    throw new Error('Preencha ao menos CPF, CNS, Nome, CID-10 ou Observação antes de enviar para a extensão.');
   }
   await store.set({ [STORAGE_KEY]: payload });
   return payload;

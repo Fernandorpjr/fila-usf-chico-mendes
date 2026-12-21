@@ -1,4 +1,4 @@
-// Popup do Mano SISREG III (v1.5.0)
+// Popup do Mano SISREG III (v1.5.1)
 // Lê o payload temporário em RAM (chrome.storage.session), detecta a tela atual
 // do SISREG III e preenche visivelmente apenas os campos da tela aberta.
 const SISREG_ORIGIN_PREFIX = 'https://sisregiii.saude.gov.br/';
@@ -138,7 +138,15 @@ function renderizarCardPayload(payload) {
   if (_payloadAtivo) {
     if (card) card.className = 'card status-ok';
     const nome = _payloadAtivo.nome_paciente || '(Sem nome)';
-    const cns = _payloadAtivo.nu_cns ? `CNS ${ _payloadAtivo.nu_cns }` : 'Sem CNS';
+    const cnsDig = String(_payloadAtivo.nu_cns || '').replace(/\D/g, '');
+    const cpfDig = String(_payloadAtivo.cpf || '').replace(/\D/g, '');
+    const cns15 = cnsDig.length === 15 ? cnsDig : (cpfDig.length === 15 ? cpfDig : '');
+    const cpf11 = cpfDig.length === 11 ? cpfDig : (cnsDig.length === 11 ? cnsDig : '');
+    const docsPartes = [];
+    if (cns15) docsPartes.push(`CNS ${cns15}`);
+    if (cpf11) docsPartes.push(`CPF ${cpf11}`);
+    if (!docsPartes.length && (cnsDig || cpfDig)) docsPartes.push(`Doc ${cnsDig || cpfDig}`);
+    const docTxt = docsPartes.length ? docsPartes.join(' · ') : 'Sem CPF/CNS';
     const paTxt = _payloadAtivo.pa ? ` · PA ${ _payloadAtivo.pa }` : '';
     const procBruto = String(_payloadAtivo.procedimento_nome || '').trim();
     const procTxt = procBruto
@@ -146,7 +154,7 @@ function renderizarCardPayload(payload) {
       : '';
     const medTxt = _payloadAtivo.nomeprofsol ? ` · Méd. ${ _payloadAtivo.nomeprofsol }` : '';
     const cid = _payloadAtivo.cid10 ? ` · CID ${ _payloadAtivo.cid10 }` : '';
-    if (texto) texto.textContent = `${nome} (${cns}${paTxt}${procTxt}${medTxt}${cid})`;
+    if (texto) texto.textContent = `${nome} (${docTxt}${paTxt}${procTxt}${medTxt}${cid})`;
     const hora = _payloadAtivo.enviado_em
       ? new Date(_payloadAtivo.enviado_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
       : '';

@@ -54,7 +54,7 @@
           <span id="mano-total-badge" class="mano-count">0</span>
         </div>
         <p class="muted">Recepção e Regulação · expiração em 7 dias.</p>
-        <input id="mano-busca" class="mano-busca-input" type="search" placeholder="Buscar por nome ou CNS..." autocomplete="off" />
+        <input id="mano-busca" class="mano-busca-input" type="search" placeholder="Buscar por nome, CPF ou CNS..." autocomplete="off" />
         <div id="mano-filtros-status" class="mano-filtros-status">
           <button type="button" class="mano-filter-chip active" data-filtro="pendente">Pendentes</button>
           <button type="button" class="mano-filter-chip" data-filtro="concluido">Concluídos</button>
@@ -149,18 +149,24 @@
               <div class="grid-2">
                 <label>
                   Cartão SUS (CNS)
-                  <input id="f-nu_cns" name="nu_cns" type="text" maxlength="20" placeholder="15 dígitos" />
+                  <input id="f-nu_cns" name="nu_cns" type="text" maxlength="20" placeholder="15 dígitos (ou use CPF)" />
+                </label>
+                <label>
+                  CPF do Paciente
+                  <input id="f-cpf" name="cpf" type="text" maxlength="18" placeholder="11 dígitos (ou use CNS)" />
+                </label>
+              </div>
+
+              <div class="grid-nome-dn">
+                <label>
+                  Nome Completo do Paciente
+                  <input id="f-nome_paciente" name="nome_paciente" type="text" maxlength="180" />
                 </label>
                 <label>
                   Data de Nascimento
                   <input id="f-dt_nascimento" name="dt_nascimento" type="text" maxlength="15" placeholder="DD/MM/AAAA" />
                 </label>
               </div>
-
-              <label>
-                Nome Completo do Paciente
-                <input id="f-nome_paciente" name="nome_paciente" type="text" maxlength="180" />
-              </label>
 
               <label>
                 Nome da Mãe
