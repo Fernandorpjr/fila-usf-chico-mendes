@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão Mano SISREG III v1.4.0 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e trava estrita na última fase', () => {
+test('Extensão Mano SISREG III v1.5.0 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e trava estrita na última fase', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.4.0');
+  assert.equal(manifest.version, '1.5.0');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.background?.service_worker, 'background.js');
 
@@ -666,10 +666,10 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(okRes.attrs['data-mano-ext-version'], '1.4.0');
+  assert.equal(okRes.attrs['data-mano-ext-version'], '1.5.0');
   assert.equal(okRes.posted.length, 1);
   assert.equal(okRes.posted[0].msg.type, 'MANO_EXT_READY');
-  assert.equal(okRes.posted[0].msg.version, '1.4.0');
+  assert.equal(okRes.posted[0].msg.version, '1.5.0');
 
   // 1b) Também conecta na raiz '/' (Prévia Regulação) no domínio oficial
   const raizRes = await executarBridge({
@@ -684,7 +684,7 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.4.0');
+  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.5.0');
   assert.equal(raizRes.posted.length, 1);
   assert.equal(raizRes.posted[0].msg.type, 'MANO_EXT_READY');
   assert.equal(raizRes.posted[0].msg.temDados, true);
@@ -1501,4 +1501,211 @@ test('content.js (v1.4.0): avança com botão OK nas etapas 3/5 e 4/5 ignorando 
     elements: { 'input#usuario': { tagName: 'INPUT', getAttribute: () => 'usuario' } }
   });
   assert.equal(rLogin2.win.__manoVoltarFaseSisreg().bloqueado, true);
+});
+
+test('content.js (v1.5.0): marcação inteligente por Nome Completo e/ou Código SISREG (10 dígitos) sem usar código interno e com trava anti-chute', () => {
+  const code = fs.readFileSync(path.join(EXT_DIR, 'content.js'), 'utf8');
+
+  function makeCbLinha(name, labelText) {
+    const el = {
+      tagName: 'INPUT',
+      checked: false,
+      disabled: false,
+      readOnly: false,
+      style: {},
+      labels: [{ textContent: labelText, querySelectorAll: () => [] }],
+      getAttribute(k) {
+        if (k === 'name') return name;
+        if (k === 'type') return 'checkbox';
+        return null;
+      },
+      dispatchEvent() {},
+      scrollIntoView() {}
+    };
+    return el;
+  }
+
+  function makeMultiColCb(name, cols) {
+    const el = {
+      tagName: 'INPUT',
+      checked: false,
+      disabled: false,
+      readOnly: false,
+      style: {},
+      getAttribute(k) {
+        if (k === 'name') return name;
+        if (k === 'type') return 'checkbox';
+        return null;
+      },
+      dispatchEvent() {},
+      scrollIntoView() {}
+    };
+    const nodes = cols.map(txt => ({
+      nodeType: 1,
+      tagName: 'TD',
+      textContent: txt,
+      querySelectorAll: () => [],
+      nextElementSibling: null
+    }));
+    for (let i = 0; i < nodes.length - 1; i++) {
+      nodes[i].nextElementSibling = nodes[i + 1];
+    }
+    const ownTd = {
+      nodeType: 1,
+      tagName: 'TD',
+      textContent: ' ',
+      style: {},
+      nextElementSibling: nodes[0] || null,
+      querySelectorAll: sel => (sel && sel.includes('checkbox') ? [el] : [])
+    };
+    el.closest = sel => (sel && sel.includes('td') ? ownTd : null);
+    el.parentElement = ownTd;
+    return el;
+  }
+
+  function rodarPasso2(checkboxes) {
+    const cidHid = { tagName: 'INPUT', getAttribute: k => (k === 'type' ? 'hidden' : 'cid10') };
+    const countEl = { tagName: 'INPUT', value: '0', style: {}, getAttribute: () => 'count', dispatchEvent() {} };
+    const doc = {
+      body: null,
+      querySelector(sel) {
+        if (sel === 'input[name="cid10"]') return cidHid;
+        if (sel === 'input[name="count"]') return countEl;
+        if (sel === 'input[type="checkbox"][name^="pa"]') return checkboxes[0] || null;
+        return null;
+      },
+      querySelectorAll(sel) {
+        if (sel === 'input[type="checkbox"][name^="pa"]') return checkboxes;
+        return [];
+      }
+    };
+    const win = {
+      location: { host: 'sisregiii.saude.gov.br', pathname: '/cgi-bin/marcar' },
+      name: 'f_principal',
+      get top() { return {}; }
+    };
+    const ctx = vm.createContext({
+      window: win,
+      document: doc,
+      Set,
+      Array,
+      Boolean,
+      String,
+      Number,
+      Object,
+      Math,
+      RegExp,
+      parseInt,
+      Event: class FakeEvent { constructor(t) { this.type = t; } },
+      chrome: undefined
+    });
+    vm.runInContext(code, ctx);
+    return { win, countEl };
+  }
+
+  const criarListaPadrao = () => [
+    makeCbLinha('pa1401979', 'ULTRA-SONOGRAFIA DE PAREDE ABDOMINAL 0205020046 1401979'),
+    makeCbLinha('pa1401998', 'ULTRA-SONOGRAFIA DE ABDOMEN TOTAL 0205020046 1401998'),
+    makeCbLinha('pa1401999', 'ULTRA-SONOGRAFIA DOPPLER DE ABDOMEN TOTAL 0205020046 1401999'),
+    makeCbLinha('pa1401950', 'ULTRA-SONOGRAFIA DE ABDOMEN SUPERIOR 0205020038 1401950'),
+    makeCbLinha('pa1402010', 'ULTRA-SONOGRAFIA DO APARELHO URINARIO (RINS, BEXIGA) 0205020054 1402010'),
+    makeCbLinha('pa1402020', 'ULTRA-SONOGRAFIA DE ARTICULACAO OMBRO DIREITO 0205020062 1402020'),
+    makeCbLinha('pa1402021', 'ULTRA-SONOGRAFIA DE ARTICULACAO OMBRO ESQUERDO 0205020062 1402021'),
+    makeCbLinha('pa1102030', 'TIREOGLOBULINA (TG) 0202060365 1102030'),
+    makeCbLinha('pa1102031', 'ANTI TIREOGLOBULINA (ATG) 0202060365 1102031')
+  ];
+
+  // 1) "USG de Abdome Total" -> marca SOMENTE ABDOMEN TOTAL (nunca Parede Abdominal, Doppler ou Superior)
+  {
+    const cbs = criarListaPadrao();
+    const { win, countEl } = rodarPasso2(cbs);
+    const r = win.__manoPreencherTelaSisreg({ procedimento_nome: 'USG de Abdome Total' });
+    assert.equal(r.ok, true);
+    assert.equal(cbs.filter(c => c.checked).map(c => c.getAttribute('name')).join(','), 'pa1401998');
+    assert.equal(countEl.value, '1');
+  }
+
+  // 2) "USG Parede Abdominal" -> marca SOMENTE PAREDE ABDOMINAL
+  {
+    const cbs = criarListaPadrao();
+    const { win } = rodarPasso2(cbs);
+    const r = win.__manoPreencherTelaSisreg({ procedimento_nome: 'USG Parede Abdominal' });
+    assert.equal(r.ok, true);
+    assert.equal(cbs.filter(c => c.checked).map(c => c.getAttribute('name')).join(','), 'pa1401979');
+  }
+
+  // 3) Nome + código SISREG repetido 0205020046 -> marca SOMENTE ABDOMEN TOTAL
+  {
+    const cbs = criarListaPadrao();
+    const { win } = rodarPasso2(cbs);
+    const r = win.__manoPreencherTelaSisreg({ procedimento_nome: 'ULTRA-SONOGRAFIA DE ABDOMEN TOTAL (0205020046)' });
+    assert.equal(r.ok, true);
+    assert.equal(cbs.filter(c => c.checked).map(c => c.getAttribute('name')).join(','), 'pa1401998');
+  }
+
+  // 4) Somente código SISREG único na tela (0205020038) -> marca ABDOMEN SUPERIOR
+  {
+    const cbs = criarListaPadrao();
+    const { win } = rodarPasso2(cbs);
+    const r = win.__manoPreencherTelaSisreg({ procedimento_nome: '0205020038' });
+    assert.equal(r.ok, true);
+    assert.equal(cbs.filter(c => c.checked).map(c => c.getAttribute('name')).join(','), 'pa1401950');
+  }
+
+  // 5) Somente código SISREG repetido (0205020046) -> NÃO chuta, avisa ambiguidade
+  {
+    const cbs = criarListaPadrao();
+    const { win } = rodarPasso2(cbs);
+    const r = win.__manoPreencherTelaSisreg({ procedimento_nome: '0205020046' });
+    assert.equal(r.preenchidos.length, 0);
+    assert.equal(cbs.filter(c => c.checked).length, 0);
+    assert.match(r.avisos.join(' '), /0205020046.*3 exames/i);
+  }
+
+  // 6) Código interno de 7 dígitos (1401998) -> IGNORADO (não marca nada)
+  {
+    const cbs = criarListaPadrao();
+    const { win } = rodarPasso2(cbs);
+    const r = win.__manoPreencherTelaSisreg({ procedimento_nome: '1401998' });
+    assert.equal(r.preenchidos.length, 0);
+    assert.equal(cbs.filter(c => c.checked).length, 0);
+  }
+
+  // 7) Vírgula dentro de parênteses (RINS, BEXIGA) + Tireoglobulina (nunca Anti Tireoglobulina)
+  {
+    const cbs = criarListaPadrao();
+    const { win, countEl } = rodarPasso2(cbs);
+    const r = win.__manoPreencherTelaSisreg({
+      procedimento_nome: 'ULTRA-SONOGRAFIA DO APARELHO URINARIO (RINS, BEXIGA), Tireoglobulina'
+    });
+    assert.equal(r.preenchidos.length, 2);
+    assert.deepEqual(cbs.filter(c => c.checked).map(c => c.getAttribute('name')), ['pa1402010', 'pa1102030']);
+    assert.equal(countEl.value, '2');
+  }
+
+  // 8) Lateralidade: "USG de Ombro Direito" marca só Direito; "USG de Ombro" trava por ambiguidade
+  {
+    const cbsDir = criarListaPadrao();
+    const { win: wDir } = rodarPasso2(cbsDir);
+    wDir.__manoPreencherTelaSisreg({ procedimento_nome: 'USG de Ombro Direito' });
+    assert.deepEqual(cbsDir.filter(c => c.checked).map(c => c.getAttribute('name')), ['pa1402020']);
+
+    const cbsAmb = criarListaPadrao();
+    const { win: wAmb } = rodarPasso2(cbsAmb);
+    const rAmb = wAmb.__manoPreencherTelaSisreg({ procedimento_nome: 'USG de Ombro' });
+    assert.equal(rAmb.preenchidos.length, 0);
+    assert.equal(cbsAmb.filter(c => c.checked).length, 0);
+    assert.match(rAmb.avisos.join(' '), /amb[ií]guo/i);
+  }
+
+  // 9) Tabela multi-coluna: <td>[cb]</td><td>NOME</td><td>0205020046</td><td>1401998</td>
+  {
+    const cbM1 = makeMultiColCb('pa1401979', ['ULTRA-SONOGRAFIA DE PAREDE ABDOMINAL', '0205020046', '1401979']);
+    const cbM2 = makeMultiColCb('pa1401998', ['ULTRA-SONOGRAFIA DE ABDOMEN TOTAL', '0205020046', '1401998']);
+    const { win } = rodarPasso2([cbM1, cbM2]);
+    const r = win.__manoPreencherTelaSisreg({ procedimento_nome: 'ULTRA-SONOGRAFIA DE ABDOMEN TOTAL (0205020046)' });
+    assert.equal(r.preenchidos.length, 1);
+    assert.equal(cbM1.checked, false);
+    assert.equal(cbM2.checked, true);
+  }
 });

@@ -1431,6 +1431,14 @@
     } else if (sugTop && sugTop.name) {
       procLista = sugTop.name;
     }
+    const codSug = String(sugTop?.code || '').replace(/\D/g, '');
+    if (procLista && !procLista.includes('\n') && /^0\d{9}$/.test(codSug) && !procLista.includes(codSug)) {
+      const sugNorm = normSisregFront(sugTop?.name || '');
+      const procNorm = normSisregFront(procLista);
+      if (sugNorm && procNorm === sugNorm) {
+        procLista = `${sugTop.name} (${codSug})`;
+      }
+    }
 
     const cnsRaw = valDom('sr-cns', d.paciente_cns);
     const cnsDigits = cnsRaw.replace(/\D/g, '');

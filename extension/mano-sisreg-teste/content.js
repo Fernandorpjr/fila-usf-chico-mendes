@@ -1,11 +1,11 @@
-// Content script do Mano SISREG III (v1.4.0)
+// Content script do Mano SISREG III (v1.5.0)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.4.0';
+  const MANO_EXT_VERSION = '1.5.0';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -734,42 +734,150 @@
     return true;
   }
 
-  const SINONIMOS_EXAME_PASSO2 = [
-    { match: /\bhemograma\b/, alvos: ['hemograma completo'] },
-    { match: /\bglicose\b|\bglicemia\b/, alvos: ['dosagem de glicose'] },
-    { match: /\bcolesterol\s+total\b/, alvos: ['dosagem de colesterol total'] },
-    { match: /\bhdl\b/, alvos: ['dosagem de colesterol hdl'] },
-    { match: /\bldl\b/, alvos: ['dosagem de colesterol ldl'] },
-    { match: /\btriglicerid/, alvos: ['dosagem de triglicerideos'] },
-    { match: /\bureia\b/, alvos: ['dosagem de ureia'] },
-    { match: /\bcreatinina\b/, alvos: ['dosagem de creatinina'] },
-    { match: /\btsh\b/, alvos: ['hormonio tireoestimulante', 'dosagem de hormonio tireoestimulante'] },
-    { match: /\bt4\s*livre\b/, alvos: ['tiroxina livre', 'dosagem de tiroxina livre'] },
-    { match: /\bsumario\s+de\s+urina\b|\beas\b|\burina\s*tipo\s*1\b/, alvos: ['analise de caracteres fisicos elementos e sedimento da urina'] },
-    { match: /\btgo\b|\bast\b/, alvos: ['transaminase glutamico oxalacetica', 'dosagem de transaminase glutamico-oxalacetica'] },
-    { match: /\btgp\b|\balt\b/, alvos: ['transaminase glutamico piruvica', 'dosagem de transaminase glutamico-piruvica'] },
-    { match: /\bhemoglobina\s+glicada\b|\bhba1c\b/, alvos: ['hemoglobina glicosilada', 'dosagem de hemoglobina glicosilada'] },
-    { match: /\bacido\s+urico\b/, alvos: ['dosagem de acido urico'] },
-    { match: /\bpsa\b/, alvos: ['antigeno prostatico especifico', 'dosagem de antigeno prostatico especifico'] },
-    { match: /\bvdrl\b/, alvos: ['teste nao treponemico'] },
-    { match: /\bbeta\s*hcg\b/, alvos: ['gonadotrofina corionica'] },
-    { match: /\bultrassonograf|\busg\b/, alvos: ['ultra-sonografia'] }
-  ];
+  const STOPWORDS_EXAME_SISREG = new Set([
+    'de', 'da', 'do', 'dos', 'das', 'em', 'para', 'com', 'por',
+    'ao', 'aos', 'na', 'no', 'nas', 'nos', 'p', 'e', 'ou'
+  ]);
+  const LADOS_DIR_EXAME = new Set(['direito', 'direita', 'mid', 'msd']);
+  const LADOS_ESQ_EXAME = new Set(['esquerdo', 'esquerda', 'mie', 'mse']);
+  const MODALIDADES_EXAME_GENERICAS = new Set(['ultrassonografia', 'radiografia', 'tomografia', 'ressonancia']);
+  const TOKENS_GENERICOS_EXAME = new Set([
+    'dosagem', 'pesquisa', 'determinacao', 'quantitativa', 'qualitativa',
+    'contagem', 'completo', 'completa', 'exame', 'exames', 'prova', 'teste', 'analise'
+  ]);
+  const QUALIFICADORES_CRITICOS_EXAME = new Set([
+    'doppler', 'parede', 'abdominal', 'abdomen', 'total', 'superior', 'inferior', 'anti',
+    'transvaginal', 'transretal', 'obstetrica', 'obstetrico', 'morfologico', 'morfologica',
+    'prostata', 'tireoide', 'mamas', 'mama', 'axila', 'cervical', 'inguinal', 'bolsa',
+    'escrotal', 'urinario', 'transfontanelar', 'torax', 'ombro', 'joelho',
+    'cotovelo', 'punho', 'tornozelo', 'coxo', 'femural', 'venoso', 'arterial', 'carotidas',
+    'livre', 'bilateral', 'pediatria'
+  ]);
 
-  function expandirBuscasExamePasso2(itemNorm) {
-    const lista = [];
-    const semHifen = String(itemNorm || '').replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
-    for (const regra of SINONIMOS_EXAME_PASSO2) {
-      if (regra.match.test(semHifen) || regra.match.test(itemNorm)) {
-        for (const a of regra.alvos) {
-          const an = normTexto(a);
-          if (an && !lista.includes(an)) lista.push(an);
-        }
+  function dividirItensProcedimentosSolicitados(bruto) {
+    const itens = [];
+    let atual = '';
+    let depth = 0;
+    const texto = String(bruto || '');
+    for (let i = 0; i < texto.length; i++) {
+      const ch = texto[i];
+      if (ch === '(') {
+        depth++;
+        atual += ch;
+      } else if (ch === ')') {
+        if (depth > 0) depth--;
+        atual += ch;
+      } else if (ch === '\n' || ch === '\r' || ch === ';' || (ch === ',' && depth === 0)) {
+        const limpo = atual.replace(/^\s*(?:[-•*]\s+|\d[.)]\s+(?=[A-Za-zÀ-ÿ]))/, '').trim();
+        if (limpo) itens.push(limpo);
+        atual = '';
+      } else {
+        atual += ch;
       }
     }
-    if (itemNorm && !lista.includes(itemNorm)) lista.push(itemNorm);
-    if (semHifen && !lista.includes(semHifen)) lista.push(semHifen);
-    return lista;
+    const resto = atual.replace(/^\s*(?:[-•*]\s+|\d[.)]\s+(?=[A-Za-zÀ-ÿ]))/, '').trim();
+    if (resto) itens.push(resto);
+    return itens;
+  }
+
+  function normalizarNomeClinicoExame(nomeSemCodigos) {
+    let s = normTexto(nomeSemCodigos)
+      .replace(/[,()/._-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!s) return '';
+
+    // Substituições anatômicas e siglas IN-PLACE (nunca apagam o restante da frase!)
+    s = s
+      .replace(/\bultra\s+sonograf(?:ia|ico|ica|icos|icas)?\b/g, 'ultrassonografia')
+      .replace(/\bultrassonograf(?:ia|ico|ica|icos|icas)?\b/g, 'ultrassonografia')
+      .replace(/\bultrassom\b/g, 'ultrassonografia')
+      .replace(/\busg\b/g, 'ultrassonografia')
+      .replace(/\becograf(?:ia|ias)?\b/g, 'ultrassonografia')
+      .replace(/\bus\b(?=\s+(?:de|da|do|abdom|pelv|obst|transv|mama|tireoid|prost|bolsa|aparelho|rins|artic|ombro|joelho|punho|tornoz|cotov|mao|axil|cervic|inguin|partes|parede|doppler|torax))/g, 'ultrassonografia')
+      .replace(/\babdome\b/g, 'abdomen')
+      .replace(/\braio\s*x\b|\braiox\b|\brx\b/g, 'radiografia')
+      .replace(/\btomografia\s+computadorizada\b|\btc\b/g, 'tomografia')
+      .replace(/\bressonancia\s+magnetica\b|\brnm\b|\brm\b/g, 'ressonancia magnetica')
+      .replace(/\beda\b/g, 'endoscopia digestiva alta')
+      .replace(/\becg\b/g, 'eletrocardiograma')
+      .replace(/\beeg\b/g, 'eletroencefalograma')
+      .replace(/\bmapa\b/g, 'monitorizacao ambulatorial de pressao arterial')
+      .replace(/\bhba1c\b|\bhemoglobina\s+glicada\b|\bhb\s+glicada\b/g, 'hemoglobina glicosilada')
+      .replace(/\beas\b|\bsumario\s+de\s+urina\b|\burina\s+tipo\s*(?:1|i)\b/g, 'analise de caracteres fisicos elementos e sedimento da urina')
+      .replace(/\btgo\b|\bast\b/g, 'transaminase glutamico oxalacetica')
+      .replace(/\btgp\b|\balt\b/g, 'transaminase glutamico piruvica')
+      .replace(/\btsh\b/g, 'hormonio tireoestimulante')
+      .replace(/\bt4\s+livre\b|\bt4l\b/g, 'tiroxina livre')
+      .replace(/\bglicemia\b/g, 'glicose')
+      .replace(/\bpsa\b/g, 'antigeno prostatico especifico')
+      .replace(/\bvdrl\b/g, 'teste nao treponemico')
+      .replace(/\bbeta\s*hcg\b|\bbhcg\b/g, 'gonadotrofina corionica')
+      .replace(/\bm\s+i\s+d\b/g, 'mid')
+      .replace(/\bm\s+i\s+e\b/g, 'mie')
+      .replace(/\bm\s+s\s+d\b/g, 'msd')
+      .replace(/\bm\s+s\s+e\b/g, 'mse')
+      .replace(/\bc\b(?=\s+doppler)/g, 'com')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return s;
+  }
+
+  function decomporTextoProcedimentoSisreg(raw, ehRotuloDom = false) {
+    let texto = String(raw || '').replace(/\s+/g, ' ').trim();
+    let codigoSisreg = null;
+
+    const mFmt = texto.match(/\b(0\d\.\d{2}\.\d{2}\.\d{3}-\d)\b/);
+    if (mFmt) {
+      codigoSisreg = mFmt[1].replace(/\D/g, '');
+      texto = texto.replace(mFmt[0], ' ');
+    } else {
+      const mPlain = texto.match(/\b(0\d{9})\b/);
+      if (mPlain) {
+        codigoSisreg = mPlain[1];
+        texto = texto.replace(mPlain[0], ' ');
+      }
+    }
+
+    // Remove código interno SISREG de 6–8 dígitos no final (ignorado propositalmente)
+    if (ehRotuloDom || /[A-Za-zÀ-ÿ]/.test(texto) || codigoSisreg) {
+      texto = texto.replace(/\s+\d{6,8}\s*$/, ' ');
+    }
+    const nomeSemCodigos = texto
+      .replace(/\(\s*\)/g, ' ')
+      .replace(/\s+[-–:]\s*$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const nomeCanonic = normalizarNomeClinicoExame(nomeSemCodigos);
+    const tokens = nomeCanonic
+      ? nomeCanonic.split(' ').filter(t => t.length >= 2 && !STOPWORDS_EXAME_SISREG.has(t))
+      : [];
+
+    return {
+      bruto: String(raw || '').trim(),
+      codigoSisreg,
+      nomeSemCodigos: nomeSemCodigos || String(raw || '').trim(),
+      nomeCanonic,
+      tokens
+    };
+  }
+
+  function tokenExameCasa(tokQ, tokC) {
+    if (!tokQ || !tokC) return false;
+    if (tokQ === tokC) return true;
+    if (tokQ.length >= 4 && (tokQ + 's' === tokC || tokC + 's' === tokQ)) return true;
+    if (
+      tokQ.length >= 5 &&
+      tokC.length >= 5 &&
+      tokQ.length === tokC.length &&
+      tokQ.slice(0, -1) === tokC.slice(0, -1) &&
+      /[oa]$/.test(tokQ) &&
+      /[oa]$/.test(tokC)
+    ) {
+      return true;
+    }
+    return false;
   }
 
   function containerTemUmUnicoCheckbox(el) {
@@ -840,17 +948,24 @@
     const txtIrmaos = partes.join(' ').replace(/\s+/g, ' ').trim();
     if (txtIrmaos.length >= 3) return txtIrmaos;
 
-    // Layout tabular: <td>[cb] Texto</td> ou <td>[cb]</td><td>Texto</td>
+    // Layout tabular multi-coluna: <td>[cb]</td><td>NOME</td><td>0205020046</td><td>1401998</td>
+    // Concatena colunas seguintes até encontrar outro checkbox na mesma linha.
     if (typeof cb.closest === 'function') {
       const td = cb.closest('td, th');
       if (td && containerTemUmUnicoCheckbox(td)) {
         const txtTd = String(td.textContent || '').replace(/\s+/g, ' ').trim();
         if (txtTd.length >= 3) return txtTd;
-        const proxTd = td.nextElementSibling;
-        if (proxTd && !elementoTemCheckbox(proxTd)) {
+        const colPartes = [];
+        let proxTd = td.nextElementSibling;
+        let colPassos = 0;
+        while (proxTd && colPassos < 8 && !elementoTemCheckbox(proxTd)) {
+          colPassos += 1;
           const txtProx = String(proxTd.textContent || '').replace(/\s+/g, ' ').trim();
-          if (txtProx.length >= 3) return txtProx;
+          if (txtProx) colPartes.push(txtProx);
+          proxTd = proxTd.nextElementSibling;
         }
+        const txtCols = colPartes.join(' ').replace(/\s+/g, ' ').trim();
+        if (txtCols.length >= 3) return txtCols;
       }
       const trOuLi = cb.closest('tr, li');
       if (trOuLi && containerTemUmUnicoCheckbox(trOuLi)) {
@@ -871,22 +986,122 @@
     return containerTemUmUnicoCheckbox(el);
   }
 
-  function encontrarMelhorCheckboxPorItem(itensCb, itemDesejado) {
-    const itemNorm = normTexto(itemDesejado);
-    if (!itemNorm) return null;
-    const candidatos = itensCb.map(entry => ({
-      entry,
-      value: entry.name || '',
-      textContent: entry.rotulo
-    }));
-    const exato = candidatos.find(c => normTexto(c.textContent) === itemNorm);
-    if (exato) return exato.entry;
-    const frases = expandirBuscasExamePasso2(itemNorm);
-    for (const f of frases) {
-      const m = buscarMelhorOpcaoPorFrase(candidatos, f, '', 'procedimento');
-      if (m) return m.entry;
+  function pontuarCandidatoExameSisreg(q, c) {
+    // Bloqueio estrito de lateralidade conflitante (Direito vs Esquerdo)
+    const qTemDir = q.tokens.some(t => LADOS_DIR_EXAME.has(t));
+    const qTemEsq = q.tokens.some(t => LADOS_ESQ_EXAME.has(t));
+    const cTemDir = c.tokens.some(t => LADOS_DIR_EXAME.has(t));
+    const cTemEsq = c.tokens.some(t => LADOS_ESQ_EXAME.has(t));
+    if (qTemDir && !qTemEsq && cTemEsq && !cTemDir) return null;
+    if (qTemEsq && !qTemDir && cTemDir && !cTemEsq) return null;
+
+    const codigoBate = Boolean(q.codigoSisreg && c.codigoSisreg && q.codigoSisreg === c.codigoSisreg);
+    if (q.nomeCanonic && q.nomeCanonic === c.nomeCanonic) {
+      return 1000 + (codigoBate ? 100 : 0);
     }
-    return null;
+
+    const qMatched = [];
+    const cMatchedIdx = new Set();
+    let hits = 0;
+    for (let i = 0; i < q.tokens.length; i++) {
+      const tokQ = q.tokens[i];
+      let achou = false;
+      for (let j = 0; j < c.tokens.length; j++) {
+        if (tokenExameCasa(tokQ, c.tokens[j])) {
+          achou = true;
+          cMatchedIdx.add(j);
+        }
+      }
+      if (achou) {
+        hits++;
+        qMatched.push(tokQ);
+      }
+    }
+
+    if (q.tokens.length === 1) {
+      if (hits !== 1) return null;
+      if (MODALIDADES_EXAME_GENERICAS.has(q.tokens[0]) && c.tokens.length >= 2) return null;
+    } else if (q.tokens.length === 2) {
+      if (hits < 2) return null;
+    } else {
+      const minHits = q.tokens.length >= 5 ? q.tokens.length - 1 : q.tokens.length;
+      if (hits < minHits) return null;
+    }
+
+    let penalidade = 0;
+    for (let j = 0; j < c.tokens.length; j++) {
+      if (cMatchedIdx.has(j)) continue;
+      const tokExtra = c.tokens[j];
+      if (QUALIFICADORES_CRITICOS_EXAME.has(tokExtra)) {
+        penalidade += 45;
+      } else if (LADOS_DIR_EXAME.has(tokExtra) || LADOS_ESQ_EXAME.has(tokExtra)) {
+        penalidade += 15;
+      } else if (TOKENS_GENERICOS_EXAME.has(tokExtra)) {
+        penalidade += 2;
+      } else {
+        penalidade += 8;
+      }
+    }
+
+    const score = hits * 40 + (codigoBate ? 80 : 0) - penalidade;
+    return score >= 25 ? score : null;
+  }
+
+  function selecionarCheckboxProcedimentoSeguro(itensCb, itemDesejado) {
+    const q = decomporTextoProcedimentoSisreg(itemDesejado, false);
+    if (!q.codigoSisreg && q.tokens.length === 0) {
+      return { entry: null, motivoAmbiguidade: null };
+    }
+
+    let pool = itensCb;
+    if (q.codigoSisreg) {
+      const poolCodigo = itensCb.filter(e => e.parsed && e.parsed.codigoSisreg === q.codigoSisreg);
+      if (q.tokens.length === 0) {
+        if (poolCodigo.length === 1) {
+          return { entry: poolCodigo[0], motivoAmbiguidade: null };
+        }
+        if (poolCodigo.length > 1) {
+          const exemplos = poolCodigo.slice(0, 3).map(e => e.parsed.nomeSemCodigos).join(' / ');
+          return {
+            entry: null,
+            motivoAmbiguidade: `Código SISREG ${q.codigoSisreg} vale para ${poolCodigo.length} exames nesta tela (${exemplos}). Informe também o nome completo.`
+          };
+        }
+        return { entry: null, motivoAmbiguidade: null };
+      }
+      if (poolCodigo.length > 0) {
+        pool = poolCodigo;
+      }
+    }
+
+    const ranqueados = [];
+    for (let i = 0; i < pool.length; i++) {
+      const entry = pool[i];
+      const sc = pontuarCandidatoExameSisreg(q, entry.parsed);
+      if (sc !== null) {
+        ranqueados.push({ entry, score: sc });
+      }
+    }
+
+    if (ranqueados.length === 0) {
+      return { entry: null, motivoAmbiguidade: null };
+    }
+
+    ranqueados.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return a.entry.parsed.nomeSemCodigos.length - b.entry.parsed.nomeSemCodigos.length;
+    });
+
+    if (ranqueados.length >= 2 && (ranqueados[0].score - ranqueados[1].score) < 12) {
+      const n1 = ranqueados[0].entry.parsed.nomeSemCodigos;
+      const n2 = ranqueados[1].entry.parsed.nomeSemCodigos;
+      return {
+        entry: null,
+        motivoAmbiguidade: `Pedido ambíguo para "${itemDesejado}" — empatou entre: ${n1} e ${n2}. Especifique o nome completo/lado ou marque manualmente.`
+      };
+    }
+
+    return { entry: ranqueados[0].entry, motivoAmbiguidade: null };
   }
 
   function destacarLinhaOuCheckbox(cb) {
@@ -1024,19 +1239,20 @@
         };
       }
 
-      const solicitados = bruto
-        .split(/[,;\n]+/)
-        .map(s => s.trim())
-        .filter(Boolean);
+      const solicitados = dividirItensProcedimentosSolicitados(bruto);
 
       const todosCb = Array.from(document.querySelectorAll('input[type="checkbox"][name^="pa"]'));
       const itensCb = todosCb
         .filter(cb => cb && !cb.disabled && !cb.readOnly)
-        .map(cb => ({
-          cb,
-          name: String(cb.getAttribute?.('name') || ''),
-          rotulo: obterRotuloCheckboxProcedimento(cb)
-        }))
+        .map(cb => {
+          const rotulo = obterRotuloCheckboxProcedimento(cb);
+          return {
+            cb,
+            name: String(cb.getAttribute?.('name') || ''),
+            rotulo,
+            parsed: decomporTextoProcedimentoSisreg(rotulo, true)
+          };
+        })
         .filter(entry => entry.rotulo.length > 0);
 
       const elMax = document.querySelector('input[name="max_count"]');
@@ -1050,7 +1266,11 @@
           avisos.push(`Limite máximo (${maxCount}) do SISREG atingido; não foi possível marcar "${item}".`);
           continue;
         }
-        const match = encontrarMelhorCheckboxPorItem(itensCb, item);
+        const { entry: match, motivoAmbiguidade } = selecionarCheckboxProcedimentoSeguro(itensCb, item);
+        if (motivoAmbiguidade) {
+          avisos.push(motivoAmbiguidade);
+          continue;
+        }
         if (!match) {
           avisos.push(`Não encontrado na lista: "${item}"`);
           continue;
@@ -1066,7 +1286,8 @@
         }
         destacarLinhaOuCheckbox(cb);
         if (!primeiroMarcado) primeiroMarcado = cb;
-        const rotCurto = match.rotulo.length > 50 ? `${match.rotulo.slice(0, 50)}...` : match.rotulo;
+        const nomeExibir = match.parsed?.nomeSemCodigos || match.rotulo;
+        const rotCurto = nomeExibir.length > 50 ? `${nomeExibir.slice(0, 50)}...` : nomeExibir;
         preenchidos.push(rotCurto || match.name || item);
       }
 
@@ -1770,7 +1991,7 @@
       hdrName.textContent = 'Mano SISREG';
       const hdrBadge = document.createElement('span');
       hdrBadge.className = 'mf-hdr-badge';
-      hdrBadge.textContent = 'v1.4';
+      hdrBadge.textContent = 'v1.5';
       hdrTitle.appendChild(hdrIco);
       hdrTitle.appendChild(hdrName);
       hdrTitle.appendChild(hdrBadge);

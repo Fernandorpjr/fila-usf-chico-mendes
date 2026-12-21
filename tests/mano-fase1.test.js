@@ -207,6 +207,7 @@ test('Mano Fase 1 (Segurança Admin & Privacidade): bloqueia 401/403 para não-a
   assert.equal(frontHtml.includes('id="btn-excluir-atendimento"'), true);
   assert.equal(frontHtml.includes('id="btn-limpar-concluidos"'), true);
   assert.equal(frontHtml.includes('id="mano-role-badge"'), true);
+  assert.equal(frontHtml.includes('id="mano-catalogo-busca"'), true);
   assert.equal(frontHtml.includes('class="mano-filter-chip active" data-filtro="pendente"'), true);
   assert.equal(frontHtml.includes('class="mano-empty-steps"'), true);
   assert.equal(frontHtml.includes('id="f-pa"'), true);
@@ -800,13 +801,23 @@ test('Mano v1.5 (Perfil Regulador, Exclusão Individual, Limpar Concluídos e Li
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
   try {
-    // Anônimo -> 401; gerente e staff -> 403 em DELETE e status
+    // Anônimo -> 401; gerente e staff -> 403 em DELETE, catalogo-busca e status
     assert.equal((await fetch(`${baseUrl}/api/admin/mano/atendimentos/10`, { method: 'DELETE' })).status, 401);
     assert.equal((await fetch(`${baseUrl}/api/admin/mano/atendimentos/10`, { method: 'DELETE', headers: { 'x-test-role': 'gerente' } })).status, 403);
     assert.equal((await fetch(`${baseUrl}/api/admin/mano/atendimentos-concluidos`, { method: 'DELETE', headers: { 'x-test-role': 'staff' } })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/admin/mano/catalogo-busca?q=0205020046`, { headers: { 'x-test-role': 'gerente' } })).status, 403);
+
+    // Regulador -> 200 em catalogo-busca retornando todos os exames com código 0205020046
+    const regHdr = { 'x-test-role': 'regulador' };
+    const catRes = await fetch(`${baseUrl}/api/admin/mano/catalogo-busca?q=0205020046`, { headers: regHdr });
+    assert.equal(catRes.status, 200);
+    const catBody = await catRes.json();
+    assert.equal(catBody.ok, true);
+    assert.ok(Array.isArray(catBody.resultados));
+    assert.ok(catBody.resultados.some(r => /ABDOMEN TOTAL/i.test(r.name)));
+    assert.ok(catBody.resultados.some(r => /PAREDE ABDOMINAL/i.test(r.name)));
 
     // Regulador -> 200 em página, status, listagem (dispara limpeza expirada!)
-    const regHdr = { 'x-test-role': 'regulador' };
     assert.equal((await fetch(`${baseUrl}/admin/mano`, { headers: regHdr })).status, 200);
     const stRes = await fetch(`${baseUrl}/api/admin/mano/status`, { headers: regHdr });
     assert.equal(stRes.status, 200);

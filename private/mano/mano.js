@@ -561,6 +561,94 @@
       _filtroTexto = String(ev.target?.value || '');
       renderLista();
     });
+
+    // Busca rápida no catálogo oficial SISREG por Nome ou Código de 10 dígitos
+    let _catBuscaTimer = null;
+    const catBuscaInput = el('mano-catalogo-busca');
+    const catSugBox = el('mano-catalogo-sugestoes');
+    const fecharSugestoesCatalogo = () => {
+      if (!catSugBox) return;
+      catSugBox.hidden = true;
+      catSugBox.innerHTML = '';
+    };
+    const extrairPaGrupoCatalogo = (hier) => {
+      const h = String(hier || '').trim();
+      if (!h) return '';
+      const partes = h.split('>').map(s => s.trim()).filter(Boolean);
+      const alvo = partes.length > 1 ? partes[partes.length - 1] : partes[0];
+      return alvo.replace(/^\d+(?:\.\d+)*\.?\s*/, '').trim();
+    };
+    const inserirProcedimentoCatalogo = (item) => {
+      if (!item || !item.name) return;
+      const code = String(item.code || '').replace(/\D/g, '');
+      const linha = /^0\d{9}$/.test(code) ? `${item.name} (${code})` : item.name;
+      const tx = el('f-procedimento_nome');
+      if (tx) {
+        const existentes = String(tx.value || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+        const norm = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        if (!existentes.some(e => norm(e) === norm(linha))) {
+          existentes.push(linha);
+          tx.value = existentes.join('\n');
+        }
+      }
+      const fPa = el('f-pa');
+      if (fPa && !String(fPa.value || '').trim()) {
+        const grupo = extrairPaGrupoCatalogo(item.hierarchy);
+        if (grupo) fPa.value = grupo;
+      }
+      if (catBuscaInput) catBuscaInput.value = '';
+      fecharSugestoesCatalogo();
+      definirFeedback(`Adicionado: ${linha}`);
+    };
+    catBuscaInput?.addEventListener('input', ev => {
+      const q = String(ev.target?.value || '').trim();
+      if (_catBuscaTimer) clearTimeout(_catBuscaTimer);
+      if (q.length < 2) {
+        fecharSugestoesCatalogo();
+        return;
+      }
+      _catBuscaTimer = setTimeout(async () => {
+        try {
+          const data = await apiJson(`/api/admin/mano/catalogo-busca?q=${encodeURIComponent(q)}`);
+          if (!catSugBox) return;
+          const lista = Array.isArray(data?.resultados) ? data.resultados : [];
+          catSugBox.innerHTML = '';
+          if (lista.length === 0) {
+            const emp = document.createElement('div');
+            emp.className = 'mano-cat-empty';
+            emp.textContent = 'Nenhum procedimento encontrado no catálogo para esta busca.';
+            catSugBox.appendChild(emp);
+            catSugBox.hidden = false;
+            return;
+          }
+          for (const it of lista) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'mano-cat-item';
+            const spNome = document.createElement('span');
+            spNome.className = 'mano-cat-item-nome';
+            spNome.textContent = it.name;
+            b.appendChild(spNome);
+            if (it.code && /^0\d{9}$/.test(String(it.code).replace(/\D/g, ''))) {
+              const spCod = document.createElement('span');
+              spCod.className = 'mano-cat-item-code';
+              spCod.textContent = String(it.code).replace(/\D/g, '');
+              b.appendChild(spCod);
+            }
+            b.addEventListener('click', () => inserirProcedimentoCatalogo(it));
+            catSugBox.appendChild(b);
+          }
+          catSugBox.hidden = false;
+        } catch {
+          fecharSugestoesCatalogo();
+        }
+      }, 180);
+    });
+    document.addEventListener('click', ev => {
+      if (!catSugBox || catSugBox.hidden) return;
+      if (ev.target === catBuscaInput || catSugBox.contains(ev.target)) return;
+      fecharSugestoesCatalogo();
+    });
     el('mano-filtros-status')?.addEventListener('click', ev => {
       const btn = ev.target?.closest?.('.mano-filter-chip');
       if (!btn) return;
