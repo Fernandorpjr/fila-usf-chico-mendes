@@ -54,6 +54,7 @@ const {
   isValidGatePass,
   isValidAdminPass,
   isValidManagerPass,
+  isValidReguladorPass,
   resolvePrivilegedRole,
   isPublicApiRoute,
   verifySameOriginMutation,
@@ -439,7 +440,7 @@ app.use('/api', async (req, res, next) => {
   if (!isPublicApiRoute(req.method, req.path)) {
     const sess = getSessionFromRequest(req);
     const adminHdr = req.headers['x-admin-password'] || req.headers['x-admin-pass'];
-    const headerRole = resolvePrivilegedRole(adminHdr);
+    const headerRole = resolvePrivilegedRole(adminHdr) || (isValidReguladorPass(adminHdr) ? 'regulador' : null);
     if (!sess && !headerRole) {
       return res.status(401).json({
         error: 'Sessão não autenticada ou expirada. Faça login novamente.',
@@ -1254,10 +1255,20 @@ app.post('/api/auth/login', async (req, res) => {
         expiresInMs: SESSION_TTL_MS
       });
     }
+    if (isValidReguladorPass(senha)) {
+      await resetarTentativasAuthDispositivo(pool, estado.deviceId);
+      setSessionCookie(res, 'regulador');
+      return res.json({
+        ok: true,
+        authenticated: true,
+        role: 'regulador',
+        expiresInMs: SESSION_TTL_MS
+      });
+    }
     if (isValidGatePass(senha)) {
       await resetarTentativasAuthDispositivo(pool, estado.deviceId);
       const sessAtual = getSessionFromRequest(req);
-      const roleEfetivo = (sessAtual && (sessAtual.role === 'admin' || sessAtual.role === 'gerente'))
+      const roleEfetivo = (sessAtual && (sessAtual.role === 'admin' || sessAtual.role === 'gerente' || sessAtual.role === 'regulador'))
         ? sessAtual.role
         : 'staff';
       setSessionCookie(res, roleEfetivo);
@@ -1346,7 +1357,7 @@ app.get('/api/auth/session', async (req, res) => {
 // Verify admin or gerente password (issues session cookie + per-device progressive lockout)
 app.post('/api/verify-admin', async (req, res) => {
   try {
-    const { senha, modo_emergencia, apenas_admin } = req.body || {};
+    const { senha, modo_emergencia, apenas_admin, permitir_regulador } = req.body || {};
     const ip = getClientIp(req);
     const rlVerify = checkRateLimit('verify_admin_ip', ip, 25, 5 * 60 * 1000);
     if (!rlVerify.allowed) {
@@ -1432,6 +1443,21 @@ app.post('/api/verify-admin', async (req, res) => {
       await resetarTentativasAuthDispositivo(pool, estado.deviceId);
       setSessionCookie(res, role);
       return res.json({ valid: true, role });
+    }
+
+    if (isValidReguladorPass(senha)) {
+      if (apenas_admin) {
+        return res.status(403).json({
+          valid: false,
+          role: 'regulador',
+          error: 'Ação restrita ao Administrador. A senha de regulador não libera este recurso.'
+        });
+      }
+      if (permitir_regulador === true) {
+        await resetarTentativasAuthDispositivo(pool, estado.deviceId);
+        setSessionCookie(res, 'regulador');
+        return res.json({ valid: true, role: 'regulador' });
+      }
     }
 
     const falha = await registrarFalhaAuthDispositivo(req, res, pool);
@@ -8547,7 +8573,7 @@ app.get('/api/admin/relatorio-prioridade-busca', async (req, res) => {
  * // });
  * ============================================================================ */
 
-setupMano(app, pool, { getSessionFromRequest, isValidAdminPass });
+setupMano(app, pool, { getSessionFromRequest, isValidAdminPass, isValidReguladorPass });
 
 // Serve dashboard page
 app.get('/dashboard', (req, res) => {

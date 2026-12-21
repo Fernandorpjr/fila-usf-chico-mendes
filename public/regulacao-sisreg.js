@@ -1357,8 +1357,14 @@
   function isAdminManoPermitido() {
     try {
       if (typeof isAdmin !== 'undefined' && isAdmin) return true;
+      if (typeof isRegulador !== 'undefined' && isRegulador) return true;
     } catch (_) {}
-    return Boolean(typeof document !== 'undefined' && document.body && document.body.classList && document.body.classList.contains('admin-active'));
+    return Boolean(
+      typeof document !== 'undefined' &&
+      document.body &&
+      document.body.classList &&
+      (document.body.classList.contains('admin-active') || document.body.classList.contains('regulador-active'))
+    );
   }
 
   function mapearRiscoParaCaraterMano(riscoRaw) {

@@ -204,6 +204,10 @@ test('Mano Fase 1 (Segurança Admin & Privacidade): bloqueia 401/403 para não-a
   assert.equal(regSisregSrc.includes('extrairPaLimpoDaHierarquia'), true);
   assert.equal(frontHtml.includes('id="btn-fechar-pagina"'), true);
   assert.equal(frontHtml.includes('id="btn-fechar-editor"'), true);
+  assert.equal(frontHtml.includes('id="btn-excluir-atendimento"'), true);
+  assert.equal(frontHtml.includes('id="btn-limpar-concluidos"'), true);
+  assert.equal(frontHtml.includes('id="mano-role-badge"'), true);
+  assert.equal(frontHtml.includes('class="mano-filter-chip active" data-filtro="pendente"'), true);
   assert.equal(frontHtml.includes('class="mano-empty-steps"'), true);
   assert.equal(frontHtml.includes('id="f-pa"'), true);
   assert.equal(frontHtml.includes('id="f-procedimento_nome"'), true);
@@ -662,4 +666,200 @@ test('Mano Melhoria 2 (POST /ler-ia sob demanda): protege 401/403, usa Gemini pa
     else process.env.OCR_IA_DESATIVADO = prevDesativado;
     server.close();
   }
+});
+
+test('Mano v1.5 (Perfil Regulador, Exclusão Individual, Limpar Concluídos e Limpeza Automática)', async () => {
+  const seg = require('../lib/seguranca');
+  const prevRegPlain = process.env.REGULADOR_PASSWORDS;
+  const prevRegHash = process.env.REGULADOR_HASHES;
+  const prevAdminPlain = process.env.ADMIN_PASSWORDS;
+  const prevMgrPlain = process.env.MANAGER_PASSWORDS;
+
+  try {
+    delete process.env.REGULADOR_PASSWORDS;
+    delete process.env.REGULADOR_HASHES;
+    process.env.ADMIN_PASSWORDS = 'admin-fake-test-999';
+    process.env.MANAGER_PASSWORDS = 'mgr-fake-test-888';
+
+    // Sem variável configurada, ninguém entra como regulador
+    assert.equal(seg.isValidReguladorPass('reg-teste-xyz'), false);
+
+    // Via REGULADOR_PASSWORDS
+    process.env.REGULADOR_PASSWORDS = 'reg-teste-xyz';
+    assert.equal(seg.isValidReguladorPass('reg-teste-xyz'), true);
+    assert.equal(seg.isValidReguladorPass('senha-errada'), false);
+    assert.equal(seg.isValidReguladorPass('admin-fake-test-999'), false);
+    assert.equal(seg.isValidReguladorPass('mgr-fake-test-888'), false);
+    // Regulador NUNCA é resolvido como admin/gerente
+    assert.equal(seg.resolvePrivilegedRole('reg-teste-xyz'), null);
+
+    // Via REGULADOR_HASHES
+    delete process.env.REGULADOR_PASSWORDS;
+    process.env.REGULADOR_HASHES = seg.sha256Hex('reg-hash-fake-777');
+    assert.equal(seg.isValidReguladorPass('reg-hash-fake-777'), true);
+    assert.equal(seg.isValidReguladorPass('reg-teste-xyz'), false);
+
+    // Verifica sessão assinada preservando role='regulador'
+    const tokReg = seg.createSessionToken('regulador');
+    const verified = seg.verifySessionToken(tokReg);
+    assert.equal(verified?.role, 'regulador');
+  } finally {
+    if (prevRegPlain === undefined) delete process.env.REGULADOR_PASSWORDS;
+    else process.env.REGULADOR_PASSWORDS = prevRegPlain;
+    if (prevRegHash === undefined) delete process.env.REGULADOR_HASHES;
+    else process.env.REGULADOR_HASHES = prevRegHash;
+    if (prevAdminPlain === undefined) delete process.env.ADMIN_PASSWORDS;
+    else process.env.ADMIN_PASSWORDS = prevAdminPlain;
+    if (prevMgrPlain === undefined) delete process.env.MANAGER_PASSWORDS;
+    else process.env.MANAGER_PASSWORDS = prevMgrPlain;
+  }
+
+  // Simula banco para rotas de acesso do regulador + DELETE individual + DELETE concluídos + limpeza expirada
+  const state = {
+    patients: [
+      { id: 10, nome: 'PACIENTE PENDENTE', status: 'aguardando' },
+      { id: 20, nome: 'PACIENTE CONCLUIDO', status: 'atendido' },
+      { id: 30, nome: 'PACIENTE RECEITA COMUM', status: 'aguardando' }
+    ],
+    previas: [
+      { patient_id: 10, tipo: 'sisreg' },
+      { patient_id: 20, tipo: 'sisreg' },
+      { patient_id: 30, tipo: 'comum' }
+    ],
+    mano: [
+      { patient_id: 10, status: 'pendente' },
+      { patient_id: 20, status: 'concluido' },
+      { patient_id: 99, status: 'pendente', expira_dias: -1 }
+    ]
+  };
+  let limpezaExpiradasChamada = 0;
+
+  const mockPool = {
+    async query(sqlRaw, params = []) {
+      const sql = String(sqlRaw).replace(/\s+/g, ' ').trim();
+      if (sql.includes("to_regclass('public.mano_solicitacoes')")) {
+        return { rows: [{ tbl: 'mano_solicitacoes' }], rowCount: 1 };
+      }
+      if (sql.includes("to_regclass('public.receitas_previas')")) {
+        return { rows: [{ tbl: 'receitas_previas' }], rowCount: 1 };
+      }
+      if (sql.startsWith('DELETE FROM mano_solicitacoes WHERE expira_em < CURRENT_TIMESTAMP')) {
+        limpezaExpiradasChamada++;
+        const before = state.mano.length;
+        state.mano = state.mano.filter(m => !(m.expira_dias < 0));
+        return { rows: [], rowCount: before - state.mano.length };
+      }
+      if (sql.startsWith('SELECT rp.id AS previa_id')) {
+        return { rows: state.previas.filter(p => p.tipo === 'sisreg'), rowCount: 2 };
+      }
+      if (sql.startsWith("SELECT patient_id FROM mano_solicitacoes WHERE status = 'concluido'")) {
+        const rows = state.mano.filter(m => m.status === 'concluido').map(m => ({ patient_id: m.patient_id }));
+        return { rows, rowCount: rows.length };
+      }
+      if (sql.startsWith('DELETE FROM receitas_previas WHERE patient_id = ANY($1::int[])')) {
+        const ids = params[0] || [];
+        const before = state.previas.length;
+        state.previas = state.previas.filter(p => !(ids.includes(p.patient_id) && p.tipo === 'sisreg'));
+        return { rows: [], rowCount: before - state.previas.length };
+      }
+      if (sql.startsWith("DELETE FROM mano_solicitacoes WHERE status = 'concluido'")) {
+        const before = state.mano.length;
+        state.mano = state.mano.filter(m => m.status !== 'concluido');
+        return { rows: [], rowCount: before - state.mano.length };
+      }
+      if (sql.startsWith('DELETE FROM receitas_previas WHERE patient_id = $1')) {
+        const pid = Number(params[0]);
+        const matched = state.previas.filter(p => p.patient_id === pid && p.tipo === 'sisreg');
+        state.previas = state.previas.filter(p => !(p.patient_id === pid && p.tipo === 'sisreg'));
+        return { rows: matched.map(m => ({ id: m.patient_id })), rowCount: matched.length };
+      }
+      if (sql.startsWith('DELETE FROM mano_solicitacoes WHERE patient_id = $1')) {
+        const pid = Number(params[0]);
+        const matched = state.mano.filter(m => m.patient_id === pid);
+        state.mano = state.mano.filter(m => m.patient_id !== pid);
+        return { rows: matched.map(m => ({ id: m.patient_id })), rowCount: matched.length };
+      }
+      return { rows: [], rowCount: 0 };
+    }
+  };
+
+  const app = express();
+  app.use(express.json());
+  setupMano(app, mockPool, {
+    getSessionFromRequest(req) {
+      const r = req.headers['x-test-role'];
+      return r ? { role: r, usuario: r } : null;
+    },
+    isValidAdminPass: pass => pass === 'admin-fake-test-999',
+    isValidReguladorPass: pass => pass === 'reg-teste-xyz'
+  });
+
+  const server = await new Promise(resolve => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    // Anônimo -> 401; gerente e staff -> 403 em DELETE e status
+    assert.equal((await fetch(`${baseUrl}/api/admin/mano/atendimentos/10`, { method: 'DELETE' })).status, 401);
+    assert.equal((await fetch(`${baseUrl}/api/admin/mano/atendimentos/10`, { method: 'DELETE', headers: { 'x-test-role': 'gerente' } })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/admin/mano/atendimentos-concluidos`, { method: 'DELETE', headers: { 'x-test-role': 'staff' } })).status, 403);
+
+    // Regulador -> 200 em página, status, listagem (dispara limpeza expirada!)
+    const regHdr = { 'x-test-role': 'regulador' };
+    assert.equal((await fetch(`${baseUrl}/admin/mano`, { headers: regHdr })).status, 200);
+    const stRes = await fetch(`${baseUrl}/api/admin/mano/status`, { headers: regHdr });
+    assert.equal(stRes.status, 200);
+    assert.equal((await stRes.json()).role, 'regulador');
+
+    const listRes = await fetch(`${baseUrl}/api/admin/mano/atendimentos`, { headers: regHdr });
+    assert.equal(listRes.status, 200);
+    assert.ok(limpezaExpiradasChamada >= 1);
+    assert.equal(state.mano.some(m => m.patient_id === 99), false);
+
+    // Header direto de regulador também funciona
+    const stHdr = await fetch(`${baseUrl}/api/admin/mano/status`, {
+      headers: { 'x-admin-password': 'reg-teste-xyz' }
+    });
+    assert.equal(stHdr.status, 200);
+    assert.equal((await stHdr.json()).role, 'regulador');
+
+    // Limpar concluídos remove somente id 20 e preserva id 10 (pendente) e patients intactos
+    const rBatch = await fetch(`${baseUrl}/api/admin/mano/atendimentos-concluidos`, {
+      method: 'DELETE',
+      headers: regHdr
+    });
+    assert.equal(rBatch.status, 200);
+    assert.equal((await rBatch.json()).total_excluidos, 1);
+    assert.equal(state.mano.some(m => m.patient_id === 20), false);
+    assert.equal(state.mano.some(m => m.patient_id === 10), true);
+    assert.equal(state.patients.length, 3);
+
+    // Receita comum (30) nunca é excluída pelo DELETE do Mano
+    const rComum = await fetch(`${baseUrl}/api/admin/mano/atendimentos/30`, {
+      method: 'DELETE',
+      headers: regHdr
+    });
+    assert.equal(rComum.status, 404);
+    assert.equal(state.previas.some(p => p.patient_id === 30), true);
+
+    // Excluir individual pendente (10) remove do Mano e de receitas_previas, mantendo patients!
+    const rDel = await fetch(`${baseUrl}/api/admin/mano/atendimentos/10`, {
+      method: 'DELETE',
+      headers: regHdr
+    });
+    assert.equal(rDel.status, 200);
+    assert.equal(state.previas.some(p => p.patient_id === 10), false);
+    assert.equal(state.mano.some(m => m.patient_id === 10), false);
+    assert.equal(state.patients.length, 3);
+  } finally {
+    server.close();
+  }
+
+  // Botão do Regulador é injetado dinamicamente em .header-right sem expor /admin/mano em public/index.html
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  assert.equal(indexHtml.includes('/admin/mano'), false);
+  const appSrc = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+  assert.equal(appSrc.includes('function syncReguladorManoMenuButton('), true);
+  assert.equal(appSrc.includes('permitir_regulador: true'), true);
 });

@@ -11,7 +11,8 @@
   let _extReqSeq = 0;
   let _lendoIa = false;
   let _filtroTexto = '';
-  let _filtroStatus = 'todos';
+  let _filtroStatus = 'pendente';
+  let _roleAtual = 'admin';
   let _autoSelecaoPendente = (() => {
     try {
       const p = new URLSearchParams(window.location.search).get('patient_id');
@@ -120,10 +121,85 @@
     img.style.transform = `scale(${_zoom}) rotate(${_rot}deg)`;
   }
 
+  function calcularBadgePrazo(item) {
+    const expRaw = item?.expira_em;
+    if (!expRaw) return null;
+    const expMs = new Date(expRaw).getTime();
+    if (!Number.isFinite(expMs)) return null;
+    const diffMs = expMs - Date.now();
+    const diffDias = Math.ceil(diffMs / (24 * 60 * 60 * 1000));
+    if (diffDias <= 0) return { label: 'Expira hoje', cls: 'mano-age-badge mano-age-urgent' };
+    if (diffDias === 1) return { label: 'Expira amanhã', cls: 'mano-age-badge mano-age-warn' };
+    if (diffDias <= 2) return { label: `${diffDias}d`, cls: 'mano-age-badge mano-age-warn' };
+    return { label: `${diffDias}d`, cls: 'mano-age-badge' };
+  }
+
+  function atualizarContadoresFiltros() {
+    let qtdPendentes = 0;
+    let qtdConcluidos = 0;
+    for (const item of _atendimentos) {
+      const st = String(item.mano_status || 'pendente').toLowerCase();
+      if (st === 'concluido') qtdConcluidos++;
+      else qtdPendentes++;
+    }
+    const qtdTodos = _atendimentos.length;
+    const rotulos = {
+      pendente: `Pendentes (${qtdPendentes})`,
+      concluido: `Concluídos (${qtdConcluidos})`,
+      todos: `Todos (${qtdTodos})`
+    };
+    document.querySelectorAll('#mano-filtros-status .mano-filter-chip').forEach(btn => {
+      const key = btn.getAttribute('data-filtro');
+      if (key && rotulos[key]) btn.textContent = rotulos[key];
+    });
+    const btnLimparConc = el('btn-limpar-concluidos');
+    const lblLimparConc = el('btn-limpar-concluidos-lbl');
+    if (btnLimparConc) {
+      btnLimparConc.hidden = qtdConcluidos === 0;
+      if (lblLimparConc) {
+        lblLimparConc.textContent = `Limpar concluídos (${qtdConcluidos})`;
+      }
+    }
+  }
+
+  function fecharEditorLocal() {
+    _selecionado = null;
+    const ed = el('mano-editor');
+    const emp = el('mano-empty');
+    if (ed) ed.hidden = true;
+    if (emp) emp.hidden = false;
+  }
+
+  async function excluirAtendimentoMano(item) {
+    if (!item || !item.patient_id) return;
+    const nome = item.fila_nome || item.paciente_nome_ocr || `Atendimento #${item.patient_id}`;
+    const ativoFila = ['aguardando', 'chamado'].includes(String(item.fila_status || '').toLowerCase());
+    const avisoFila = ativoFila
+      ? '\n\nATENÇÃO: este paciente ainda está ativo na fila. O paciente NÃO será removido da fila, mas o anexo/encaminhamento sairá do Mano.'
+      : '\n\nO paciente permanecerá no histórico da fila; apenas o encaminhamento e anexo do Mano serão excluídos.';
+    const confirmou = window.confirm(`Excluir encaminhamento de "${nome}" do Mano agora (sem esperar 7 dias)?${avisoFila}`);
+    if (!confirmou) return;
+    try {
+      await apiJson(`/api/admin/mano/atendimentos/${item.patient_id}`, { method: 'DELETE' });
+      if (_selecionado && Number(_selecionado.patient_id) === Number(item.patient_id)) {
+        fecharEditorLocal();
+        if (_extensaoConectada) {
+          await enviarMensagemExtensao('MANO_EXT_LIMPAR_PAYLOAD', null, 900);
+          atualizarSeloExtensao(true, _extVersao || '1.4.0', false);
+        }
+      }
+      await carregarTudo();
+      definirFeedback(`Encaminhamento de "${nome}" excluído do Mano.`);
+    } catch (err) {
+      definirFeedback(err.message || 'Falha ao excluir encaminhamento.', true);
+    }
+  }
+
   function renderLista() {
     const box = el('mano-lista');
     const badge = el('mano-total-badge');
     if (!box) return;
+    atualizarContadoresFiltros();
     const termo = String(_filtroTexto || '').trim().toLowerCase();
     const filtrados = _atendimentos.filter(item => {
       const st = String(item.mano_status || 'pendente').toLowerCase();
@@ -140,14 +216,21 @@
     if (filtrados.length === 0) {
       const p = document.createElement('p');
       p.className = 'muted';
-      p.textContent = _atendimentos.length === 0
-        ? 'Nenhum encaminhamento recente encontrado nos últimos 7 dias.'
-        : 'Nenhum atendimento corresponde ao filtro atual.';
+      if (_atendimentos.length === 0) {
+        p.textContent = 'Nenhum encaminhamento recente encontrado nos últimos 7 dias.';
+      } else if (_filtroStatus === 'pendente') {
+        p.textContent = 'Nenhum encaminhamento pendente no momento. Veja "Concluídos" ou "Todos".';
+      } else {
+        p.textContent = 'Nenhum atendimento corresponde ao filtro atual.';
+      }
       box.appendChild(p);
       return;
     }
 
     for (const item of filtrados) {
+      const row = document.createElement('div');
+      row.className = 'mano-item-row';
+
       const btn = document.createElement('button');
       btn.type = 'button';
       const statusCls = item.mano_status === 'concluido'
@@ -155,22 +238,49 @@
         : (item.mano_status === 'em_revisao' ? 'status-revisao' : 'status-pendente');
       btn.className = `mano-item ${statusCls}${_selecionado && Number(_selecionado.patient_id) === Number(item.patient_id) ? ' active' : ''}`;
 
+      const topRow = document.createElement('div');
+      topRow.className = 'mano-item-top';
+
       const titulo = document.createElement('div');
       titulo.className = 'mano-item-title';
       titulo.textContent = item.fila_nome || item.paciente_nome_ocr || `Atendimento #${item.patient_id}`;
+      topRow.appendChild(titulo);
+
+      const prazo = calcularBadgePrazo(item);
+      if (prazo) {
+        const ageSpan = document.createElement('span');
+        ageSpan.className = prazo.cls;
+        ageSpan.textContent = prazo.label;
+        ageSpan.title = 'Tempo restante até expirar automaticamente (7 dias)';
+        topRow.appendChild(ageSpan);
+      }
 
       const sub = document.createElement('div');
       sub.className = 'mano-item-sub';
       const statusTxt = item.mano_status === 'concluido'
-        ? `✅ Concluído (${item.codigo_solicitacao || ''})`
-        : (item.mano_status === 'em_revisao' ? '📝 Em revisão' : '⏳ Pendente');
-      const anexTxt = item.anexo_apagado ? 'Anexo apagado' : (item.tem_imagem ? '📎 Anexo pronto' : 'Sem binário');
+        ? `Concluído (${item.codigo_solicitacao || ''})`
+        : (item.mano_status === 'em_revisao' ? 'Em revisão' : 'Pendente');
+      const anexTxt = item.anexo_apagado ? 'Anexo apagado' : (item.tem_imagem ? 'Anexo pronto' : 'Sem binário');
       sub.textContent = `${statusTxt} · ${anexTxt}`;
 
-      btn.appendChild(titulo);
+      btn.appendChild(topRow);
       btn.appendChild(sub);
       btn.addEventListener('click', () => selecionarAtendimento(item));
-      box.appendChild(btn);
+
+      const btnDel = document.createElement('button');
+      btnDel.type = 'button';
+      btnDel.className = 'mano-item-del';
+      btnDel.title = 'Excluir encaminhamento do Mano agora';
+      btnDel.setAttribute('aria-label', `Excluir encaminhamento de ${titulo.textContent}`);
+      btnDel.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>';
+      btnDel.addEventListener('click', ev => {
+        ev.stopPropagation();
+        void excluirAtendimentoMano(item);
+      });
+
+      row.appendChild(btn);
+      row.appendChild(btnDel);
+      box.appendChild(row);
     }
   }
 
@@ -354,7 +464,17 @@
       if (dbPill) {
         dbPill.textContent = st.db_endpoint_host ? `Banco: ${st.db_endpoint_host}` : 'Banco conectado';
       }
+      _roleAtual = st.role === 'regulador' ? 'regulador' : 'admin';
+      const roleLbl = el('mano-role-label');
+      if (roleLbl) {
+        roleLbl.textContent = _roleAtual === 'regulador' ? 'REGULADOR' : 'ADMIN';
+      }
       _atendimentos = lista.atendimentos || [];
+      if (_selecionado) {
+        const atualizado = _atendimentos.find(a => Number(a.patient_id) === Number(_selecionado.patient_id));
+        if (atualizado) _selecionado = atualizado;
+        else fecharEditorLocal();
+      }
       renderLista();
       if (_autoSelecaoPendente) {
         const alvoId = _autoSelecaoPendente;
@@ -399,13 +519,30 @@
       }, 150);
     });
     el('btn-fechar-editor')?.addEventListener('click', () => {
-      _selecionado = null;
-      const ed = el('mano-editor');
-      const emp = el('mano-empty');
-      if (ed) ed.hidden = true;
-      if (emp) emp.hidden = false;
+      fecharEditorLocal();
       definirFeedback('');
       renderLista();
+    });
+    el('btn-excluir-atendimento')?.addEventListener('click', () => {
+      if (_selecionado) void excluirAtendimentoMano(_selecionado);
+    });
+    el('btn-limpar-concluidos')?.addEventListener('click', async () => {
+      const concluidos = _atendimentos.filter(a => String(a.mano_status || '').toLowerCase() === 'concluido');
+      if (concluidos.length === 0) return;
+      const ok = window.confirm(
+        `Remover ${concluidos.length} encaminhamento(s) já concluído(s) do Mano agora?\n\nItens pendentes e pacientes da fila NÃO serão afetados.`
+      );
+      if (!ok) return;
+      try {
+        const res = await apiJson('/api/admin/mano/atendimentos-concluidos', { method: 'DELETE' });
+        if (_selecionado && String(_selecionado.mano_status || '').toLowerCase() === 'concluido') {
+          fecharEditorLocal();
+        }
+        await carregarTudo();
+        definirFeedback(`${res.total_excluidos || 0} encaminhamento(s) concluído(s) removido(s) do Mano.`);
+      } catch (err) {
+        definirFeedback(err.message || 'Falha ao limpar concluídos.', true);
+      }
     });
     el('mano-ext-pill')?.addEventListener('click', async () => {
       const res = await verificarConexaoExtensao();

@@ -822,3 +822,91 @@ body {
     transform: none !important;
   }
 }
+
+/* Melhorias v1.5: exclusão individual, limpeza em lote, contadores e prazo */
+.btn-danger-soft {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+
+.btn-danger-soft:hover:not(:disabled) {
+  background: #fee2e2;
+  border-color: #f87171;
+  filter: none;
+}
+
+.mano-clear-done-btn {
+  width: 100%;
+  margin-bottom: 10px;
+}
+
+.mano-item-row {
+  display: flex;
+  align-items: stretch;
+  gap: 5px;
+}
+
+.mano-item-row .mano-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.mano-item-del {
+  flex: 0 0 32px;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: #fff5f5;
+  color: #b91c1c;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.mano-item-del:hover {
+  background: #fee2e2;
+  border-color: #f87171;
+}
+
+.mano-item-del:focus-visible {
+  outline: 2px solid #dc2626;
+  outline-offset: 2px;
+}
+
+.mano-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mano-item-top .mano-item-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mano-age-badge {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #075985;
+}
+
+.mano-age-badge.mano-age-warn {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.mano-age-badge.mano-age-urgent {
+  background: #fee2e2;
+  color: #991b1b;
+}

@@ -470,10 +470,11 @@ async function checkGateSession() {
         isGateAuthenticated = true;
         gateDeviceBlocked = false;
         limparBloqueioTemporarioPortal();
-        if (data.role === 'admin' || data.role === 'gerente') {
+        if (data.role === 'admin' || data.role === 'gerente' || data.role === 'regulador') {
           userRole = data.role;
           isAdmin = data.role === 'admin';
           isGerente = data.role === 'gerente';
+          isRegulador = data.role === 'regulador';
           if (typeof updateAdminUI === 'function') updateAdminUI();
         }
         try {
@@ -569,10 +570,11 @@ async function tentarEntrar() {
     isGateAuthenticated = true;
     gateDeviceBlocked = false;
     limparBloqueioTemporarioPortal();
-    if (data.role === 'admin' || data.role === 'gerente') {
+    if (data.role === 'admin' || data.role === 'gerente' || data.role === 'regulador') {
       userRole = data.role;
       isAdmin = data.role === 'admin';
       isGerente = data.role === 'gerente';
+      isRegulador = data.role === 'regulador';
       adminPassword = senha;
       try {
         sessionStorage.setItem('usf_admin_pwd', senha);
@@ -1203,7 +1205,7 @@ const _spokenCallIds = new Set();
 let _loadingPendingVoiceCalls = false;
 const _processedVoiceCallIds = new Set();
 let _silencioBroadcastInit = false;
-let isAdmin = false, isGerente = false, userRole = 'staff', adminPassword = null, alertedPatients = new Set();
+let isAdmin = false, isGerente = false, isRegulador = false, userRole = 'staff', adminPassword = null, alertedPatients = new Set();
 function isManagerOrAdmin() {
   return Boolean(isAdmin || isGerente);
 }
@@ -1255,11 +1257,12 @@ try {
   const _savedAdmin = sessionStorage.getItem('usf_admin_pwd');
   const _savedRole = sessionStorage.getItem('usf_user_role');
   if (_savedAdmin) {
-    verifyAdminPasswordServer(_savedAdmin).then(res => {
-      if (res.ok && (res.role === 'admin' || res.role === 'gerente')) {
+    verifyAdminPasswordServer(_savedAdmin, { permitir_regulador: true }).then(res => {
+      if (res.ok && (res.role === 'admin' || res.role === 'gerente' || res.role === 'regulador')) {
         userRole = res.role;
         isAdmin = res.role === 'admin';
         isGerente = res.role === 'gerente';
+        isRegulador = res.role === 'regulador';
         adminPassword = _savedAdmin;
         try { sessionStorage.setItem('usf_user_role', res.role); } catch (e) {}
         if (typeof updateAdminUI === 'function') updateAdminUI();
@@ -1576,11 +1579,12 @@ window.solicitarSenhaMascarada = solicitarSenhaMascarada;
 window.isModalSenhaMascaradaAberto = isModalSenhaMascaradaAberto;
 window.fecharModalSenhaMascarada = fecharModalSenhaMascarada;
 
-// ====== ADMIN / GERENTE ======
+// ====== ADMIN / GERENTE / REGULADOR ======
 async function toggleAdmin() {
-  if (isAdmin || isGerente) {
+  if (isAdmin || isGerente || isRegulador) {
     isAdmin = false;
     isGerente = false;
+    isRegulador = false;
     userRole = 'staff';
     adminPassword = null;
     try {
@@ -1593,26 +1597,55 @@ async function toggleAdmin() {
     return;
   }
   const senha = await solicitarSenhaMascarada({
-    titulo: 'Acesso Gerente / Administrador',
-    mensagem: '🔒 Digite a senha de Gerente ou Administrador:'
+    titulo: 'Acesso Regulador / Gerente / Administrador',
+    mensagem: '🔒 Digite a senha de Regulador, Gerente ou Administrador:'
   });
   if (!senha) return;
   const s = senha.trim();
 
-  const res = await verifyAdminPasswordServer(s);
-  if (res.ok && (res.role === 'admin' || res.role === 'gerente')) {
+  const res = await verifyAdminPasswordServer(s, { permitir_regulador: true });
+  if (res.ok && (res.role === 'admin' || res.role === 'gerente' || res.role === 'regulador')) {
     userRole = res.role;
     isAdmin = res.role === 'admin';
     isGerente = res.role === 'gerente';
+    isRegulador = res.role === 'regulador';
     adminPassword = s;
     try {
       sessionStorage.setItem('usf_admin_pwd', s);
       sessionStorage.setItem('usf_user_role', res.role);
     } catch (e) {}
-    showToast(isAdmin ? '🔓 Modo administrador ativado!' : '👔 Modo gerente ativado!');
+    showToast(
+      isAdmin
+        ? '🔓 Modo administrador ativado!'
+        : (isGerente ? '👔 Modo gerente ativado!' : '📋 Modo regulador ativado — Mano SISREG liberado!')
+    );
     updateAdminUI();
   } else {
     handlePrivilegedAuthFailure(res, '❌ Senha incorreta!');
+  }
+}
+
+function syncReguladorManoMenuButton(ativo) {
+  const existente = document.getElementById('btn-regulador-mano');
+  if (!ativo) {
+    if (existente) existente.remove();
+    return;
+  }
+  const headerRight = document.querySelector('.header-right');
+  const btnAdmin = document.getElementById('btn-admin');
+  if (!headerRight || existente) return;
+  const link = document.createElement('a');
+  link.id = 'btn-regulador-mano';
+  link.href = '/admin/mano';
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.className = 'btn-regulador-mano';
+  link.title = 'Abrir Mano SISREG III (Perfil Regulador)';
+  link.textContent = '📋 Mano SISREG';
+  if (btnAdmin && btnAdmin.parentElement === headerRight) {
+    headerRight.insertBefore(link, btnAdmin);
+  } else {
+    headerRight.appendChild(link);
   }
 }
 
@@ -1646,18 +1679,25 @@ function updateAdminUI() {
     if (isAdmin) {
       btn.textContent = '🔓 Admin';
       btn.classList.add('unlocked');
-      btn.classList.remove('manager');
+      btn.classList.remove('manager', 'regulador');
     } else if (isGerente) {
       btn.textContent = '👔 Gerente';
       btn.classList.add('unlocked', 'manager');
+      btn.classList.remove('regulador');
+    } else if (isRegulador) {
+      btn.textContent = '📋 Regulador';
+      btn.classList.add('unlocked', 'regulador');
+      btn.classList.remove('manager');
     } else {
       btn.textContent = '🔒 Modo Público';
-      btn.classList.remove('unlocked', 'manager');
+      btn.classList.remove('unlocked', 'manager', 'regulador');
     }
   }
   document.body.classList.toggle('admin-active', isAdmin);
   document.body.classList.toggle('manager-active', isGerente);
+  document.body.classList.toggle('regulador-active', isRegulador);
   syncAdminManoMenuButton(Boolean(isAdmin));
+  syncReguladorManoMenuButton(Boolean(isRegulador && !isAdmin));
 
   document.querySelectorAll('.admin-only-tab').forEach(t => {
     t.style.display = isAdmin ? 'inline-flex' : 'none';
