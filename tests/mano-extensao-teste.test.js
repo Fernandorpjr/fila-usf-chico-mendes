@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão Mano SISREG III v1.6.1 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e trava estrita na última fase', () => {
+test('Extensão Mano SISREG III v1.6.2 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e trava estrita na última fase', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.6.1');
+  assert.equal(manifest.version, '1.6.2');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.background?.service_worker, 'background.js');
 
@@ -720,10 +720,10 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(okRes.attrs['data-mano-ext-version'], '1.6.1');
+  assert.equal(okRes.attrs['data-mano-ext-version'], '1.6.2');
   assert.equal(okRes.posted.length, 1);
   assert.equal(okRes.posted[0].msg.type, 'MANO_EXT_READY');
-  assert.equal(okRes.posted[0].msg.version, '1.6.1');
+  assert.equal(okRes.posted[0].msg.version, '1.6.2');
 
   // 1b) Também conecta na raiz '/' (Prévia Regulação) no domínio oficial
   const raizRes = await executarBridge({
@@ -738,7 +738,7 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.6.1');
+  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.6.2');
   assert.equal(raizRes.posted.length, 1);
   assert.equal(raizRes.posted[0].msg.type, 'MANO_EXT_READY');
   assert.equal(raizRes.posted[0].msg.temDados, true);
@@ -2119,4 +2119,101 @@ test('content.js (v1.6.1): Passo 2 deduplica checkboxes já marcados, ignora cab
   assert.equal(res.preenchidos.filter(p => /\bTGP\b/i.test(p)).length, 1);
   assert.equal(res.avisos.some(a => /diversos/i.test(a)), false);
   assert.equal(res.avisos.length, 0);
+});
+
+test('content.js (v1.6.2): select[name="pa"] analisa todas as opções com discriminadores clínicos (Cirurgia vs Clínica, Diagnose vs Consulta, Pediatria/Retorno/Pré-natal)', () => {
+  const code = fs.readFileSync(path.join(EXT_DIR, 'content.js'), 'utf8');
+  const opcoesSisreg = [
+    { value: '', text: 'Selecione...' },
+    { value: '1', text: '46. CONSULTAS EM GINECOLOGIA' },
+    { value: '2', text: '40. CONSULTAS EM CIRURGIA GINECOLOGICA' },
+    { value: '3', text: '18. CONSULTA EM PEDIATRIA (0301010072)' },
+    { value: '4', text: '41. CONSULTAS EM CIRURGIA PEDIATRICA' },
+    { value: '5', text: '39. CONSULTAS EM CIRURGIA GERAL' },
+    { value: '6', text: '53. CONSULTAS EM PEQUENAS CIRURGIAS' },
+    { value: '7', text: '42. CONSULTAS EM CIRURGIA VASCULAR (ANGIOLOGIA)' },
+    { value: '8', text: '38. CONSULTAS EM CIRURGIA CABECA E PESCOCO' },
+    { value: '9', text: '37. CONSULTAS EM CARDIOLOGIA' },
+    { value: '10', text: '1.5 GRUPO - DIAGNOSE EM CARDIOLOGIA' },
+    { value: '11', text: '1.6 GRUPO - CONSULTAS EM NEUROLOGIA' },
+    { value: '12', text: '63. DIAGNOSE EM NEUROLOGIA' },
+    { value: '13', text: '43. CONSULTAS EM DERMATOLOGIA' },
+    { value: '14', text: '9. CONSULTA EM DERMATOLOGIA - PROGRAMA HANSENIASE (0301010072)' },
+    { value: '15', text: '14. CONSULTA EM OFTALMOLOGIA >14 ANOS (0301010072)' },
+    { value: '16', text: '15. CONSULTA EM OFTALMOLOGIA - PEDIATRIA (0301010072)' },
+    { value: '17', text: '17. CONSULTA EM OFTALMOLOGIA - RETORNO (0301010072)' },
+    { value: '18', text: '33. ATENDIMENTO FISIOTERAPEUTICO' },
+    { value: '19', text: '71. PATOLOGIA CLINICA (EXAMES DE LABORATORIO)' },
+    { value: '20', text: '4. COLETA DE MATERIAL P/ EXAME LABORATORIAL (0201020041)' },
+    { value: '21', text: '5. COLETA DE MATERIAL P/ EXAME LABORATORIAL - PRE-NATAL (0201020041)' },
+    { value: '22', text: '1.11 GRUPO - CONSULTAS EM PRE-NATAL DE ALTO RISCO' },
+    { value: '23', text: '35. CIRURGIA BUCO MAXILO / DIAGNOSTICO ORAL' },
+    { value: '24', text: '30. ATENDIMENTO EM ODONTOLOGIA' }
+  ];
+
+  function testarPa(payload) {
+    const opts = opcoesSisreg.map(o => ({ value: o.value, text: o.text, textContent: o.text, selected: false, disabled: false }));
+    const paEl = {
+      tagName: 'SELECT',
+      options: opts,
+      value: '',
+      selectedIndex: 0,
+      disabled: false,
+      readOnly: false,
+      style: {},
+      getAttribute: k => (k === 'name' ? 'pa' : null),
+      dispatchEvent() {},
+      scrollIntoView() {}
+    };
+    const cidEl = { tagName: 'INPUT', disabled: false, readOnly: false, style: {}, getAttribute: k => (k === 'name' ? 'cid10' : 'text'), dispatchEvent() {}, scrollIntoView() {} };
+    const doc = {
+      body: null,
+      querySelector(sel) {
+        if (sel === 'select[name="pa"]') return paEl;
+        if (sel === 'input[name="cid10"]') return cidEl;
+        return null;
+      },
+      querySelectorAll: () => []
+    };
+    const win = {
+      location: { host: 'sisregiii.saude.gov.br', pathname: '/cgi-bin/marcar' },
+      name: 'f_principal',
+      get top() { return {}; }
+    };
+    const ctx = vm.createContext({
+      window: win,
+      document: doc,
+      Event: class Event { constructor(t) { this.type = t; } },
+      chrome: undefined,
+      console,
+      setTimeout,
+      clearTimeout,
+      Array, Object, String, Number, Boolean, RegExp, Set, Math, Date, parseInt, isNaN
+    });
+    vm.runInContext(code, ctx, { filename: 'content.js' });
+    const res = win.__manoPreencherTelaSisreg(payload);
+    return { value: paEl.value, texto: opts[paEl.selectedIndex]?.text || '', res };
+  }
+
+  const casos = [
+    [{ pa: 'Consulta em cirurgia ginecológica' }, '2'],
+    [{ pa: 'CONSULTAS EM CIRURGIA GINECOLOGICA' }, '2'],
+    [{ pa: 'Consulta em ginecologia' }, '1'],
+    [{ pa: 'GINECOLOGIA', procedimento_nome: 'CONSULTA EM CIRURGIA GINECOLOGICA - MIOMECTOMIA' }, '2'],
+    [{ pa: 'Consulta em cirurgia pediátrica' }, '4'],
+    [{ pa: 'Consulta em pediatria' }, '3'],
+    [{ pa: 'Diagnose em cardiologia' }, '10'],
+    [{ pa: 'Cardiologia' }, '9'],
+    [{ pa: 'Dermatologia' }, '13'],
+    [{ pa: 'Oftalmologia pediatria' }, '16'],
+    [{ pa: 'Oftalmologia retorno' }, '17'],
+    [{ pa: 'Fisioterapia uroginecológica' }, '18'],
+    [{ pa: 'Coleta de exame laboratorial pré-natal' }, '21'],
+    [{ pa: 'Angiologia' }, '7']
+  ];
+
+  for (const [payload, esperado] of casos) {
+    const out = testarPa(payload);
+    assert.equal(out.value, esperado, `Para ${JSON.stringify(payload)} esperava value=${esperado}, obteve value=${out.value} ("${out.texto}") avisos=${JSON.stringify(out.res.avisos)}`);
+  }
 });

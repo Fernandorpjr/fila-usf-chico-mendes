@@ -1125,3 +1125,44 @@ test('POST /api/admin/mano/mapear-exames-ia protege 401/403 e mapeia abreviaçõ
     await new Promise(resolve => server.close(resolve));
   }
 });
+
+test('GET /api/admin/mano/pa-opcoes exige admin/regulador e lista todos os grupos PA oficiais incluindo cirurgia ginecológica', async () => {
+  const express = require('express');
+  const http = require('node:http');
+  const app = express();
+  const mockPool = { query: async () => ({ rows: [] }) };
+  setupMano(app, mockPool, {
+    getSessionFromRequest: req => {
+      if (req.headers['x-role'] === 'admin') return { role: 'admin', usuario: 'adm' };
+      if (req.headers['x-role'] === 'gerente') return { role: 'gerente', usuario: 'ger' };
+      return null;
+    },
+    isValidAdminPass: () => false,
+    isValidReguladorPass: () => false
+  });
+  const server = http.createServer(app);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    const rAnon = await fetch(`${baseUrl}/api/admin/mano/pa-opcoes`);
+    assert.equal(rAnon.status, 401);
+    const rGer = await fetch(`${baseUrl}/api/admin/mano/pa-opcoes`, { headers: { 'x-role': 'gerente' } });
+    assert.equal(rGer.status, 403);
+    const rAdm = await fetch(`${baseUrl}/api/admin/mano/pa-opcoes`, { headers: { 'x-role': 'admin' } });
+    assert.equal(rAdm.status, 200);
+    const data = await rAdm.json();
+    assert.equal(data.ok, true);
+    assert.ok(data.total >= 70, `Esperado >= 70 grupos PA, obteve ${data.total}`);
+    assert.ok(data.opcoes.some(o => /CONSULTAS EM CIRURGIA GINECOLOGICA/i.test(o)));
+    assert.ok(data.opcoes.some(o => /^.*CONSULTAS EM GINECOLOGIA$/i.test(o)));
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+
+  // enriquecerProcedimentosComCatalogo também devolve pa_sugerido mesmo quando subtipo empata
+  const cat = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'sisreg-catalogo-padrao.json'), 'utf8'));
+  const enr = enriquecerProcedimentosComCatalogo(cat.procedimentos, ['Consulta em cirurgia ginecológica']);
+  assert.equal(enr.pa_sugerido, 'CONSULTAS EM CIRURGIA GINECOLOGICA');
+  assert.equal(enr.total_resolvidos, 0, 'Não deve auto-escolher subtipo arbitrário em empate de código 0301010072');
+});

@@ -619,8 +619,29 @@
     aviso.appendChild(btnApagar);
   }
 
+  let _paOpcoesCarregadas = false;
+
+  async function carregarOpcoesPaDatalist() {
+    if (_paOpcoesCarregadas) return;
+    const dl = el('mano-pa-sugestoes');
+    if (!dl) return;
+    try {
+      const data = await apiJson('/api/admin/mano/pa-opcoes');
+      const opcoes = Array.isArray(data?.opcoes) ? data.opcoes : [];
+      if (opcoes.length === 0) return;
+      dl.innerHTML = '';
+      for (const op of opcoes) {
+        const opt = document.createElement('option');
+        opt.value = op;
+        dl.appendChild(opt);
+      }
+      _paOpcoesCarregadas = true;
+    } catch (_) {}
+  }
+
   async function carregarTudo() {
     definirFeedback('');
+    void carregarOpcoesPaDatalist();
     try {
       const [st, lista] = await Promise.all([
         apiJson('/api/admin/mano/status'),
@@ -1018,7 +1039,7 @@
         nu_cns: campos.nu_cns || campos.cpf || ''
       });
       if (respExt && respExt.ok) {
-        atualizarSeloExtensao(true, respExt.version || _extVersao || '1.6.1', true);
+        atualizarSeloExtensao(true, respExt.version || _extVersao || '1.6.2', true);
         const temDoc = Boolean(String(campos.nu_cns || '').replace(/\D/g, '') || String(campos.cpf || '').replace(/\D/g, ''));
         if (temDoc) {
           definirFeedback('✅ Dados enviados para a memória da Extensão! Vá na aba do SISREG III e use o painel flutuante.');

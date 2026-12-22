@@ -1,11 +1,11 @@
-// Content script do Mano SISREG III (v1.6.1)
+// Content script do Mano SISREG III (v1.6.2)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.6.1';
+  const MANO_EXT_VERSION = '1.6.2';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -488,89 +488,387 @@
       .filter(tok => tok.length >= 3 && !stopwords.has(tok));
   }
 
-  const SINONIMOS_PA_SISREG = [
-    {
-      match: /\bcoleta\b.*\b(laborat|sangue|exame)\b|\b(laborat|sangue|exame)\b.*\bcoleta\b/,
-      alvos: ['coleta de material p/ exame laboratorial', 'coleta de material']
-    },
-    {
-      match: /\bexames?\s+laborator|\bexame\s+de\s+sangue\b|\bhemograma\b|\blaboratorio\b|\bpatologia\s+clinica\b/,
-      alvos: ['patologia clinica (exames de laboratorio)', 'exames de laboratorio', 'patologia clinica']
-    },
-    {
-      match: /\bultrassonograf|\bultra[-\s]?sonograf|\bultrassom\b|\busg\b|\bdoppler\b|\becografia/,
-      alvos: ['exames ultra-sonograficos (doppler) e ecografias', 'exames ultra-sonograficos', 'ecografias', 'doppler']
-    },
-    {
-      match: /\braio\s*x\b|\braiox\b|\brx\b|\bradiograf/,
-      alvos: ['diagnostico por radiologia', 'radiologia']
-    },
-    {
-      match: /\bfisioterap/,
-      alvos: ['atendimento fisioterapeutico', 'fisioterapeutico']
-    },
-    {
-      match: /\bortoped|\btraumato/,
-      alvos: ['traumato-ortopedia', 'ortopedia']
-    },
-    {
-      match: /\botorrino/,
-      alvos: ['otorrinolaringologia']
-    },
-    {
-      match: /\becg\b|\beletrocardiograma\b/,
-      alvos: ['eletrocardiograma']
-    },
-    {
-      match: /\bmapa\b|\bpressao\s+arterial\b/,
-      alvos: ['monitorizacao ambulatorial de pressao arterial']
-    },
-    {
-      match: /\bespirometria\b|\bfuncao\s+pulmonar\b/,
-      alvos: ['prova de funcao pulmonar']
-    },
-    {
-      match: /\bmamografia\b/,
-      alvos: ['mamografia bilateral']
-    },
-    {
-      match: /\bpreventivo\b|\bcolposcopia\b|\bcolpocitologia\b/,
-      alvos: ['colposcopia']
-    },
-    {
-      match: /\bpre[-\s]?natal\b/,
-      alvos: ['pre-natal de alto risco', 'pre-natal']
-    },
-    {
-      match: /\boftalmo/,
-      alvos: ['oftalmologia']
-    },
-    {
-      match: /\bgineco/,
-      alvos: ['ginecologia']
-    },
-    {
-      match: /\bodonto|\bdentista\b/,
-      alvos: ['odontologia', 'odontologica']
-    }
+  const STOPWORDS_PA_SISREG = new Set([
+    'de', 'da', 'do', 'dos', 'das', 'em', 'para', 'com', 'por', 'ao', 'aos',
+    'na', 'no', 'nas', 'nos', 'p', 'e', 'ou', 'grupo', 'procedimento', 'procedimentos',
+    'ambulatorial', 'atendimento', 'adulto', 'adultos', 'material'
+  ]);
+
+  const DISCRIMINADORES_CRITICOS_PA = [
+    { key: 'pediatria', rx: /\b(?:pediatr\w*|infantil|hebiatria|olhinho)\b/, missPen: 120, extraPen: 45 },
+    { key: 'retorno', rx: /\bretorno\b/, missPen: 120, extraPen: 90 },
+    { key: 'hanseniase', rx: /\bhanseniase\b/, missPen: 120, extraPen: 45 },
+    { key: 'tuberculose', rx: /\btuberculose\b/, missPen: 120, extraPen: 45 },
+    { key: 'sifilis', rx: /\bsifilis\b/, missPen: 120, extraPen: 45 },
+    { key: 'pequenas', rx: /\bpequen\w*\b/, missPen: 120, extraPen: 60 },
+    { key: 'cabeca', rx: /\bcabeca\b/, missPen: 120, extraPen: 60 },
+    { key: 'pescoco', rx: /\bpescoco\b/, missPen: 120, extraPen: 60 },
+    { key: 'geral', rx: /\bgeral\b/, missPen: 40, extraPen: 15 },
+    { key: 'vascular', rx: /\b(?:vascular|angiolog\w*)\b/, missPen: 120, extraPen: 60 },
+    { key: 'ginecologia', rx: /\bginecolog\w*\b/, missPen: 120, extraPen: 55 },
+    { key: 'uroginecologia', rx: /\buroginecolog\w*\b/, missPen: 120, extraPen: 55 },
+    { key: 'buco', rx: /\bbuco\b/, missPen: 120, extraPen: 55 },
+    { key: 'maxilo', rx: /\bmaxilo\b/, missPen: 120, extraPen: 55 },
+    { key: 'odontologia', rx: /\bodontolog\w*\b/, missPen: 120, extraPen: 55 },
+    { key: 'primeira', rx: /\bprimeir\w*\b/, missPen: 60, extraPen: 20 },
+    { key: 'fisioterapia', rx: /\bfisioterap\w*\b/, missPen: 140, extraPen: 60 },
+    { key: 'colposcopia', rx: /\bcolposcop\w*\b/, missPen: 120, extraPen: 50 },
+    { key: 'vulvoscopia', rx: /\bvulvoscop\w*\b/, missPen: 120, extraPen: 50 },
+    { key: 'avaliacao', rx: /\bavaliacao\b/, missPen: 25, extraPen: 10 },
+    { key: 'mamografia', rx: /\bmamograf\w*\b/, missPen: 140, extraPen: 60 },
+    { key: 'densitometria', rx: /\bdensitometr\w*\b/, missPen: 140, extraPen: 60 },
+    { key: 'eletrocardiograma', rx: /\beletrocardiogram\w*\b/, missPen: 140, extraPen: 60 },
+    { key: 'eletroneuromiografia', rx: /\beletroneuromiograf\w*\b/, missPen: 140, extraPen: 60 },
+    { key: 'espirometria', rx: /\b(?:espirometr\w*|funcao pulmonar)\b/, missPen: 140, extraPen: 60 },
+    { key: 'ergometrico', rx: /\b(?:ergometric\w*|esforco)\b/, missPen: 140, extraPen: 60 },
+    { key: 'holter', rx: /\bholter\b/, missPen: 140, extraPen: 60 },
+    { key: 'mapa', rx: /\b(?:mapa|monitorizacao ambulatorial)\b/, missPen: 140, extraPen: 60 },
+    { key: 'endoscopia', rx: /\bendoscop\w*\b/, missPen: 140, extraPen: 60 },
+    { key: 'puncao', rx: /\b(?:puncao|biopsia)\b/, missPen: 140, extraPen: 60 },
+    { key: 'estomaterapia', rx: /\bestomaterap\w*\b/, missPen: 140, extraPen: 60 },
+    { key: 'ostomizado', rx: /\bostomizad\w*\b/, missPen: 140, extraPen: 60 },
+    { key: 'cadeira', rx: /\bcadeira de rodas\b/, missPen: 140, extraPen: 60 },
+    { key: 'acupuntura', rx: /\bacupuntur\w*\b/, missPen: 140, extraPen: 60 },
+    { key: 'oci', rx: /\b(?:oci|cuidados integrados)\b/, missPen: 100, extraPen: 45 },
+    { key: 'pre_natal', rx: /\bpre\s*natal\b/, missPen: 120, extraPen: 120 },
+    { key: 'alto_risco', rx: /\balto risco\b/, missPen: 80, extraPen: 45 },
+    { key: 'coleta', rx: /\bcoleta\b/, missPen: 180, extraPen: 120 },
+    { key: 'laboratorio', rx: /\b(?:laborator\w*|patologia clinica)\b/, missPen: 90, extraPen: 45 }
   ];
 
-  function expandirBuscasProcedimento(alvoNorm) {
-    const lista = [];
-    const semHifen = String(alvoNorm || '').replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+  function extrairCodigo10Pa(texto) {
+    const m = String(texto || '').match(/\b(0\d{9})\b/);
+    return m ? m[1] : null;
+  }
 
-    for (const regra of SINONIMOS_PA_SISREG) {
-      if (regra.match.test(semHifen) || regra.match.test(alvoNorm)) {
-        for (const a of regra.alvos) {
-          const an = normTexto(a);
-          if (an && !lista.includes(an)) lista.push(an);
+  function limparPrefixoPaSisreg(textoRaw) {
+    return String(textoRaw || '')
+      .replace(/^\s*\d+(?:\.\d+)*\s*[-–.)]?\s*/, '')
+      .replace(/^\s*grupo\s*[-–:]\s*/i, '')
+      .replace(/\(\s*0\d{9}(?:[-.]\d+)?\s*\)/g, ' ')
+      .replace(/\b0\d{9}\b/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function normalizarTextoPaSisreg(raw) {
+    let s = normTexto(limparPrefixoPaSisreg(raw))
+      .replace(/[-–_/.,;:()[\]]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!s) return '';
+
+    // Normaliza apenas siglas isoladas e sinônimos seguros sem alterar cirurgia/uroginecologia!
+    s = s
+      .replace(/\bconsultas\b/g, 'consulta')
+      .replace(/\bcirurgias\b/g, 'cirurgia')
+      .replace(/\bexames\b/g, 'exame')
+      .replace(/\bultra\s*sonograf\w*\b|\bultrassonograf\w*\b|\bultrassom\b|\busg\b|\becograf\w*\b/g, 'ultrassonografia')
+      .replace(/\braio\s*x\b|\braiox\b|\brx\b|\bradiograf\w*\b/g, 'radiologia')
+      .replace(/\becg\b/g, 'eletrocardiograma')
+      .replace(/\benmg\b|\bemg\b/g, 'eletroneuromiografia')
+      .replace(/\bespiro\w*\b/g, 'espirometria')
+      .replace(/\bdensi\w*\b|\bdmo\b/g, 'densitometria')
+      .replace(/\bmamo\w*\b|\bmmg\b/g, 'mamografia')
+      .replace(/\bexame\s+de\s+sangue\b|\bhemograma\b|\blab\b/g, 'patologia clinica exame laboratorio')
+      .replace(/\boftalmo\b/g, 'oftalmologia')
+      .replace(/\bcardio\b/g, 'cardiologia')
+      .replace(/\bdermato\b/g, 'dermatologia')
+      .replace(/\bneuro\b/g, 'neurologia')
+      .replace(/\borto\b|\btraumato\b/g, 'traumato ortopedia')
+      .replace(/\botorrino\b|\borl\b/g, 'otorrinolaringologia')
+      .replace(/\bpneumo\b/g, 'pneumologia')
+      .replace(/\breumato\b/g, 'reumatologia')
+      .replace(/\bendocrino\b/g, 'endocrinologia')
+      .replace(/\bgastro\b/g, 'gastroenterologia')
+      .replace(/\bhemato\b/g, 'hematologia')
+      .replace(/\bhepato\b/g, 'hepatologia')
+      .replace(/\binfecto\b/g, 'infectologia')
+      .replace(/\bnefro\b/g, 'nefrologia')
+      .replace(/\bprocto\b/g, 'proctologia')
+      .replace(/\bmasto\b/g, 'mastologia')
+      .replace(/\bpsiq\b|\bpsiquiatra\b/g, 'psiquiatria')
+      .replace(/\bpsico\b/g, 'psicologia')
+      .replace(/\bfisio\b/g, 'fisioterapia')
+      .replace(/\bfono\b/g, 'fonoaudiologia')
+      .replace(/\bnutri\b/g, 'nutricao')
+      .replace(/\bdentista\b/g, 'odontologia')
+      .replace(/\bodonto\b/g, 'odontologia')
+      .replace(/\bpre\s+natal\b/g, 'pre natal')
+      .replace(/\bgineco\b/g, 'ginecologia')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    return s;
+  }
+
+  function extrairTokensPa(textoNorm) {
+    return String(textoNorm || '')
+      .split(/\s+/)
+      .filter(tok => tok.length >= 3 && !STOPWORDS_PA_SISREG.has(tok));
+  }
+
+  function montarAlvoBuscaPa(payload) {
+    const paRaw = String(payload?.pa || '').trim();
+    const procRaw = String(payload?.procedimento_nome || '').trim();
+    const paNorm = normalizarTextoPaSisreg(paRaw);
+    const procLinhas = dividirItensProcedimentosSolicitados(procRaw);
+    const primeiraLinha = procLinhas.length > 0 ? procLinhas[0] : '';
+    const procNorm = normalizarTextoPaSisreg(primeiraLinha);
+
+    // Se PA for vazio/genérico, ou se o procedimento detalhado carregar discriminador mais específico
+    // (ex.: PA = "GINECOLOGIA", procedimento = "CONSULTA EM CIRURGIA GINECOLOGICA - MIOMECTOMIA")
+    const paGenerico = !paNorm || /^(?:consulta|exame|procedimento|encaminhamento|laboratorio|ginecologia|oftalmologia|dermatologia|pediatria|ortopedia|neurologia|cardiologia)$/.test(paNorm);
+    const procTemDiscriminadorExtra = Boolean(
+      procNorm &&
+      (
+        (/\bcirurg/.test(procNorm) && !/\bcirurg/.test(paNorm)) ||
+        (/\bdiagnose\b/.test(procNorm) && !/\bdiagnose\b/.test(paNorm)) ||
+        (/\bcoleta\b/.test(procNorm) && !/\bcoleta\b/.test(paNorm)) ||
+        (/\b(?:pediatr|infantil|olhinho|hebiatria)\b/.test(procNorm) && !/\b(?:pediatr|infantil|olhinho|hebiatria)\b/.test(paNorm)) ||
+        (/\bretorno\b/.test(procNorm) && !/\bretorno\b/.test(paNorm)) ||
+        (/\b(?:hanseniase|tuberculose|sifilis|uroginec)\b/.test(procNorm) && !/\b(?:hanseniase|tuberculose|sifilis|uroginec)\b/.test(paNorm))
+      )
+    );
+
+    const paTemEspecialidade = paNorm && extrairTokensPa(paNorm).some(t => t !== 'consulta' && t !== 'exame');
+    const procCompativelComPa = !paTemEspecialidade || extrairTokensPa(paNorm).some(t => {
+      if (t === 'consulta' || t === 'exame') return false;
+      return tokensCompativeis(t, procNorm);
+    });
+
+    if ((!paRaw || paGenerico || procTemDiscriminadorExtra) && procNorm && procCompativelComPa) {
+      return {
+        textoExibicao: primeiraLinha || paRaw,
+        norm: procNorm,
+        cod10: extrairCodigo10Pa(primeiraLinha) || extrairCodigo10Pa(paRaw)
+      };
+    }
+
+    return {
+      textoExibicao: paRaw || primeiraLinha,
+      norm: paNorm || procNorm,
+      cod10: extrairCodigo10Pa(paRaw) || extrairCodigo10Pa(primeiraLinha)
+    };
+  }
+
+  function tokenPaEquivalente(tokQ, tokO) {
+    if (!tokQ || !tokO) return false;
+    if (tokQ === tokO) return true;
+    const mQ = normalizarMorfologia(tokQ);
+    const mO = normalizarMorfologia(tokO);
+    if (mQ === mO) return true;
+    if (mQ.length >= 4 && mO.length >= 4) {
+      if (mQ + 's' === mO || mO + 's' === mQ) return true;
+      if (mQ.length >= 6 && mO.length >= 6 && mQ.slice(0, 6) === mO.slice(0, 6)) {
+        // Nunca deixar "ginecologica" perder a diferença em relação a "uroginecologica"
+        if ((mQ.startsWith('uro') !== mO.startsWith('uro'))) return false;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function pontuarOpcaoPaSisreg(alvo, optInfo) {
+    const qNorm = alvo.norm;
+    const oNorm = optInfo.norm;
+    if (!qNorm || !oNorm) return null;
+
+    const qTokens = extrairTokensPa(qNorm);
+    const oTokens = extrairTokensPa(oNorm);
+    if (qTokens.length === 0 && !alvo.cod10) return null;
+
+    // 1. Bloqueio BIDIRECIONAL estrito: Cirurgia vs Clínica
+    const qTemCirurgia = /\bcirurg/.test(qNorm);
+    const oTemCirurgia = /\bcirurg/.test(oNorm);
+    const qPermiteCirurgiaImplicita = /\b(?:angiolog\w*|vascular|buco|maxilo)\b/.test(qNorm);
+    if (qTemCirurgia && !oTemCirurgia) return null;
+    if (!qTemCirurgia && oTemCirurgia && !qPermiteCirurgiaImplicita) return null;
+
+    // 2. Bloqueio de fisioterapia uroginecológica vs ginecologia comum
+    const qTemFisio = /\bfisioterap/.test(qNorm);
+    const oTemFisio = /\bfisioterap/.test(oNorm);
+    if (qTemFisio && !oTemFisio) return null;
+
+    // Igualdade exata (com ou sem prefixo GRUPO - / numeração)
+    let score = 0;
+    if (qNorm === oNorm || (optInfo.rawSemCodNorm && normalizarTextoPaSisreg(optInfo.rawSemCodNorm) === qNorm)) {
+      score += 500;
+    }
+
+    // Código SISREG 10 dígitos exato (quando a opção no <select> traz código)
+    if (alvo.cod10 && optInfo.cod10 && alvo.cod10 === optInfo.cod10) {
+      score += 280;
+    }
+
+    // 3. Sobreposição de tokens significativos
+    let hits = 0;
+    let hitsExatos = 0;
+    const oMatched = [];
+    for (let i = 0; i < qTokens.length; i++) {
+      const tq = qTokens[i];
+      let casou = false;
+      let exato = false;
+      for (let j = 0; j < oTokens.length; j++) {
+        const to = oTokens[j];
+        if (tq === to) {
+          casou = true;
+          exato = true;
+          if (oMatched.indexOf(j) === -1) oMatched.push(j);
+        } else if (tokenPaEquivalente(tq, to)) {
+          casou = true;
+          if (oMatched.indexOf(j) === -1) oMatched.push(j);
         }
+      }
+      if (casou) {
+        hits++;
+        if (exato) hitsExatos++;
       }
     }
 
-    if (alvoNorm && !lista.includes(alvoNorm)) lista.push(alvoNorm);
-    if (semHifen && !lista.includes(semHifen)) lista.push(semHifen);
-    return lista;
+    // Casos semânticos especiais conhecidos do SISREG Recife
+    const qEhLab = /\b(?:patologia clinica|laborator\w*|exame de sangue)\b/.test(qNorm);
+    const oEhLab = /\b(?:patologia clinica|laborator\w*)\b/.test(oNorm);
+    if (qEhLab && oEhLab && hits === 0) {
+      hits = 1;
+      score += 45;
+    }
+    const qEhUsg = /\b(?:ultrassonografia|doppler|ecografia)\b/.test(qNorm);
+    const oEhUsg = /\b(?:ultrassonografia|doppler|ecografia)\b/.test(oNorm);
+    if (qEhUsg && oEhUsg) {
+      score += 50;
+    }
+    const qEhRadiol = /\bradiologia\b/.test(qNorm);
+    const oEhRadiol = /\bradiologia\b/.test(oNorm);
+    if (qEhRadiol && oEhRadiol) {
+      score += 50;
+    }
+
+    // Exige pelo menos 1 token de especialidade/assunto real casado (não aceitar só "consulta" ou "exame"!)
+    const qAssunto = qTokens.filter(t => t !== 'consulta' && t !== 'exame' && t !== 'cirurgia');
+    const casouAssunto = qAssunto.length === 0
+      ? hits > 0
+      : qAssunto.some(tq => oTokens.some(to => tokenPaEquivalente(tq, to))) || (qEhLab && oEhLab) || (qEhUsg && oEhUsg) || (qEhRadiol && oEhRadiol);
+    if (!casouAssunto && !(alvo.cod10 && optInfo.cod10 === alvo.cod10)) {
+      return null;
+    }
+
+    // Bloqueia casamento parcial que ignore especialidade principal (ex.: "consulta em cirurgia ginecologica" ≠ "consulta em cirurgia geral")
+    if (qAssunto.length > 0 && !(alvo.cod10 && optInfo.cod10 === alvo.cod10)) {
+      const hitsAssunto = qAssunto.filter(tq => oTokens.some(to => tokenPaEquivalente(tq, to))).length;
+      if (hitsAssunto === 0 && !(qEhLab && oEhLab) && !(qEhUsg && oEhUsg) && !(qEhRadiol && oEhRadiol)) {
+        return null;
+      }
+      // Se pediu especialidade específica (não genérica) e menos de metade bateu, descarta
+      if (qAssunto.length >= 2 && hitsAssunto < Math.ceil(qAssunto.length * 0.5) && !(qEhLab && oEhLab) && !(qEhUsg && oEhUsg)) {
+        return null;
+      }
+    }
+
+    score += hits * 45 + hitsExatos * 15;
+
+    // 4. Separação estrita Diagnose vs Consulta
+    const qTemDiagnose = /\b(?:diagnose|diagnostico|ecocardiograf|ultrassonografia|radiologia|eletrocardiograma|eletroneuromiografia)\b/.test(qNorm);
+    const oTemDiagnose = /\bdiagnose\b/.test(oNorm);
+    const qTemConsulta = /\bconsulta\b/.test(qNorm);
+    const oTemConsulta = /\bconsulta\b/.test(oNorm);
+    if (qTemDiagnose && !qTemConsulta) {
+      if (oTemDiagnose) score += 45;
+      else if (oTemConsulta) score -= 140;
+    } else if (!qTemDiagnose && oTemDiagnose && !qEhRadiol) {
+      score -= 140;
+    }
+
+    // 5. Discriminadores clínicos críticos bidirecionais
+    for (let i = 0; i < DISCRIMINADORES_CRITICOS_PA.length; i++) {
+      const d = DISCRIMINADORES_CRITICOS_PA[i];
+      const qHas = d.rx.test(qNorm);
+      const oHas = d.rx.test(oNorm);
+      if (qHas && !oHas) {
+        // Subespecialidade de fisioterapia (ex.: uroginecológica) fica dentro do grupo único ATENDIMENTO FISIOTERAPEUTICO
+        if (d.key === 'uroginecologia' && qTemFisio && oTemFisio) {
+          score -= 10;
+        } else {
+          score -= d.missPen;
+        }
+      } else if (!qHas && oHas) {
+        score -= d.extraPen;
+      } else if (qHas && oHas) {
+        score += 20;
+      }
+    }
+
+    // 6. Penalidade suave por tokens extras não solicitados na opção
+    let extras = 0;
+    for (let j = 0; j < oTokens.length; j++) {
+      if (oMatched.indexOf(j) === -1) extras++;
+    }
+    score -= extras * 8;
+
+    return score >= 35 ? score : null;
+  }
+
+  function selecionarOpcaoPaInteligente(el, payload, avisos) {
+    if (!el) return false;
+    if (el.disabled || el.readOnly) {
+      avisos.push('Campo "Procedimento Ambulatorial (pa)" está bloqueado/somente leitura.');
+      return false;
+    }
+
+    const alvo = montarAlvoBuscaPa(payload);
+    if (!alvo.norm && !alvo.cod10) return false;
+
+    const todasOpcoes = Array.from(el.options || []);
+    const candidatos = [];
+    for (let i = 0; i < todasOpcoes.length; i++) {
+      const opt = todasOpcoes[i];
+      if (!opt || opt.disabled) continue;
+      const valRaw = String(opt.value || '').trim();
+      const txtRaw = String(opt.textContent || opt.text || '').trim();
+      const valNorm = normTexto(valRaw);
+      const txtNorm = normTexto(txtRaw);
+      if (!valNorm && !txtNorm) continue;
+      if (!valNorm && (txtNorm.startsWith('selecione') || txtNorm.startsWith('escolha') || txtNorm.includes('---'))) continue;
+      candidatos.push({
+        opt,
+        idx: i,
+        txtRaw,
+        rawSemCodNorm: limparPrefixoPaSisreg(txtRaw),
+        norm: normalizarTextoPaSisreg(txtRaw),
+        cod10: extrairCodigo10Pa(txtRaw) || extrairCodigo10Pa(valRaw)
+      });
+    }
+
+    const ranqueados = [];
+    for (let i = 0; i < candidatos.length; i++) {
+      const info = candidatos[i];
+      const sc = pontuarOpcaoPaSisreg(alvo, info);
+      if (sc !== null) {
+        ranqueados.push({ info, score: sc });
+      }
+    }
+
+    if (ranqueados.length === 0) {
+      avisos.push(`Opção "${alvo.textoExibicao || payload.pa}" não encontrada em "Procedimento Ambulatorial (pa)". Selecione manualmente.`);
+      return false;
+    }
+
+    ranqueados.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return a.info.txtRaw.length - b.info.txtRaw.length;
+    });
+
+    if (ranqueados.length >= 2 && (ranqueados[0].score - ranqueados[1].score) < 12) {
+      const op1 = ranqueados[0].info.txtRaw;
+      const op2 = ranqueados[1].info.txtRaw;
+      if (ranqueados[0].info.norm !== ranqueados[1].info.norm) {
+        avisos.push(`PA ambíguo para "${alvo.textoExibicao}" — empatou entre: "${op1}" e "${op2}". Selecione manualmente.`);
+        return false;
+      }
+    }
+
+    aplicarSelecaoSelect(el, todasOpcoes, ranqueados[0].info.opt);
+    return true;
   }
 
   function normalizarMorfologia(s) {
@@ -755,12 +1053,7 @@
     }) || null;
 
     if (!melhor) {
-      const frases = modo === 'procedimento' ? expandirBuscasProcedimento(alvoNorm) : [alvoNorm];
-      for (let i = 0; i < frases.length; i++) {
-        const f = frases[i];
-        melhor = buscarMelhorOpcaoPorFrase(candidatos, f, i === 0 ? alvoDigitos : '', modo);
-        if (melhor) break;
-      }
+      melhor = buscarMelhorOpcaoPorFrase(candidatos, alvoNorm, alvoDigitos, modo);
     }
     if (!melhor && alvoDigitos) {
       melhor = buscarMelhorOpcaoPorFrase(candidatos, '', alvoDigitos, modo);
@@ -1392,7 +1685,7 @@
     }
 
     if (tela === 'marcar_passo1') {
-      if (payload.pa && definirSelectPorTexto(document.querySelector('select[name="pa"]'), payload.pa, avisos, 'Procedimento Ambulatorial (pa)', 'procedimento')) {
+      if ((payload.pa || payload.procedimento_nome) && selecionarOpcaoPaInteligente(document.querySelector('select[name="pa"]'), payload, avisos)) {
         preenchidos.push('pa');
       }
       if (payload.ret) {

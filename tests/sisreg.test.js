@@ -882,3 +882,20 @@ test('mapearExamesComIaNoCatalogo accepts valid AI mapping for unseen shorthand 
   assert.equal(res.linhas_resolvidas.some(l => l.includes('0202999999')), false);
   assert.ok(res.nao_encontrados.includes('Alucinacao'));
 });
+
+test('mapearExamesComIaNoCatalogo does not auto-pick - RETORNO or wrong subtype for "Consulta em cirurgia ginecológica" when tipoVaga is null', async () => {
+  const catPath = path.join(__dirname, '..', 'data', 'sisreg-catalogo-padrao.json');
+  const cat = JSON.parse(fs.readFileSync(catPath, 'utf8'));
+  const res = await mapearExamesComIaNoCatalogo({
+    termos: ['Consulta em cirurgia ginecológica'],
+    catalogoLista: cat.procedimentos,
+    especialidade: 'Consulta em cirurgia ginecológica',
+    tipoVaga: null,
+    usarIa: false
+  });
+  const sug = res.sugestoes_procedimentos[0];
+  assert.ok(sug);
+  assert.equal(sug.selecionadoIdx, null, 'Não deve escolher um subtipo arbitrário como RETORNO ou CONIZACAO');
+  assert.ok(sug.resultados.every(r => /CIRURGIA GINECOLOGICA/i.test(r.name)));
+  assert.equal(/RETORNO/i.test(sug.resultados[0].name), false, '- RETORNO não pode ficar em #1 sem pedido explícito de retorno');
+});

@@ -833,6 +833,7 @@
       const isRetorno = /\bretorno\b/.test(nameRawNorm);
       if (tipoVaga === 'retorno') score += isRetorno ? 40 : -10;
       else if (tipoVaga === 'primeira_vez') score += isRetorno ? -25 : 15;
+      else if (isRetorno && !/\bretorno\b/.test(base)) score -= 25;
 
       if (String(proc.hierarchy || '').includes('>')) score += 5;
       resultados.push({ ...proc, score });
@@ -1515,6 +1516,15 @@
 
     const codTop = String(top?.code || '').replace(/\D/g, '');
     const codSeg = String(segundo?.code || '').replace(/\D/g, '');
+    const limparAlias = (nome) => normSisregFront(
+      String(nome || '').replace(/\([^()]{1,18}\)/g, (match, inner) => {
+        const n = normSisregFront(inner);
+        if (/\b(?:doppler|direit|esquerd|bilateral|parede|total|superior|inferior|urina|boca|ferida|fezes|vaginal|uretral|orofaringe|lagrimal|pediatr|adulto|retorno|diagnost|cirurg)\b/.test(n)) {
+          return match;
+        }
+        return n.includes(' ') || n.includes(',') ? match : ' ';
+      })
+    ).replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
     const temConflito = (a, b) => {
       const na = normSisregFront(a?.name || '');
       const nb = normSisregFront(b?.name || '');
@@ -1523,6 +1533,11 @@
       if (/\bparede\b/.test(na) !== /\bparede\b/.test(nb)) return true;
       if (/\bdoppler\b/.test(na) !== /\bdoppler\b/.test(nb)) return true;
       if (/\bsuperior\b/.test(na) !== /\bsuperior\b/.test(nb)) return true;
+      if (/\bretorno\b/.test(na) !== /\bretorno\b/.test(nb)) return true;
+      if (/\bcirurg/.test(na) !== /\bcirurg/.test(nb)) return true;
+      const baseA = limparAlias(a?.name || '');
+      const baseB = limparAlias(b?.name || '');
+      if (baseA && baseB && baseA !== baseB) return true;
       return false;
     };
     if (/^0\d{9}$/.test(codTop) && codTop === codSeg && !temConflito(top, segundo)) {
@@ -1738,8 +1753,21 @@
         const linha = /^0\d{9}$/.test(codTop) ? `${top.name} (${codTop})` : top.name;
         votarPa(top.hierarchy);
         addLinha(linha, top);
-      } else if (termo && !(temProcsEspecificos && ehRotuloGenericoFront(termo))) {
-        addLinha(termo);
+      } else {
+        // Mesmo quando o subtipo do Passo 2 empata, se todos os top candidatos pertencem ao mesmo PA, vota esse PA!
+        if (resultados.length > 0) {
+          const pasTop = Array.from(new Set(
+            resultados.slice(0, 5)
+              .map(r => extrairPaLimpoDaHierarquia(r?.hierarchy, ''))
+              .filter(Boolean)
+          ));
+          if (pasTop.length === 1) {
+            votarPa(resultados[0].hierarchy);
+          }
+        }
+        if (termo && !(temProcsEspecificos && ehRotuloGenericoFront(termo))) {
+          addLinha(termo);
+        }
       }
     }
 
@@ -1954,8 +1982,8 @@
           }
           return false;
         };
-        const avisoVer = (msg.version && versaoMenor(msg.version, '1.6.1'))
-          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.6.1)`
+        const avisoVer = (msg.version && versaoMenor(msg.version, '1.6.2'))
+          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.6.2)`
           : '';
         if (typeof showToast === 'function') showToast(`🚀 Enviado para Extensão SISREG (${resumoEnviado})${avisoVer}!`);
       } else if (typeof showToast === 'function') {
