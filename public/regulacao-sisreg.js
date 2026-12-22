@@ -1114,7 +1114,7 @@
                   <div class="sisreg-box-head">
                     <span>🔎 Onde está no SISREG</span>
                     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                      <button type="button" id="sisreg-btn-mapear-ia" class="btn btn-sm" style="background:#ede9fe;color:#5b21b6;border:1px solid #c4b5fd;font-weight:800;padding:2px 8px;border-radius:999px;font-size:11px;" onclick="mapearExamesComIaCopiloto()" title="Interpreta abreviações e preenche códigos SISREG usando IA (sem dados do paciente)">✨ Mapear exames c/ IA</button>
+                      <button type="button" id="sisreg-btn-mapear-ia" class="btn btn-sm" style="background:#ede9fe;color:#5b21b6;border:1px solid #c4b5fd;font-weight:800;padding:2px 8px;border-radius:999px;font-size:11px;" onclick="mapearExamesComIaCopiloto()" title="Interpreta abreviações e preenche os códigos SISREG automaticamente">✨ Mapear exames</button>
                       <button type="button" class="sisreg-mini-link" onclick="trocarAbaCopilotoRegulacao('busca')">Abrir Busca Completa →</button>
                     </div>
                   </div>
@@ -3136,7 +3136,7 @@
       if (typeof showToast === 'function') showToast('Informe ao menos um exame ou leia a ficha antes de mapear com IA.', true);
       return;
     }
-    const origTxt = btn ? btn.textContent : '✨ Mapear exames c/ IA';
+    const origTxt = btn ? btn.textContent : '✨ Mapear exames';
     if (btn) {
       btn.disabled = true;
       btn.textContent = '⏳ Mapeando...';

@@ -78,7 +78,7 @@
         <div class="mano-empty-steps">
           <div class="mano-empty-step">
             <strong>1. Confira o documento</strong>
-            <span>Amplie, gire ou use Ler com IA para sugerir os campos.</span>
+            <span>Amplie, gire ou use Ler documento para sugerir os campos.</span>
           </div>
           <div class="mano-empty-step">
             <strong>2. Envie para o SISREG</strong>
@@ -108,7 +108,7 @@
               </button>
               <button id="btn-zoom-reset" class="btn btn-sm btn-outline" type="button" title="Restaurar tamanho e rotação">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-                <span>100%</span>
+                <span id="btn-zoom-reset-lbl">100%</span>
               </button>
               <button id="btn-rotate" class="btn btn-sm btn-outline" type="button" title="Girar 90 graus">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
@@ -119,6 +119,7 @@
           <div id="viewer-meta" class="muted viewer-meta-bar"></div>
           <div id="viewer-stage" class="viewer-stage">
             <img id="viewer-img" alt="Encaminhamento" hidden />
+            <div id="viewer-pdf-pages" class="viewer-pdf-pages" hidden></div>
             <iframe id="viewer-pdf" title="PDF do Encaminhamento" hidden></iframe>
             <div id="viewer-missing" class="viewer-missing" hidden></div>
           </div>
@@ -210,7 +211,7 @@
                 <span class="mano-label-row">
                   <span>Exame(s) / Procedimento(s) Solicitado(s) — Passo 2</span>
                   <span class="mano-label-actions">
-                    <button id="btn-mapear-exames-ia-mano" class="btn btn-sm btn-ia-mini" type="button" title="Interpreta abreviações e preenche os códigos SISREG de 10 dígitos usando IA (sem enviar dados do paciente)">✨ Resolver códigos c/ IA</button>
+                    <button id="btn-mapear-exames-ia-mano" class="btn btn-sm btn-ia-mini" type="button" title="Interpreta abreviações e preenche os códigos SISREG de 10 dígitos automaticamente">✨ Resolver códigos</button>
                     <span id="mano-exames-count" class="mano-exames-count" hidden></span>
                   </span>
                 </span>
@@ -273,9 +274,9 @@
             </div>
 
             <div class="mano-actions-row">
-              <button id="btn-ler-ia-mano" class="btn btn-ia" type="button" title="Usa a IA Gemini do sistema para ler o documento ao lado e sugerir os campos">
+              <button id="btn-ler-ia-mano" class="btn btn-ia" type="button" title="Lê automaticamente o documento ao lado e sugere os campos">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
-                <span>Ler com IA</span>
+                <span>Ler documento</span>
               </button>
               <button id="btn-salvar-rascunho" class="btn btn-primary" type="button">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
@@ -312,6 +313,7 @@
     </section>
   </main>
 
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="/admin/mano/assets/mano.js"></script>
 </body>
 </html>

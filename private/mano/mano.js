@@ -6,6 +6,10 @@
   let _selecionado = null;
   let _zoom = 1;
   let _rot = 0;
+  let _tipoDocumentoAtual = null;
+  let _pdfDocAtual = null;
+  let _pdfBlobUrl = null;
+  let _pdfRenderSeq = 0;
   let _extensaoConectada = false;
   let _extVersao = null;
   let _extReqSeq = 0;
@@ -117,7 +121,157 @@
     return data;
   }
 
+  function base64ParaUint8Array(dataUrl) {
+    const str = String(dataUrl || '');
+    const b64 = str.includes(',') ? str.split(',')[1] : str;
+    const limpo = b64.replace(/\s+/g, '');
+    const bin = atob(limpo);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes;
+  }
+
+  function limparRecursosPdfViewer() {
+    _pdfRenderSeq++;
+    if (_pdfDocAtual) {
+      try {
+        if (typeof _pdfDocAtual.destroy === 'function') _pdfDocAtual.destroy();
+      } catch (_) {}
+      _pdfDocAtual = null;
+    }
+    if (_pdfBlobUrl) {
+      try { URL.revokeObjectURL(_pdfBlobUrl); } catch (_) {}
+      _pdfBlobUrl = null;
+    }
+    const pagesBox = el('viewer-pdf-pages');
+    if (pagesBox) {
+      pagesBox.innerHTML = '';
+      pagesBox.hidden = true;
+    }
+    const pdf = el('viewer-pdf');
+    if (pdf) {
+      pdf.src = 'about:blank';
+      pdf.hidden = true;
+      pdf.style.transform = '';
+    }
+  }
+
+  function atualizarLabelZoom() {
+    const lbl = el('btn-zoom-reset-lbl');
+    if (lbl) lbl.textContent = `${Math.round(_zoom * 100)}%`;
+  }
+
+  async function renderizarPaginasPdfViewer() {
+    const pagesBox = el('viewer-pdf-pages');
+    const stage = el('viewer-stage');
+    if (!pagesBox || !_pdfDocAtual) return;
+    const seq = ++_pdfRenderSeq;
+    const doc = _pdfDocAtual;
+    const numPages = Number(doc.numPages || 0);
+    if (numPages <= 0) return;
+
+    const stageWidth = Math.max(300, Number(stage?.clientWidth || 560) - 36);
+    const dpr = Math.min(Number(window.devicePixelRatio || 1) || 1, 2);
+    const frag = document.createDocumentFragment();
+
+    for (let pageNum = 1; pageNum <= numPages; pageNum++) {
+      if (seq !== _pdfRenderSeq) return;
+      const page = await doc.getPage(pageNum);
+      if (seq !== _pdfRenderSeq) return;
+
+      const rotation = (((Number(page.rotate || 0) + _rot) % 360) + 360) % 360;
+      const baseVp = page.getViewport({ scale: 1, rotation });
+      const fitScale = Math.max(0.6, Math.min(1.6, stageWidth / Math.max(1, baseVp.width)));
+      const scale = fitScale * _zoom;
+      const viewport = page.getViewport({ scale, rotation });
+
+      const wrap = document.createElement('div');
+      wrap.className = 'viewer-pdf-page-wrap';
+      if (numPages > 1) {
+        const lbl = document.createElement('span');
+        lbl.className = 'viewer-pdf-page-label';
+        lbl.textContent = `Página ${pageNum} de ${numPages}`;
+        wrap.appendChild(lbl);
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
+      canvas.height = Math.max(1, Math.floor(viewport.height * dpr));
+      canvas.style.width = `${Math.floor(viewport.width)}px`;
+      canvas.style.height = `${Math.floor(viewport.height)}px`;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.scale(dpr, dpr);
+        await page.render({ canvasContext: ctx, viewport }).promise;
+      }
+      if (seq !== _pdfRenderSeq) return;
+
+      wrap.appendChild(canvas);
+      frag.appendChild(wrap);
+    }
+
+    if (seq !== _pdfRenderSeq) return;
+    pagesBox.innerHTML = '';
+    pagesBox.appendChild(frag);
+    pagesBox.hidden = false;
+  }
+
+  async function carregarPdfNoViewer(dataUrl) {
+    limparRecursosPdfViewer();
+    const pdf = el('viewer-pdf');
+    const pagesBox = el('viewer-pdf-pages');
+    const bytes = base64ParaUint8Array(dataUrl);
+
+    if (typeof window !== 'undefined' && window.pdfjsLib && typeof window.pdfjsLib.getDocument === 'function') {
+      try {
+        if (window.pdfjsLib.GlobalWorkerOptions) {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        }
+        let doc = null;
+        try {
+          doc = await window.pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+        } catch (_) {
+          doc = await window.pdfjsLib.getDocument({ data: bytes.slice(), disableWorker: true }).promise;
+        }
+        _pdfDocAtual = doc;
+        if (pdf) pdf.hidden = true;
+        if (pagesBox) pagesBox.hidden = false;
+        await renderizarPaginasPdfViewer();
+        return;
+      } catch (_) {
+        limparRecursosPdfViewer();
+      }
+    }
+
+    // Fallback automático via iframe Blob URL com transform CSS
+    try {
+      const blob = new Blob([bytes], { type: 'application/pdf' });
+      _pdfBlobUrl = URL.createObjectURL(blob);
+    } catch (_) {
+      _pdfBlobUrl = null;
+    }
+    if (pdf) {
+      pdf.src = _pdfBlobUrl || dataUrl;
+      pdf.hidden = false;
+      aplicarTransformViewer();
+    }
+  }
+
   function aplicarTransformViewer() {
+    atualizarLabelZoom();
+    if (_tipoDocumentoAtual === 'pdf') {
+      if (_pdfDocAtual) {
+        void renderizarPaginasPdfViewer();
+        return;
+      }
+      const pdf = el('viewer-pdf');
+      if (pdf && !pdf.hidden) {
+        pdf.style.transform = `scale(${_zoom}) rotate(${_rot}deg)`;
+      }
+      return;
+    }
     const img = el('viewer-img');
     if (!img) return;
     img.style.transform = `scale(${_zoom}) rotate(${_rot}deg)`;
@@ -166,6 +320,8 @@
 
   function fecharEditorLocal() {
     _selecionado = null;
+    _tipoDocumentoAtual = null;
+    limparRecursosPdfViewer();
     const ed = el('mano-editor');
     const emp = el('mano-empty');
     if (ed) ed.hidden = true;
@@ -551,6 +707,9 @@
     _selecionado = item;
     _zoom = 1;
     _rot = 0;
+    _tipoDocumentoAtual = null;
+    atualizarLabelZoom();
+    limparRecursosPdfViewer();
     definirFeedback('');
     const aviso = el('mano-aviso-ativo');
     if (aviso) {
@@ -564,11 +723,11 @@
     preencherFormulario(item);
 
     const img = el('viewer-img');
-    const pdf = el('viewer-pdf');
     const miss = el('viewer-missing');
     const meta = el('viewer-meta');
     img.hidden = true;
-    pdf.hidden = true;
+    img.src = '';
+    img.style.transform = '';
     miss.hidden = false;
     miss.textContent = 'Carregando anexo de receitas_previas...';
 
@@ -578,9 +737,10 @@
       meta.textContent = `Origem: receitas_previas · Anexo ${a.indice + 1} de ${a.qtd_anexos} · Uso atual: ${(data.quem_usa || []).join(' | ')}`;
       miss.hidden = true;
       if (a.tipo === 'pdf') {
-        pdf.src = a.imagem_base64;
-        pdf.hidden = false;
+        _tipoDocumentoAtual = 'pdf';
+        await carregarPdfNoViewer(a.imagem_base64);
       } else {
+        _tipoDocumentoAtual = 'image';
         img.src = a.imagem_base64;
         img.hidden = false;
         aplicarTransformViewer();
@@ -739,10 +899,17 @@
         definirFeedback(res?.error || '⚠️ Extensão não detectada.', true);
       }
     });
-    el('btn-zoom-in')?.addEventListener('click', () => { _zoom = Math.min(3, _zoom + 0.25); aplicarTransformViewer(); });
-    el('btn-zoom-out')?.addEventListener('click', () => { _zoom = Math.max(0.5, _zoom - 0.25); aplicarTransformViewer(); });
+    el('btn-zoom-in')?.addEventListener('click', () => { _zoom = Math.min(3, Number((_zoom + 0.25).toFixed(2))); aplicarTransformViewer(); });
+    el('btn-zoom-out')?.addEventListener('click', () => { _zoom = Math.max(0.5, Number((_zoom - 0.25).toFixed(2))); aplicarTransformViewer(); });
     el('btn-zoom-reset')?.addEventListener('click', () => { _zoom = 1; _rot = 0; aplicarTransformViewer(); });
     el('btn-rotate')?.addEventListener('click', () => { _rot = (_rot + 90) % 360; aplicarTransformViewer(); });
+    el('viewer-stage')?.addEventListener('wheel', ev => {
+      if (!ev.ctrlKey) return;
+      ev.preventDefault();
+      const delta = ev.deltaY < 0 ? 0.25 : -0.25;
+      _zoom = Math.max(0.5, Math.min(3, Number((_zoom + delta).toFixed(2))));
+      aplicarTransformViewer();
+    }, { passive: false });
 
     el('mano-busca')?.addEventListener('input', ev => {
       _filtroTexto = String(ev.target?.value || '');
@@ -856,7 +1023,7 @@
         return;
       }
       const btn = el('btn-mapear-exames-ia-mano');
-      const origTxt = btn ? btn.textContent : '✨ Resolver códigos c/ IA';
+      const origTxt = btn ? btn.textContent : '✨ Resolver códigos';
       if (btn) {
         btn.disabled = true;
         btn.textContent = '⏳ Resolvendo...';
@@ -901,12 +1068,12 @@
     el('btn-ler-ia-mano')?.addEventListener('click', async () => {
       if (!_selecionado || _lendoIa) return;
       const btnIa = el('btn-ler-ia-mano');
-      const txtOrig = btnIa ? btnIa.textContent : '✨ Ler com IA';
+      const lblIa = btnIa ? btnIa.querySelector('span') : null;
+      const txtOrig = lblIa ? lblIa.textContent : (btnIa ? btnIa.textContent : 'Ler documento');
       _lendoIa = true;
-      if (btnIa) {
-        btnIa.disabled = true;
-        btnIa.textContent = '⏳ Lendo documento...';
-      }
+      if (btnIa) btnIa.disabled = true;
+      if (lblIa) lblIa.textContent = '⏳ Lendo...';
+      else if (btnIa) btnIa.textContent = '⏳ Lendo...';
       definirFeedback('✨ Lendo documento com IA (Gemini)...');
       try {
         const res = await apiJson(`/api/admin/mano/atendimentos/${_selecionado.patient_id}/ler-ia`, {
@@ -956,10 +1123,9 @@
         definirFeedback(`⚠️ ${err.message || 'Falha na leitura com IA. Preencha manualmente.'}`, true);
       } finally {
         _lendoIa = false;
-        if (btnIa) {
-          btnIa.disabled = false;
-          btnIa.textContent = txtOrig;
-        }
+        if (btnIa) btnIa.disabled = false;
+        if (lblIa) lblIa.textContent = txtOrig;
+        else if (btnIa) btnIa.textContent = txtOrig;
       }
     });
 

@@ -387,15 +387,49 @@ body {
   max-height: 72vh;
   overflow: auto;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  align-items: flex-start;
+  justify-content: flex-start;
   padding: 12px;
 }
 
 .viewer-stage img {
   max-width: 100%;
+  margin: auto;
   transition: transform 0.15s ease;
   transform-origin: center center;
+}
+
+.viewer-pdf-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  min-width: 100%;
+  margin: auto;
+}
+
+.viewer-pdf-page-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.viewer-pdf-page-wrap canvas {
+  display: block;
+  background: #fff;
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.38);
+}
+
+.viewer-pdf-page-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #cbd5e1;
+  background: rgba(15, 23, 42, 0.72);
+  padding: 2px 8px;
+  border-radius: 999px;
 }
 
 .viewer-stage iframe {
@@ -404,6 +438,9 @@ body {
   border: 0;
   background: #fff;
   border-radius: 6px;
+  margin: auto;
+  transform-origin: top center;
+  transition: transform 0.15s ease;
 }
 
 .viewer-missing {
@@ -411,6 +448,7 @@ body {
   padding: 20px;
   text-align: center;
   font-size: 13px;
+  margin: auto;
 }
 
 .mano-form {

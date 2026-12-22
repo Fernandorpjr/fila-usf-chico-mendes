@@ -1166,3 +1166,31 @@ test('GET /api/admin/mano/pa-opcoes exige admin/regulador e lista todos os grupo
   assert.equal(enr.pa_sugerido, 'CONSULTAS EM CIRURGIA GINECOLOGICA');
   assert.equal(enr.total_resolvidos, 0, 'Não deve auto-escolher subtipo arbitrário em empate de código 0301010072');
 });
+
+test('Mano & Prévia Regulação: botões sem texto "IA" e visualizador de PDF com zoom e rotação via PDF.js + fallback', () => {
+  const manoHtml = fs.readFileSync(path.join(ROOT, 'private', 'mano', 'index.html'), 'utf8');
+  const manoJs = fs.readFileSync(path.join(ROOT, 'private', 'mano', 'mano.js'), 'utf8');
+  const regJs = fs.readFileSync(path.join(ROOT, 'public', 'regulacao-sisreg.js'), 'utf8');
+
+  // Rótulos visíveis sem "IA"
+  assert.ok(manoHtml.includes('id="btn-ler-ia-mano"'));
+  assert.ok(manoHtml.includes('<span>Ler documento</span>'));
+  assert.equal(manoHtml.includes('Ler com IA'), false);
+
+  assert.ok(manoHtml.includes('id="btn-mapear-exames-ia-mano"'));
+  assert.ok(manoHtml.includes('✨ Resolver códigos</button>'));
+  assert.equal(manoHtml.includes('Resolver códigos c/ IA'), false);
+
+  assert.ok(regJs.includes('id="sisreg-btn-mapear-ia"'));
+  assert.ok(regJs.includes('✨ Mapear exames</button>'));
+  assert.equal(regJs.includes('Mapear exames c/ IA'), false);
+
+  // Visualizador de PDF com zoom e rotação real + fallback iframe Blob URL
+  assert.ok(manoHtml.includes('id="viewer-pdf-pages"'));
+  assert.ok(manoHtml.includes('id="btn-zoom-reset-lbl"'));
+  assert.ok(manoHtml.includes('pdf.min.js'));
+  assert.ok(manoJs.includes('renderizarPaginasPdfViewer'));
+  assert.ok(manoJs.includes('carregarPdfNoViewer'));
+  assert.ok(manoJs.includes('limparRecursosPdfViewer'));
+  assert.ok(manoJs.includes('disableWorker: true'));
+});
