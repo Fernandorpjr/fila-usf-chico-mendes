@@ -1,11 +1,11 @@
-// Content script do Mano SISREG III (v1.6.2)
+// Content script do Mano SISREG III (v1.6.3)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.6.2';
+  const MANO_EXT_VERSION = '1.6.3';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -533,7 +533,9 @@
     { key: 'pre_natal', rx: /\bpre\s*natal\b/, missPen: 120, extraPen: 120 },
     { key: 'alto_risco', rx: /\balto risco\b/, missPen: 80, extraPen: 45 },
     { key: 'coleta', rx: /\bcoleta\b/, missPen: 180, extraPen: 120 },
-    { key: 'laboratorio', rx: /\b(?:laborator\w*|patologia clinica)\b/, missPen: 90, extraPen: 45 }
+    { key: 'laboratorio', rx: /\b(?:laborator\w*|patologia clinica)\b/, missPen: 90, extraPen: 45 },
+    { key: 'doppler', rx: /\bdoppler\b/, missPen: 160, extraPen: 140 },
+    { key: 'ecografia', rx: /\becograf\w*\b/, missPen: 90, extraPen: 45 }
   ];
 
   function extrairCodigo10Pa(texto) {
@@ -563,7 +565,7 @@
       .replace(/\bconsultas\b/g, 'consulta')
       .replace(/\bcirurgias\b/g, 'cirurgia')
       .replace(/\bexames\b/g, 'exame')
-      .replace(/\bultra\s*sonograf\w*\b|\bultrassonograf\w*\b|\bultrassom\b|\busg\b|\becograf\w*\b/g, 'ultrassonografia')
+      .replace(/\bultra\s*sonograf\w*\b|\bultrassonograf\w*\b|\bultrassom\b|\busg\b/g, 'ultrassonografia')
       .replace(/\braio\s*x\b|\braiox\b|\brx\b|\bradiograf\w*\b/g, 'radiologia')
       .replace(/\becg\b/g, 'eletrocardiograma')
       .replace(/\benmg\b|\bemg\b/g, 'eletroneuromiografia')
@@ -608,6 +610,91 @@
       .filter(tok => tok.length >= 3 && !STOPWORDS_PA_SISREG.has(tok));
   }
 
+  function inferirPaLinhaUnica(linhaRaw) {
+    const raw = String(linhaRaw || '').trim();
+    if (!raw) return null;
+    const cod = extrairCodigo10Pa(raw);
+    const n = normTexto(raw)
+      .replace(/[-–_/.,;:()[\]]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!n) return null;
+
+    // Consultas cirúrgicas e clínicas mais específicas primeiro
+    if (/\bconsulta\b.*\bcirurg\w*\s+ginecolog|\bcirurg\w*\s+ginecolog/.test(n)) return 'CONSULTAS EM CIRURGIA GINECOLOGICA';
+    if (/\bconsulta\b.*\bginecolog|\bginecolog/.test(n) && !/\bfisioterap|\bultra\s*son|\busg\b/.test(n)) return 'CONSULTAS EM GINECOLOGIA';
+    if (/\bconsulta\b.*\bcirurg\w*\s+pediatr|\bcirurg\w*\s+pediatr/.test(n)) return 'CONSULTAS EM CIRURGIA PEDIATRICA';
+    if (/\bconsulta\b.*\bpediatr/.test(n) && !/\bpneumo|\boftalmo|\bcirurg/.test(n)) return 'CONSULTA EM PEDIATRIA';
+    if (/\bfisioterap/.test(n)) return 'ATENDIMENTO FISIOTERAPEUTICO';
+
+    // Exames com separação estrita Doppler vs Sem Doppler
+    const ehUsg = /\b(?:ultra\s*sonograf|ultrassonograf|ultrassom|usg)\b/.test(n) || (cod && cod.startsWith('020502'));
+    if (ehUsg || (cod === '0205010040')) {
+      if (/\bdoppler\b/.test(n) || cod === '0205010040') {
+        return 'EXAMES ULTRA-SONOGRAFICOS (DOPPLER) E ECOGRAFIAS';
+      }
+      return 'EXAMES ULTRA-SONOGRAFICOS';
+    }
+
+    // Exames cardiológicos / imagem / métodos gráficos
+    if (cod === '0205010032' || /\becocardiograf|\becocardiogram/.test(n)) return 'DIAGNOSE EM CARDIOLOGIA';
+    if (cod === '0204030188' || /\bmamograf/.test(n)) return 'MAMOGRAFIA BILATERAL PARA RASTREAMENTO';
+    if (cod === '0204060028' || /\bdensitometr/.test(n)) return 'DENSITOMETRIA';
+    if (cod === '0204050170' || /\buretrocistograf/.test(n)) return 'URETROCISTOGRAFIA';
+    if (cod === '0204050189' || /\burograf/.test(n)) return 'UROGRAFIA EXCRETORA';
+    if ((cod && cod.startsWith('0204')) || /\bradiograf|\braio\s*x\b|\braiox\b/.test(n)) return 'DIAGNOSTICO POR RADIOLOGIA';
+    if (cod === '0211020036' || /\beletrocardiogram|\becg\b/.test(n)) return 'ELETROCARDIOGRAMA';
+    if (cod === '0211020052' || /\bmapa\b|\bmonitorizacao ambulatorial/.test(n)) return 'MONITORIZACAO AMBULATORIAL DE PRESSAO ARTERIAL';
+    if (cod === '0211080055' || /\bespirometr|\bfuncao pulmonar/.test(n)) return 'PROVA DE FUNCAO PULMONAR COMPLETA - ESPIROMETRIA';
+    if (cod === '0211020060' || /\bergometric|\bteste de esforco/.test(n)) return 'TESTE DE ESFORCO OU TESTE ERGOMETRICO';
+    if (cod === '0211050083' || /\beletroneuromiograf|\benmg\b/.test(n)) return 'ELETRONEUROMIOGRAFIA';
+    if (/\bholter\b/.test(n)) return 'HOLTER 24 HS';
+    if (/\bendoscop|\bcolonoscop|\bretossigmoidoscop/.test(n)) return 'ENDOSCOPIA DIGESTIVA';
+    if (/\beletroencefalogram|\beeg\b/.test(n)) return 'DIAGNOSE EM NEUROLOGIA';
+    if (/\bbera\b|\baudiometr|\bvideolaringoscop/.test(n)) return 'DIAGNOSE EM OTORRINOLARINGOLOGIA/FONOAUDIOLOGIA';
+    if (/\burodinamic|\burofluxometr/.test(n)) return 'DIAGNOSE EM UROLOGIA';
+    if (/\bbiopsia\b|\bpuncao\b/.test(n)) return 'PUNCAO / BIOPSIA';
+    if (/\bcolposcop/.test(n)) return 'COLPOSCOPIA';
+    if (/\bvulvoscop/.test(n)) return 'VULVOSCOPIA';
+
+    // Exames laboratoriais (Patologia Clínica)
+    if (/\bcoleta\b.*\b(?:laborat|sangue|exame)/.test(n)) {
+      return /\bpre\s*natal\b/.test(n)
+        ? 'COLETA DE MATERIAL P/ EXAME LABORATORIAL - PRE-NATAL'
+        : 'COLETA DE MATERIAL P/ EXAME LABORATORIAL';
+    }
+    if (
+      (cod && cod.startsWith('0202')) ||
+      /\b(?:hemogram|hemog\b|glicem|glicos|creatin|ureia|colesterol|triglicerid|tgo\b|tgp\b|tsh\b|t4\b|psa\b|eas\b|vdrl\b|vitamina|folato|folico|urico|bilirrub|proteina|rubeola|cultura|urocul|antiperoxid|atpo\b|ferritin|fosforo|magnesio|potassio|sodio)\b/.test(n)
+    ) {
+      return 'PATOLOGIA CLINICA (EXAMES DE LABORATORIO)';
+    }
+
+    return null;
+  }
+
+  function inferirPaDeProcedimentos(textoBruto) {
+    const linhas = dividirItensProcedimentosSolicitados(textoBruto);
+    if (linhas.length === 0) return null;
+    const contagem = [];
+    for (let i = 0; i < linhas.length; i++) {
+      const pa = inferirPaLinhaUnica(linhas[i]);
+      if (!pa) continue;
+      let achou = false;
+      for (let j = 0; j < contagem.length; j++) {
+        if (contagem[j].pa === pa) {
+          contagem[j].cnt++;
+          achou = true;
+          break;
+        }
+      }
+      if (!achou) contagem.push({ pa, cnt: 1 });
+    }
+    if (contagem.length === 0) return null;
+    contagem.sort((a, b) => b.cnt - a.cnt);
+    return contagem[0].pa;
+  }
+
   function montarAlvoBuscaPa(payload) {
     const paRaw = String(payload?.pa || '').trim();
     const procRaw = String(payload?.procedimento_nome || '').trim();
@@ -616,9 +703,43 @@
     const primeiraLinha = procLinhas.length > 0 ? procLinhas[0] : '';
     const procNorm = normalizarTextoPaSisreg(primeiraLinha);
 
+    const paInferidoProcs = inferirPaDeProcedimentos(procRaw);
+    const paInferidoDoProprioPa = inferirPaDeProcedimentos(paRaw);
+
+    const paGenerico = !paNorm || /^(?:consulta|exame|procedimento|encaminhamento|laboratorio|ultrassonografia|ginecologia|oftalmologia|dermatologia|pediatria|ortopedia|neurologia|cardiologia)$/.test(paNorm);
+
+    // Conflito crítico: ex. PA veio "DOPPLER" mas todos os exames são USG sem Doppler, ou PA veio "GINECOLOGIA" mas pedido é "CIRURGIA GINECOLOGICA"
+    const paConflitaComProcs = Boolean(
+      paInferidoProcs && paNorm && (
+        (/\bdoppler\b/.test(paNorm) !== /\bdoppler\b/.test(normalizarTextoPaSisreg(paInferidoProcs))) ||
+        (/\bcirurg/.test(paNorm) !== /\bcirurg/.test(normalizarTextoPaSisreg(paInferidoProcs))) ||
+        (/\bcoleta\b/.test(paNorm) !== /\bcoleta\b/.test(normalizarTextoPaSisreg(paInferidoProcs))) ||
+        (/\bdiagnose\b/.test(paNorm) !== /\bdiagnose\b/.test(normalizarTextoPaSisreg(paInferidoProcs)))
+      )
+    );
+
+    if (paInferidoProcs && (!paRaw || paGenerico || paConflitaComProcs)) {
+      return {
+        textoExibicao: paInferidoProcs,
+        norm: normalizarTextoPaSisreg(paInferidoProcs),
+        cod10: extrairCodigo10Pa(paRaw) || extrairCodigo10Pa(primeiraLinha)
+      };
+    }
+
+    // Se o próprio campo `pa` veio preenchido com o nome de um exame (ex.: "ULTRA-SONOGRAFIA DE PAREDE ABDOMINAL (0205020046)")
+    if (paInferidoDoProprioPa && paRaw) {
+      const paEhNomeDeExame = /\b(?:parede|abdomen|abdome|total|superior|ombro|joelho|mama|tireoide|pelvica|transvaginal|hemograma|creatinina|ureia|glicose|glicemia|colesterol|tgo|tgp|vitamina|folato)\b/.test(paNorm) || Boolean(extrairCodigo10Pa(paRaw));
+      if (paEhNomeDeExame) {
+        return {
+          textoExibicao: paInferidoDoProprioPa,
+          norm: normalizarTextoPaSisreg(paInferidoDoProprioPa),
+          cod10: null
+        };
+      }
+    }
+
     // Se PA for vazio/genérico, ou se o procedimento detalhado carregar discriminador mais específico
     // (ex.: PA = "GINECOLOGIA", procedimento = "CONSULTA EM CIRURGIA GINECOLOGICA - MIOMECTOMIA")
-    const paGenerico = !paNorm || /^(?:consulta|exame|procedimento|encaminhamento|laboratorio|ginecologia|oftalmologia|dermatologia|pediatria|ortopedia|neurologia|cardiologia)$/.test(paNorm);
     const procTemDiscriminadorExtra = Boolean(
       procNorm &&
       (
@@ -868,7 +989,7 @@
     }
 
     aplicarSelecaoSelect(el, todasOpcoes, ranqueados[0].info.opt);
-    return true;
+    return { ok: true, textoSelecionado: ranqueados[0].info.txtRaw };
   }
 
   function normalizarMorfologia(s) {
@@ -1618,6 +1739,7 @@
 
     const preenchidos = [];
     const avisos = [];
+    let paSelecionado = null;
 
     if (tela === 'cadweb_busca') {
       const docs = extrairDocumentosPacientePayload(payload);
@@ -1685,8 +1807,12 @@
     }
 
     if (tela === 'marcar_passo1') {
-      if ((payload.pa || payload.procedimento_nome) && selecionarOpcaoPaInteligente(document.querySelector('select[name="pa"]'), payload, avisos)) {
-        preenchidos.push('pa');
+      if (payload.pa || payload.procedimento_nome) {
+        const resPa = selecionarOpcaoPaInteligente(document.querySelector('select[name="pa"]'), payload, avisos);
+        if (resPa && resPa.ok) {
+          preenchidos.push('pa');
+          paSelecionado = resPa.textoSelecionado || null;
+        }
       }
       if (payload.ret) {
         if (definirCheckbox(document.querySelector('input[name="ret"]'), true, avisos, 'ret')) {
@@ -1740,6 +1866,7 @@
         ok: preenchidos.length > 0 || avisos.length > 0,
         tela,
         preenchidos,
+        paSelecionado,
         avisos,
         pathname,
         frameName
@@ -1857,6 +1984,7 @@
         ok: preenchidos.length > 0 || avisos.length > 0,
         tela,
         preenchidos,
+        paSelecionado,
         avisos,
         pathname,
         frameName
@@ -1881,6 +2009,7 @@
         ok: preenchidos.length > 0 || avisos.length > 0,
         tela,
         preenchidos,
+        paSelecionado,
         avisos,
         pathname,
         frameName
@@ -2168,6 +2297,7 @@
 
   const MANO_SVG = {
     clipboard: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6"/><path d="M9 16h4"/></svg>',
+    grip: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" opacity="0.72" aria-hidden="true"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>',
     minus: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>',
     expand: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
     close: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
@@ -2188,17 +2318,24 @@
     }
     #mano-float-widget {
       position: fixed !important;
-      right: 16px !important;
-      bottom: 16px !important;
-      width: 318px !important;
+      right: 16px;
+      bottom: 16px;
+      top: auto;
+      left: auto;
+      width: 320px;
+      height: auto !important;
+      max-height: calc(100vh - 20px) !important;
       z-index: 2147483000 !important;
       background: #ffffff !important;
+      background-color: #ffffff !important;
+      opacity: 1 !important;
       border: 1px solid #cbd5e1 !important;
       border-radius: 14px !important;
-      box-shadow: 0 18px 40px -10px rgba(15, 23, 42, 0.28), 0 0 0 1px rgba(15, 76, 129, 0.12) !important;
+      box-shadow: 0 20px 44px -10px rgba(15, 23, 42, 0.34), 0 0 0 1px rgba(15, 76, 129, 0.14) !important;
       color: #0f172a !important;
       font-size: 12px !important;
-      overflow: hidden !important;
+      overflow-x: hidden !important;
+      overflow-y: auto !important;
       margin: 0 !important;
       padding: 0 !important;
     }
@@ -2528,13 +2665,18 @@
       hdr.id = 'mano-float-hdr';
       const hdrTitle = document.createElement('div');
       hdrTitle.className = 'mf-hdr-brand';
+      const hdrGrip = document.createElement('span');
+      hdrGrip.className = 'mf-hdr-grip';
+      hdrGrip.title = 'Arraste para mover o painel';
+      definirConteudoEstaticoSvg(hdrGrip, MANO_SVG.grip);
       const hdrIco = document.createElement('span');
       definirConteudoEstaticoSvg(hdrIco, MANO_SVG.clipboard);
       const hdrName = document.createElement('span');
       hdrName.textContent = 'Mano SISREG';
       const hdrBadge = document.createElement('span');
       hdrBadge.className = 'mf-hdr-badge';
-      hdrBadge.textContent = 'v1.6.0';
+      hdrBadge.textContent = `v${MANO_EXT_VERSION}`;
+      hdrTitle.appendChild(hdrGrip);
       hdrTitle.appendChild(hdrIco);
       hdrTitle.appendChild(hdrName);
       hdrTitle.appendChild(hdrBadge);
@@ -2728,8 +2870,9 @@
           if (res && res.ok && Array.isArray(res.preenchidos) && res.preenchidos.length > 0) {
             if (feedbackEl.style) feedbackEl.style.color = res.avisos && res.avisos.length > 0 && !res.documentoTipo ? '#92400e' : '#065f46';
             const tipoDocTag = res.documentoTipo ? ` (${res.documentoTipo})` : '';
+            const paTag = res.paSelecionado ? ` · PA: ${res.paSelecionado}` : '';
             const av = res.avisos && res.avisos.length > 0 ? ` — ${res.avisos.join('; ')}` : '';
-            feedbackEl.textContent = `Preenchido: ${res.preenchidos.join(', ')}${tipoDocTag}${av}`;
+            feedbackEl.textContent = `Preenchido: ${res.preenchidos.join(', ')}${tipoDocTag}${paTag}${av}`;
           } else {
             if (feedbackEl.style) feedbackEl.style.color = '#b91c1c';
             const av = res && res.avisos && res.avisos.length > 0 ? res.avisos.join('; ') : 'Nenhum campo encontrado nesta tela.';
@@ -2779,6 +2922,14 @@
       }
 
       if (typeof hdr.addEventListener === 'function' && typeof document.addEventListener === 'function') {
+        const setEstiloImp = (prop, val) => {
+          if (!box.style) return;
+          if (typeof box.style.setProperty === 'function') {
+            box.style.setProperty(prop, val, 'important');
+          } else {
+            box.style[prop] = val;
+          }
+        };
         let arrastando = false;
         let offX = 0;
         let offY = 0;
@@ -2792,27 +2943,46 @@
         });
         document.addEventListener('mousemove', ev => {
           if (!arrastando || !box.style) return;
-          const x = Math.max(4, ev.clientX - offX);
-          const y = Math.max(4, ev.clientY - offY);
+          const maxL = typeof window.innerWidth === 'number' && window.innerWidth > 120
+            ? Math.max(8, window.innerWidth - (box.offsetWidth || 320) - 8)
+            : 4000;
+          const maxT = typeof window.innerHeight === 'number' && window.innerHeight > 120
+            ? Math.max(8, window.innerHeight - 60)
+            : 4000;
+          const x = Math.max(8, Math.min(ev.clientX - offX, maxL));
+          const y = Math.max(8, Math.min(ev.clientY - offY, maxT));
           st.posLeft = x;
           st.posTop = y;
-          box.style.left = `${x}px`;
-          box.style.top = `${y}px`;
-          box.style.right = 'auto';
-          box.style.bottom = 'auto';
+          setEstiloImp('left', `${x}px`);
+          setEstiloImp('top', `${y}px`);
+          setEstiloImp('right', 'auto');
+          setEstiloImp('bottom', 'auto');
         });
         document.addEventListener('mouseup', () => {
           arrastando = false;
         });
+        if (typeof window.addEventListener === 'function') {
+          window.addEventListener('blur', () => {
+            arrastando = false;
+          });
+        }
       }
     }
 
+    const setEstiloBox = (prop, val) => {
+      if (!box.style) return;
+      if (typeof box.style.setProperty === 'function') {
+        box.style.setProperty(prop, val, 'important');
+      } else {
+        box.style[prop] = val;
+      }
+    };
     box.setAttribute?.('data-mano-tela', telaAtual);
     if (st.posLeft !== null && st.posTop !== null && box.style) {
-      box.style.left = `${st.posLeft}px`;
-      box.style.top = `${st.posTop}px`;
-      box.style.right = 'auto';
-      box.style.bottom = 'auto';
+      setEstiloBox('left', `${st.posLeft}px`);
+      setEstiloBox('top', `${st.posTop}px`);
+      setEstiloBox('right', 'auto');
+      setEstiloBox('bottom', 'auto');
     }
 
     const corpoEl = typeof document.getElementById === 'function' ? document.getElementById('mano-float-body') : null;
@@ -2863,7 +3033,7 @@
     }
     box.hidden = Boolean(st.fechado);
     if (reabrirBtn) reabrirBtn.hidden = !st.fechado;
-    if (box.style) box.style.width = st.minimizado ? '210px' : '318px';
+    setEstiloBox('width', st.minimizado ? '215px' : '320px');
 
     const p = st.payload;
     const docsResumo = extrairDocumentosPacientePayload(p);
@@ -3007,8 +3177,9 @@
               feedbackNode.style.color = resAuto.avisos && resAuto.avisos.length > 0 && !resAuto.documentoTipo ? '#92400e' : '#065f46';
             }
             const tipoDocTag = resAuto.documentoTipo ? ` (${resAuto.documentoTipo})` : '';
+            const paTag = resAuto.paSelecionado ? ` · PA: ${resAuto.paSelecionado}` : '';
             const av = resAuto.avisos && resAuto.avisos.length > 0 ? ` — ${resAuto.avisos.join('; ')}` : '';
-            feedbackNode.textContent = `⚡ Automático: ${resAuto.preenchidos.join(', ')}${tipoDocTag}${av}`;
+            feedbackNode.textContent = `⚡ Automático: ${resAuto.preenchidos.join(', ')}${tipoDocTag}${paTag}${av}`;
           } else {
             if (feedbackNode.style) feedbackNode.style.color = '#b91c1c';
             const av = resAuto && resAuto.avisos && resAuto.avisos.length > 0

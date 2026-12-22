@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão Mano SISREG III v1.6.2 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e trava estrita na última fase', () => {
+test('Extensão Mano SISREG III v1.6.3 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e trava estrita na última fase', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.6.2');
+  assert.equal(manifest.version, '1.6.3');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.background?.service_worker, 'background.js');
 
@@ -720,10 +720,10 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(okRes.attrs['data-mano-ext-version'], '1.6.2');
+  assert.equal(okRes.attrs['data-mano-ext-version'], '1.6.3');
   assert.equal(okRes.posted.length, 1);
   assert.equal(okRes.posted[0].msg.type, 'MANO_EXT_READY');
-  assert.equal(okRes.posted[0].msg.version, '1.6.2');
+  assert.equal(okRes.posted[0].msg.version, '1.6.3');
 
   // 1b) Também conecta na raiz '/' (Prévia Regulação) no domínio oficial
   const raizRes = await executarBridge({
@@ -738,7 +738,7 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.6.2');
+  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.6.3');
   assert.equal(raizRes.posted.length, 1);
   assert.equal(raizRes.posted[0].msg.type, 'MANO_EXT_READY');
   assert.equal(raizRes.posted[0].msg.temDados, true);
@@ -2216,4 +2216,83 @@ test('content.js (v1.6.2): select[name="pa"] analisa todas as opções com discr
     const out = testarPa(payload);
     assert.equal(out.value, esperado, `Para ${JSON.stringify(payload)} esperava value=${esperado}, obteve value=${out.value} ("${out.texto}") avisos=${JSON.stringify(out.res.avisos)}`);
   }
+});
+
+test('content.js (v1.6.3): infere PA bidirecionalmente a partir dos exames (USG sem vs com Doppler, Lab) e corrige painel flutuante arrastável + selo dinâmico', () => {
+  const code = fs.readFileSync(path.join(EXT_DIR, 'content.js'), 'utf8');
+  const popupHtml = fs.readFileSync(path.join(EXT_DIR, 'popup.html'), 'utf8');
+
+  // 1) Sem versão antiga hardcoded no cabeçalho do painel flutuante nem no popup.html
+  assert.equal(code.includes("hdrBadge.textContent = 'v1.6.0'"), false);
+  assert.equal(code.includes('hdrBadge.textContent = `v${MANO_EXT_VERSION}`'), true);
+  assert.equal(popupHtml.includes('v1.6.0'), false);
+  assert.equal(popupHtml.includes('v1.6.3'), true);
+
+  // 2) CSS do #mano-float-widget não trava right/bottom com !important (evita painel esticado/agarrado embaixo ao arrastar)
+  const mWidgetCss = code.match(/#mano-float-widget\s*\{([\s\S]*?)\}/);
+  assert.ok(mWidgetCss, 'Bloco CSS #mano-float-widget deve existir');
+  assert.equal(/right:\s*16px\s*!important/.test(mWidgetCss[1]), false);
+  assert.equal(/bottom:\s*16px\s*!important/.test(mWidgetCss[1]), false);
+  assert.equal(/setEstiloImp\('bottom',\s*'auto'\)/.test(code), true);
+  assert.equal(/setEstiloImp\('right',\s*'auto'\)/.test(code), true);
+
+  // 3) Inferência bidirecional Exames <-> PA (sem Doppler vs com Doppler vs Lab)
+  const opcoesUsg = [
+    { value: '', text: 'Selecione...' },
+    { value: '68', text: '68. EXAMES ULTRA-SONOGRAFICOS' },
+    { value: '115', text: '1.15 GRUPO - EXAMES ULTRA-SONOGRAFICOS (DOPPLER) E ECOGRAFIAS' },
+    { value: '71', text: '71. PATOLOGIA CLINICA (EXAMES DE LABORATORIO)' },
+    { value: '46', text: '46. CONSULTAS EM GINECOLOGIA' },
+    { value: '40', text: '40. CONSULTAS EM CIRURGIA GINECOLOGICA' }
+  ];
+
+  function testarPaUsg(payload) {
+    const opts = opcoesUsg.map(o => ({ value: o.value, text: o.text, textContent: o.text, selected: false, disabled: false }));
+    const paEl = {
+      tagName: 'SELECT',
+      options: opts,
+      value: '',
+      selectedIndex: 0,
+      disabled: false,
+      readOnly: false,
+      style: {},
+      getAttribute: k => (k === 'name' ? 'pa' : null),
+      dispatchEvent() {},
+      scrollIntoView() {}
+    };
+    const cidEl = { tagName: 'INPUT', disabled: false, readOnly: false, style: {}, getAttribute: k => (k === 'name' ? 'cid10' : 'text'), dispatchEvent() {}, scrollIntoView() {} };
+    const doc = {
+      body: null,
+      querySelector: sel => (sel === 'select[name="pa"]' ? paEl : (sel === 'input[name="cid10"]' ? cidEl : null)),
+      querySelectorAll: () => []
+    };
+    const win = {
+      location: { host: 'sisregiii.saude.gov.br', pathname: '/cgi-bin/marcar' },
+      name: 'f_principal',
+      get top() { return {}; }
+    };
+    const ctx = vm.createContext({
+      window: win,
+      document: doc,
+      Event: class Event { constructor(t) { this.type = t; } },
+      chrome: undefined,
+      console,
+      setTimeout,
+      clearTimeout,
+      Array, Object, String, Number, Boolean, RegExp, Set, Math, Date, parseInt, isNaN
+    });
+    vm.runInContext(code, ctx, { filename: 'content.js' });
+    const res = win.__manoPreencherTelaSisreg(payload);
+    return { value: paEl.value, texto: opts[paEl.selectedIndex]?.text || '', res };
+  }
+
+  const procsSemDoppler = 'ULTRA-SONOGRAFIA DE PAREDE ABDOMINAL (0205020046)\nULTRA-SONOGRAFIA DE ABDOMEN TOTAL (0205020046)';
+  assert.equal(testarPaUsg({ pa: '', procedimento_nome: procsSemDoppler }).value, '68');
+  assert.equal(testarPaUsg({ pa: 'EXAMES ULTRA-SONOGRAFICOS', procedimento_nome: procsSemDoppler }).value, '68');
+  assert.equal(testarPaUsg({ pa: 'EXAMES ULTRA-SONOGRAFICOS (DOPPLER) E ECOGRAFIAS', procedimento_nome: procsSemDoppler }).value, '68');
+  assert.equal(testarPaUsg({ pa: 'ULTRA-SONOGRAFIA DE PAREDE ABDOMINAL (0205020046)', procedimento_nome: '' }).value, '68');
+  assert.equal(testarPaUsg({ pa: '', procedimento_nome: 'ULTRA-SONOGRAFIA DOPPLER DE ABDOMEN TOTAL (0205020046)' }).value, '115');
+  assert.equal(testarPaUsg({ pa: '', procedimento_nome: 'HEMOGRAMA COMPLETO (0202020380)' }).value, '71');
+  const outRes = testarPaUsg({ pa: '', procedimento_nome: procsSemDoppler });
+  assert.equal(outRes.res.paSelecionado, '68. EXAMES ULTRA-SONOGRAFICOS');
 });

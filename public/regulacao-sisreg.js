@@ -1982,8 +1982,8 @@
           }
           return false;
         };
-        const avisoVer = (msg.version && versaoMenor(msg.version, '1.6.2'))
-          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.6.2)`
+        const avisoVer = (msg.version && versaoMenor(msg.version, '1.6.3'))
+          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.6.3)`
           : '';
         if (typeof showToast === 'function') showToast(`🚀 Enviado para Extensão SISREG (${resumoEnviado})${avisoVer}!`);
       } else if (typeof showToast === 'function') {
