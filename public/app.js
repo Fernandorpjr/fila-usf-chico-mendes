@@ -1392,9 +1392,9 @@ function initSectorScreens() {
     let filterHTML = '';
     if (cfg.profissionais && setor !== 'Odontologia') {
       const firstProf = cfg.profissionais[0];
-      const allBtn = `<button class="btn-filter" data-prof="" onclick="filterSector('${cfg.key}','')">📋 Todos</button>`;
+      const allBtn = `<button class="btn-filter" data-prof="" onclick="filterSector('${cfg.key}','')">📋 Todos <span class="prof-filter-badge" style="display:none;">0</span></button>`;
       const btns = cfg.profissionais.map((p, idx) =>
-        `<button class="btn-filter${idx === 0 ? ' active' : ''}" data-prof="${p}" onclick="filterSector('${cfg.key}','${p}')">${p}</button>`
+        `<button class="btn-filter${idx === 0 ? ' active' : ''}" data-prof="${p}" onclick="filterSector('${cfg.key}','${p}')">${p} <span class="prof-filter-badge" style="display:none;">0</span></button>`
       ).join('');
       filterHTML = `
         <div class="sector-filter-row">
@@ -4355,6 +4355,37 @@ function updateStats() {
   if (tc) { if (total >= CAPACITY_LIMITS['Total']) tc.classList.add('capacity-alert'); else tc.classList.remove('capacity-alert'); }
 }
 
+function contarAguardandoProfissionalFiltro(allItems, profName) {
+  const lista = Array.isArray(allItems) ? allItems : [];
+  const p = String(profName || '').trim();
+  if (!p) return lista.length;
+  return lista.filter(item => !item.profissional || item.profissional === p).length;
+}
+
+function atualizarBadgesProfissionaisFiltro() {
+  ['Médico', 'Enfermagem', 'Téc. Enfermagem'].forEach(setor => {
+    const cfg = SECTOR_CONFIG[setor];
+    if (!cfg) return;
+    const filterBar = document.getElementById('filter-bar-' + cfg.key);
+    if (!filterBar) return;
+    const allItems = (queues[setor] || []).filter(p => p.status === 'aguardando');
+    const btns = filterBar.querySelectorAll('.btn-filter[data-prof]');
+    btns.forEach(btn => {
+      const profName = btn.getAttribute('data-prof') || '';
+      let badgeEl = btn.querySelector('.prof-filter-badge');
+      if (!badgeEl) {
+        badgeEl = document.createElement('span');
+        badgeEl.className = 'prof-filter-badge';
+        btn.appendChild(badgeEl);
+      }
+      const qtd = contarAguardandoProfissionalFiltro(allItems, profName);
+      badgeEl.textContent = String(qtd);
+      badgeEl.style.display = qtd > 0 ? 'inline-flex' : 'none';
+      badgeEl.title = qtd > 0 ? `${qtd} aguardando na fila` : '';
+    });
+  });
+}
+
 function updateBadges() {
   /* === MELHORIA B: BADGES DAS ABAS COM VISIBILIDADE DINÂMICA === */
   SETORES.forEach(setor => {
@@ -4382,6 +4413,7 @@ function updateBadges() {
     const val = parseInt(attendedBadge.textContent) || 0;
     attendedBadge.style.display = val > 0 ? 'inline-block' : 'none';
   }
+  atualizarBadgesProfissionaisFiltro();
   /* === FIM MELHORIA B === */
 }
 
@@ -7434,11 +7466,12 @@ function aplicarProfissionaisDinamicosNoSistema() {
     const filterBarEl = document.getElementById('filter-bar-' + cfg.key);
     if (filterBarEl && setor !== 'Odontologia') {
       const filtroAtual = sectorFilters[cfg.key] || '';
-      const allBtn = `<button class="btn-filter${filtroAtual === '' ? ' active' : ''}" data-prof="" onclick="filterSector('${cfg.key}','')">📋 Todos</button>`;
+      const allBtn = `<button class="btn-filter${filtroAtual === '' ? ' active' : ''}" data-prof="" onclick="filterSector('${cfg.key}','')">📋 Todos <span class="prof-filter-badge" style="display:none;">0</span></button>`;
       const btns = novaLista.map(p =>
-        `<button class="btn-filter${filtroAtual === p ? ' active' : ''}" data-prof="${escapeText(p)}" onclick="filterSector('${cfg.key}','${p.replace(/'/g, "\\'")}')">${escapeText(p)}</button>`
+        `<button class="btn-filter${filtroAtual === p ? ' active' : ''}" data-prof="${escapeText(p)}" onclick="filterSector('${cfg.key}','${p.replace(/'/g, "\\'")}')">${escapeText(p)} <span class="prof-filter-badge" style="display:none;">0</span></button>`
       ).join('');
       filterBarEl.innerHTML = allBtn + btns;
+      atualizarBadgesProfissionaisFiltro();
     } else if (mudou && typeof initSectorScreens === 'function') {
       const screenEl = document.getElementById('screen-' + cfg.key);
       if (screenEl && !screenEl.querySelector('#profissional-' + cfg.key)) {
