@@ -314,7 +314,12 @@ app.use(express.urlencoded({ limit: '4.4mb', extended: true }));
 app.use(express.static('public', {
   etag: true,
   setHeaders(res, filePath) {
-    const ext = path.extname(String(filePath || '')).toLowerCase();
+    const normPath = String(filePath || '').replace(/\\/g, '/');
+    if (normPath.includes('/vendor/pdfjs/')) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      return;
+    }
+    const ext = path.extname(normPath).toLowerCase();
     if (ext === '.html' || ext === '.js' || ext === '.css') {
       res.setHeader('Cache-Control', 'no-cache, must-revalidate');
     }

@@ -185,7 +185,7 @@ test('Webcam Turbo + Ponte Celular (QR) integradas em Prévia Regulação, Devol
 
   const mobLib = fs.readFileSync(path.join(ROOT, 'lib', 'mobile-scan.js'), 'utf8');
 
-  assert.equal(indexHtml.includes('<script src="webcam-scanner.js?v=3.1"></script>'), true);
+  assert.equal(/<script src="webcam-scanner\.js\?v=3\.1"(?:\s+defer)?><\/script>/.test(indexHtml), true);
   assert.equal(indexHtml.includes('id="sm-btn-webcam" class="btn btn-webcam btn-sm"'), true);
   assert.equal(indexHtml.includes('id="sm-btn-celular" class="btn btn-mobile-scan btn-sm"'), true);
   assert.equal(indexHtml.includes('id="pr-btn-webcam-scanner"'), true);
