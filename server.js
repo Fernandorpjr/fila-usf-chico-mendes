@@ -499,13 +499,42 @@ function requireManagerOrAdmin(req, res, next) {
 
 
 // Database setup
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: { rejectUnauthorized: false },
-  max: 10, // Pool ampliado para concorrência na Vercel Pro + Neon Launch
-  idleTimeoutMillis: 10000,
-  connectionTimeoutMillis: 15000, // 15s para acomodar cold start do Neon.tech (free tier)
-  allowExitOnIdle: true
+function buildPgPoolConfig(rawUrl = process.env.DATABASE_URL, env = process.env) {
+  let connectionString = rawUrl ? String(rawUrl).trim() : '';
+  let sslOption;
+  if (env && env.PG_SSL_REJECT_UNAUTHORIZED === 'false') {
+    sslOption = { rejectUnauthorized: false };
+  } else if (connectionString) {
+    try {
+      const parsed = new URL(connectionString);
+      const host = String(parsed.hostname || '').toLowerCase();
+      const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+      const mode = String(parsed.searchParams.get('sslmode') || '').toLowerCase();
+      const libpqCompat = String(parsed.searchParams.get('uselibpqcompat') || '').toLowerCase() === 'true';
+      if (!libpqCompat && (mode === 'require' || mode === 'prefer' || mode === 'verify-ca')) {
+        parsed.searchParams.set('sslmode', 'verify-full');
+        connectionString = parsed.toString();
+      } else if (!mode && !isLocal) {
+        sslOption = { rejectUnauthorized: true };
+      }
+    } catch (_) {
+      sslOption = { rejectUnauthorized: true };
+    }
+  }
+  const cfg = {
+    connectionString,
+    max: 10, // Pool ampliado para concorrência na Vercel Pro + Neon Launch
+    idleTimeoutMillis: 10000,
+    connectionTimeoutMillis: 15000,
+    allowExitOnIdle: true
+  };
+  if (sslOption) cfg.ssl = sslOption;
+  return cfg;
+}
+
+const pool = new Pool(buildPgPoolConfig());
+pool.on('error', (err) => {
+  console.error('⚠️ [pg-pool] Erro inesperado em conexão ociosa:', err?.code || '', err?.message || err);
 });
 
 // Setores válidos
