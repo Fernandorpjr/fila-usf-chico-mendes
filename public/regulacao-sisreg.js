@@ -603,7 +603,27 @@
   }
 
   // ===== MOTOR DE BUSCA SISREG NO CLIENTE (0ms) =====
+  function estaBloqueadoSemLoginPortal() {
+    try {
+      if (typeof isGateAuthenticated === 'boolean') {
+        return !isGateAuthenticated;
+      }
+    } catch (_) {}
+    return false;
+  }
+
   async function garantirCatalogoSisregCarregado(forcar = false) {
+    if (estaBloqueadoSemLoginPortal()) {
+      return _sisregCatalogo || {
+        versao: '—',
+        unidade: SISREG_UNIDADE_DEFAULT,
+        cnes: SISREG_CNES_DEFAULT,
+        distrito: SISREG_DISTRITO_DEFAULT,
+        contato_nao_encontrado: SISREG_CONTATO_FALLBACK,
+        total: 0,
+        procedimentos: []
+      };
+    }
     if (_sisregCatalogo && !forcar) return _sisregCatalogo;
     if (_sisregCatalogoPromise && !forcar) return _sisregCatalogoPromise;
     _sisregCatalogoPromise = fetch(`${getApiUrlBase()}/sisreg/catalogo`, { cache: 'no-store' })
@@ -990,8 +1010,10 @@
       `;
     }
     garantirModalPreviaRegulacaoMontado();
-    garantirCatalogoSisregCarregado();
-    carregarDevolucoesSisreg();
+    if (!estaBloqueadoSemLoginPortal()) {
+      garantirCatalogoSisregCarregado();
+      carregarDevolucoesSisreg();
+    }
   }
 
   function garantirModalPreviaRegulacaoMontado() {
@@ -4004,6 +4026,7 @@
   }
 
   async function carregarDevolucoesSisreg() {
+    if (estaBloqueadoSemLoginPortal()) return;
     try {
       const res = await fetch(`${getApiUrlBase()}/sisreg/devolucoes?status=todas`, { cache: 'no-store' });
       if (!res.ok) return;
@@ -5612,6 +5635,7 @@
   window.onDevSetorDestinoChange = onDevSetorDestinoChange;
   window.onDevFiltroListaChange = onDevFiltroListaChange;
   window.filtrarDevolucoesSisreg = filtrarDevolucoesSisreg;
+  window.garantirCatalogoSisregCarregado = garantirCatalogoSisregCarregado;
   window.carregarDevolucoesSisreg = carregarDevolucoesSisreg;
   window.salvarNovaDevolucaoSisreg = salvarNovaDevolucaoSisreg;
   window.alternarStatusDevolucaoSisreg = alternarStatusDevolucaoSisreg;

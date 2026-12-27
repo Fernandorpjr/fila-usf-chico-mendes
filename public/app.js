@@ -333,6 +333,8 @@ function iniciarCarregamentoAutenticado() {
   if (typeof loadChatPresenca === 'function') loadChatPresenca();
   if (typeof carregarJinglePreferido === 'function') carregarJinglePreferido();
   if (typeof loadMetasDiaConfig === 'function') loadMetasDiaConfig();
+  if (typeof garantirCatalogoSisregCarregado === 'function') garantirCatalogoSisregCarregado();
+  if (typeof carregarDevolucoesSisreg === 'function') carregarDevolucoesSisreg();
   if (!_dadosAutenticadosIniciados) {
     _dadosAutenticadosIniciados = true;
     setTimeout(() => {
@@ -1402,7 +1404,7 @@ function initSectorScreens() {
   if (typeof initCopilotoRegulacao === 'function') {
     initCopilotoRegulacao();
   }
-  if (typeof carregarDevolucoesSisreg === 'function') {
+  if (isGateAuthenticated && typeof carregarDevolucoesSisreg === 'function') {
     carregarDevolucoesSisreg();
   }
   if (typeof window.atualizarAlertasMinimizadosSetores === 'function') {
