@@ -396,7 +396,10 @@ async function carregarResumoHistorico(inicio, fim) {
       }
     }
 
-    // Renderizar Gráficos se Chart.js estiver disponível
+    // Renderizar Gráficos se Chart.js estiver disponível (carrega sob demanda)
+    if (!window.Chart && typeof window.garantirChartJs === 'function') {
+      await window.garantirChartJs();
+    }
     if (window.Chart) {
       renderizarGraficosHistorico(data);
     }
@@ -485,10 +488,14 @@ function renderizarGraficosHistorico(data) {
 }
 
 // Impressão / PDF A4 estilizado do histórico (usa jsPDF para não conflitar com @media print da etiqueta 58mm)
-function imprimirHistorico() {
+async function imprimirHistorico() {
   if (!_historicoDados || _historicoDados.length === 0) {
     if (typeof showToast === 'function') showToast('Nenhum registro no histórico para gerar PDF.', true);
     return;
+  }
+
+  if ((!window.jspdf || !window.jspdf.jsPDF) && typeof window.garantirJsPdf === 'function') {
+    await window.garantirJsPdf();
   }
 
   const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Recife' });

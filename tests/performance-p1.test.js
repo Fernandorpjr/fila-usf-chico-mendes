@@ -22,15 +22,12 @@ test('Performance P1: server.js aplica immutable para /vendor/pdfjs/ e mantem no
   assert.equal(serverSrc.includes("res.setHeader('Cache-Control', 'no-cache, must-revalidate');"), true);
 });
 
-test('Performance P1: index.html tem preconnect para Google Fonts e defer em todos os 14 scripts finais na mesma ordem', () => {
+test('Performance P1: index.html tem preconnect para Google Fonts e defer em todos os 11 scripts iniciais na mesma ordem', () => {
   const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
   assert.equal(html.includes('<link rel="preconnect" href="https://fonts.googleapis.com">'), true);
   assert.equal(html.includes('<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'), true);
 
   const expectedSrcs = [
-    'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js',
-    'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
-    'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js',
     'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js',
     'https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js',
     'exames-tubos.js?v=1.0',

@@ -4303,14 +4303,17 @@
     return avisarProfissionalDevolucaoChat(idx);
   }
 
-  function exportarDevolucoesSisregPDF(listaCustom = null, tituloExtra = '') {
+  async function exportarDevolucoesSisregPDF(listaCustom = null, tituloExtra = '') {
     const lista = Array.isArray(listaCustom) ? listaCustom : (_sisregDevolucoes || []);
     if (!lista.length) {
       if (typeof showToast === 'function') showToast('Nenhuma devolução na lista atual para gerar PDF.', true);
       return;
     }
+    if ((!window.jspdf || !window.jspdf.jsPDF) && typeof window.garantirJsPdf === 'function') {
+      await window.garantirJsPdf();
+    }
     if (!window.jspdf || !window.jspdf.jsPDF) {
-      if (typeof showToast === 'function') showToast('Biblioteca PDF ainda carregando...', true);
+      if (typeof showToast === 'function') showToast('❌ Não foi possível carregar a biblioteca PDF. Verifique a internet.', true);
       return;
     }
     const { jsPDF } = window.jspdf;

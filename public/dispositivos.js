@@ -991,11 +991,15 @@ async function limparDispositivosAntigos() {
 }
 
 // Impressão / PDF A4 de dispositivos conectados (usa jsPDF para não conflitar com @media print da etiqueta 58mm)
-function imprimirListaDispositivos() {
+async function imprimirListaDispositivos() {
   const listaImpressao = obterDispositivosFiltrados();
   if (!listaImpressao.length) {
     showToast('Nenhum dispositivo para imprimir.', true);
     return;
+  }
+
+  if ((!window.jspdf || !window.jspdf.jsPDF) && typeof window.garantirJsPdf === 'function') {
+    await window.garantirJsPdf();
   }
 
   const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Recife' });

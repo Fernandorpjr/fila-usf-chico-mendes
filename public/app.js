@@ -2,6 +2,84 @@
 // API Base URL
 const API_URL = window.location.hostname === 'localhost' ? 'http://localhost:3000/api' : '/api';
 
+// ====== CARREGAMENTO SOB DEMANDA DE BIBLIOTECAS PESADAS (Chart.js / jsPDF) ======
+const LAZY_LIB_URLS = {
+  chartJs: 'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js',
+  jsPdf: 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
+  jsPdfAutoTable: 'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js'
+};
+const _lazyScriptPromises = new Map();
+
+function garantirScriptExterno(url, timeoutMs = 15000) {
+  if (_lazyScriptPromises.has(url)) return _lazyScriptPromises.get(url);
+  const p = new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${url}"]`);
+    if (existing && existing.dataset && existing.dataset.loaded === '1') {
+      resolve(true);
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = url;
+    script.async = true;
+    let finished = false;
+    const timer = setTimeout(() => {
+      if (finished) return;
+      finished = true;
+      _lazyScriptPromises.delete(url);
+      try { script.remove(); } catch (_) {}
+      reject(new Error(`Timeout ao carregar script: ${url}`));
+    }, timeoutMs);
+    script.onload = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      if (script.dataset) script.dataset.loaded = '1';
+      resolve(true);
+    };
+    script.onerror = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      _lazyScriptPromises.delete(url);
+      try { script.remove(); } catch (_) {}
+      reject(new Error(`Falha ao carregar script: ${url}`));
+    };
+    (document.head || document.body || document.documentElement).appendChild(script);
+  });
+  _lazyScriptPromises.set(url, p);
+  return p;
+}
+
+async function garantirChartJs() {
+  if (window.Chart) return true;
+  try {
+    await garantirScriptExterno(LAZY_LIB_URLS.chartJs);
+    return Boolean(window.Chart);
+  } catch (err) {
+    console.warn('[lazy-lib] Falha ao carregar Chart.js:', err?.message || err);
+    return false;
+  }
+}
+
+async function garantirJsPdf() {
+  const hasPdf = () => Boolean(window.jspdf && window.jspdf.jsPDF);
+  const hasAutoTable = () => Boolean(window.jspdf && window.jspdf.jsPDF && window.jspdf.jsPDF.API && typeof window.jspdf.jsPDF.API.autoTable === 'function');
+  if (hasPdf() && hasAutoTable()) return true;
+  if (typeof showToast === 'function') showToast('⏳ Carregando biblioteca PDF...');
+  try {
+    if (!hasPdf()) await garantirScriptExterno(LAZY_LIB_URLS.jsPdf);
+    if (hasPdf() && !hasAutoTable()) await garantirScriptExterno(LAZY_LIB_URLS.jsPdfAutoTable);
+    return hasPdf();
+  } catch (err) {
+    console.warn('[lazy-lib] Falha ao carregar jsPDF:', err?.message || err);
+    return false;
+  }
+}
+
+window.garantirScriptExterno = garantirScriptExterno;
+window.garantirChartJs = garantirChartJs;
+window.garantirJsPdf = garantirJsPdf;
+
 // Previne agressivamente que o navegador use cache (mesmo se já estava em cache antes da correção do servidor)
 const originalFetch = window.fetch;
 function isModoTV() {
@@ -9154,10 +9232,16 @@ function renderHistoricoAgendamentos(list, container) {
 }
 
 // ====== PDF & CSV ATENDIDOS ======
-function generatePDF() {
+async function generatePDF() {
   const listaExport = typeof obterAtendidosVisiveis === 'function' ? obterAtendidosVisiveis() : attendedPatients;
   if (!listaExport.length) { showToast('Não há pacientes para exportar.', true); return; }
-  if (!window.jspdf || !window.jspdf.jsPDF) { showToast('Carregando biblioteca PDF...', true); return; }
+  if (!window.jspdf || !window.jspdf.jsPDF) {
+    const okPdf = await garantirJsPdf();
+    if (!okPdf || !window.jspdf || !window.jspdf.jsPDF) {
+      showToast('❌ Não foi possível carregar a biblioteca PDF. Verifique a internet.', true);
+      return;
+    }
+  }
   const { jsPDF } = window.jspdf; const doc = new jsPDF('l'); // Landscape
   doc.setFont('helvetica','bold'); doc.setFontSize(18); doc.text('Relatório de Atendimentos', 148, 15, { align: 'center' });
   doc.setFontSize(11); doc.setFont('helvetica','normal');
@@ -10153,9 +10237,15 @@ async function gerarRelatorioAcolhimento() {
   } catch (e) { showToast('Erro ao gerar relatório', true); console.error(e); }
 }
 
-function exportarRelatorioAcolhimentoPDF() {
-  if (!window.jspdf || !window.jspdf.jsPDF) { showToast('Carregando biblioteca PDF...', true); return; }
+async function exportarRelatorioAcolhimentoPDF() {
   if (!lastAcolhimentoReportData) { showToast('Carregue o relatório primeiro!', true); return; }
+  if (!window.jspdf || !window.jspdf.jsPDF) {
+    const okPdf = await garantirJsPdf();
+    if (!okPdf || !window.jspdf || !window.jspdf.jsPDF) {
+      showToast('❌ Não foi possível carregar a biblioteca PDF. Verifique a internet.', true);
+      return;
+    }
+  }
 
   const d = lastAcolhimentoReportData;
   const { jsPDF } = window.jspdf;
@@ -11234,7 +11324,7 @@ function exportarAgendamentosExcel() {
 }
 
 function exportarAgendamentosPDF() {
-  pedirSenhaGerenteOuAdmin('Exportar Controle de Agendamentos (PDF)', () => {
+  pedirSenhaGerenteOuAdmin('Exportar Controle de Agendamentos (PDF)', async () => {
     const lista = typeof obterCtrlAgendamentosFiltrados === 'function'
       ? obterCtrlAgendamentosFiltrados()
       : (ctrlAgendamentos || []);
@@ -11243,8 +11333,11 @@ function exportarAgendamentosPDF() {
       return;
     }
     if (!window.jspdf || !window.jspdf.jsPDF) {
-      showToast('Carregando biblioteca PDF...', true);
-      return;
+      const okPdf = await garantirJsPdf();
+      if (!okPdf || !window.jspdf || !window.jspdf.jsPDF) {
+        showToast('❌ Não foi possível carregar a biblioteca PDF. Verifique a internet.', true);
+        return;
+      }
     }
 
     const { jsPDF } = window.jspdf;
@@ -12052,7 +12145,7 @@ async function loadRelatorioMensagens() {
   } catch { showToast('Erro ao carregar relatório!', true); }
 }
 
-function exportarListaAgendamentosPDF() {
+async function exportarListaAgendamentosPDF() {
   const temFiltroLocal = Boolean(
     (document.getElementById('agend-filter-profissional')?.value || '').trim()
     || (document.getElementById('agend-filter-categoria')?.value || '').trim()
@@ -12064,8 +12157,11 @@ function exportarListaAgendamentosPDF() {
     return;
   }
   if (!window.jspdf || !window.jspdf.jsPDF) {
-    showToast('Carregando biblioteca PDF...', true);
-    return;
+    const okPdf = await garantirJsPdf();
+    if (!okPdf || !window.jspdf || !window.jspdf.jsPDF) {
+      showToast('❌ Não foi possível carregar a biblioteca PDF. Verifique a internet.', true);
+      return;
+    }
   }
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF('landscape', 'mm', 'a4');
@@ -12142,8 +12238,11 @@ async function exportarRelatorioMensagensPDF() {
     return;
   }
   if (!window.jspdf || !window.jspdf.jsPDF) {
-    showToast('Carregando biblioteca PDF...', true);
-    return;
+    const okPdf = await garantirJsPdf();
+    if (!okPdf || !window.jspdf || !window.jspdf.jsPDF) {
+      showToast('❌ Não foi possível carregar a biblioteca PDF. Verifique a internet.', true);
+      return;
+    }
   }
   const rel = _ultimoRelatorioMensagens;
   const dataFmt = new Date(rel.data + 'T12:00:00').toLocaleDateString('pt-BR');
