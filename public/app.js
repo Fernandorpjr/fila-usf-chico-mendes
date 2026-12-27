@@ -6,7 +6,8 @@ const API_URL = window.location.hostname === 'localhost' ? 'http://localhost:300
 const LAZY_LIB_URLS = {
   chartJs: 'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js',
   jsPdf: 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
-  jsPdfAutoTable: 'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js'
+  jsPdfAutoTable: 'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js',
+  qrCode: 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js'
 };
 const _lazyScriptPromises = new Map();
 
@@ -76,9 +77,21 @@ async function garantirJsPdf() {
   }
 }
 
+async function garantirQrCode() {
+  if (typeof window.QRCode === 'function') return true;
+  try {
+    await garantirScriptExterno(LAZY_LIB_URLS.qrCode);
+    return typeof window.QRCode === 'function';
+  } catch (err) {
+    console.warn('[lazy-lib] Falha ao carregar QRCode.js:', err?.message || err);
+    return false;
+  }
+}
+
 window.garantirScriptExterno = garantirScriptExterno;
 window.garantirChartJs = garantirChartJs;
 window.garantirJsPdf = garantirJsPdf;
+window.garantirQrCode = garantirQrCode;
 
 // Previne agressivamente que o navegador use cache (mesmo se já estava em cache antes da correção do servidor)
 const originalFetch = window.fetch;
@@ -2886,30 +2899,43 @@ async function addPatient(btn) {
 }
 
 let qrCodeInstance = null;
+let _qrModalRenderSeq = 0;
 function showQrModal(p) {
   document.getElementById('qr-patient-name').textContent = p.nome;
   document.getElementById('qr-patient-sector').textContent = p.setor + (p.profissional ? ` - ${p.profissional}` : '');
-  
+
   const qrContainer = document.getElementById('qrcode-container');
   qrContainer.innerHTML = '';
-  
+
   const qrTokenParam = p.qr_token ? `&t=${encodeURIComponent(p.qr_token)}` : '';
   const virtualUrl = `${window.location.origin}/virtual.html?id=${encodeURIComponent(p.id)}${qrTokenParam}`;
-  
-  if (window.QRCode) {
-    qrCodeInstance = new QRCode(qrContainer, {
-      text: virtualUrl,
-      width: 160,
-      height: 160,
-      colorDark : "#0a1e5c",
-      colorLight : "#ffffff",
-      correctLevel : QRCode.CorrectLevel.H
-    });
-  } else {
-    qrContainer.innerHTML = '<span style="font-size:12px;color:red;">Erro ao gerar QR Code</span>';
-  }
-  
+  const seq = ++_qrModalRenderSeq;
+
+  const renderizarQr = () => {
+    if (seq !== _qrModalRenderSeq) return;
+    qrContainer.innerHTML = '';
+    if (typeof window.QRCode === 'function') {
+      qrCodeInstance = new QRCode(qrContainer, {
+        text: virtualUrl,
+        width: 160,
+        height: 160,
+        colorDark : "#0a1e5c",
+        colorLight : "#ffffff",
+        correctLevel : QRCode.CorrectLevel.H
+      });
+    } else {
+      qrContainer.innerHTML = '<span style="font-size:12px;color:red;">Erro ao gerar QR Code</span>';
+    }
+  };
+
   document.getElementById('qr-modal').style.display = 'flex';
+
+  if (typeof window.QRCode === 'function') {
+    renderizarQr();
+  } else {
+    qrContainer.innerHTML = '<span style="font-size:12px;color:#475569;">⏳ Gerando QR Code...</span>';
+    garantirQrCode().then(() => renderizarQr());
+  }
 }
 
 // ====== CALL NEXT ======

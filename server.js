@@ -315,7 +315,7 @@ app.use(express.static('public', {
   etag: true,
   setHeaders(res, filePath) {
     const normPath = String(filePath || '').replace(/\\/g, '/');
-    if (normPath.includes('/vendor/pdfjs/')) {
+    if (normPath.includes('/vendor/pdfjs/') || normPath.includes('/vendor/sortable/')) {
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       return;
     }

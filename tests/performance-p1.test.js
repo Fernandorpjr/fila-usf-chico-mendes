@@ -22,14 +22,13 @@ test('Performance P1: server.js aplica immutable para /vendor/pdfjs/ e mantem no
   assert.equal(serverSrc.includes("res.setHeader('Cache-Control', 'no-cache, must-revalidate');"), true);
 });
 
-test('Performance P1: index.html tem preconnect para Google Fonts e defer em todos os 11 scripts iniciais na mesma ordem', () => {
+test('Performance P1: index.html tem preconnect para Google Fonts e defer em todos os 10 scripts locais na mesma ordem', () => {
   const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
   assert.equal(html.includes('<link rel="preconnect" href="https://fonts.googleapis.com">'), true);
   assert.equal(html.includes('<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'), true);
 
   const expectedSrcs = [
-    'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js',
-    'https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js',
+    '/vendor/sortable/Sortable.min.js',
     'exames-tubos.js?v=1.0',
     'historico.js?v=5.2',
     'dispositivos.js?v=5.5',

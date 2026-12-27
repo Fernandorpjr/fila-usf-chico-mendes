@@ -1913,6 +1913,9 @@
 
         if (boxEl) {
           boxEl.innerHTML = '';
+          if (typeof window.QRCode !== 'function' && typeof window.garantirQrCode === 'function') {
+            await window.garantirQrCode();
+          }
           if (typeof window.QRCode === 'function') {
             new window.QRCode(boxEl, {
               text: _msState.url,
