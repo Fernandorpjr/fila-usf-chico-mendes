@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const ROOT = path.resolve(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('RegulaAí Fase 2A: extensao v1.7.0 com identidade RegulaAí e diagnostico de tabelas sem PII', () => {
+test('RegulaAí Fase 2A: extensao v1.7.1 com identidade RegulaAí e diagnostico de tabelas sem PII', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'manifest.json'), 'utf8'));
   const bg = fs.readFileSync(path.join(EXT_DIR, 'background.js'), 'utf8');
   const content = fs.readFileSync(path.join(EXT_DIR, 'content.js'), 'utf8');
@@ -15,15 +15,15 @@ test('RegulaAí Fase 2A: extensao v1.7.0 com identidade RegulaAí e diagnostico 
   const popupHtml = fs.readFileSync(path.join(EXT_DIR, 'popup.html'), 'utf8');
   const popupJs = fs.readFileSync(path.join(EXT_DIR, 'popup.js'), 'utf8');
 
-  assert.equal(manifest.version, '1.7.0');
+  assert.equal(manifest.version, '1.7.1');
   assert.equal(manifest.name.includes('RegulaAí'), true);
-  assert.equal(bg.includes("const EXT_VERSION = '1.7.0'"), true);
-  assert.equal(content.includes("const MANO_EXT_VERSION = '1.7.0'"), true);
+  assert.equal(bg.includes("const EXT_VERSION = '1.7.1'"), true);
+  assert.equal(content.includes("const MANO_EXT_VERSION = '1.7.1'"), true);
   assert.equal(content.includes("hdrName.textContent = 'RegulaAí SISREG'"), true);
-  assert.equal(bridge.includes("const EXT_VERSION = '1.7.0'"), true);
+  assert.equal(bridge.includes("const EXT_VERSION = '1.7.1'"), true);
   assert.equal(popupHtml.includes('RegulaAí · SISREG III'), true);
-  assert.equal(popupHtml.includes('v1.7.0'), true);
-  assert.equal(popupJs.includes("versao: '1.7.0'"), true);
+  assert.equal(popupHtml.includes('v1.7.1'), true);
+  assert.equal(popupJs.includes("versao: '1.7.1'"), true);
 
   // Coleta estrutural de tabelas lê apenas <th>, nunca <td>
   const idxTab = content.indexOf('const estruturaTabelas =');

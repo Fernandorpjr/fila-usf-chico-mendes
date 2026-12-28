@@ -1,11 +1,11 @@
-// Content script do RegulaAí · SISREG III (v1.7.0)
+// Content script do RegulaAí · SISREG III (v1.7.1)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
-// 1. Nunca lê valores preenchidos nem textos de pacientes/operadores.
+// 1. Nunca lê valores preenchidos nem textos de pacientes/operadores no diagnóstico.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.7.0';
+  const MANO_EXT_VERSION = '1.7.1';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -319,6 +319,13 @@
       return 'marcar_outro';
     }
 
+    if (pathname === '/cgi-bin/gerenciador_solicitacao') {
+      if (document.querySelector('input[name="cns_paciente"]')) {
+        return 'consulta_amb';
+      }
+      return 'gerenciador_outro';
+    }
+
     return 'sisreg_outra';
   }
 
@@ -473,6 +480,16 @@
     if (cpf11) partes.push(`CPF ${cpf11}`);
     if (!partes.length && docExtra) partes.push(`Doc ${docExtra}`);
     return { cns15, cpf11, docBuscaCadweb, resumoDocs: partes.join(' · ') };
+  }
+
+  function extrairCnsConsultaAmb(payload) {
+    if (!payload || typeof payload !== 'object') return '';
+    const candidatos = [payload.cns, payload.nu_cns, payload.cpf];
+    for (const raw of candidatos) {
+      const dig = String(raw || '').replace(/\D/g, '');
+      if (/^\d{15}$/.test(dig)) return dig;
+    }
+    return '';
   }
 
   function definirCheckbox(el, marcado, avisos, nomeCampo) {
@@ -1755,6 +1772,33 @@
     const avisos = [];
     let paSelecionado = null;
 
+    if (tela === 'consulta_amb') {
+      const cns15 = extrairCnsConsultaAmb(payload);
+      if (!cns15) {
+        return {
+          ok: false,
+          tela,
+          preenchidos: [],
+          avisos: ['A consulta AMB aceita somente CNS (15 dígitos). CPF não é aceito nesta tela.'],
+          pathname,
+          frameName
+        };
+      }
+      const elCnsAmb = document.querySelector('input[name="cns_paciente"]');
+      if (definirValorTexto(elCnsAmb, cns15, avisos, 'cns_paciente')) {
+        preenchidos.push('cns_paciente');
+      }
+      return {
+        ok: preenchidos.length > 0,
+        tela,
+        preenchidos,
+        documentoTipo: 'CNS',
+        avisos,
+        pathname,
+        frameName
+      };
+    }
+
     if (tela === 'cadweb_busca') {
       const docs = extrairDocumentosPacientePayload(payload);
       const forcadoDig = String(payload.doc_cadweb_forcado || '').replace(/\D/g, '');
@@ -2045,14 +2089,16 @@
     'cadweb_confirmacao',
     'marcar_passo1',
     'marcar_procedimentos',
-    'marcar_final'
+    'marcar_final',
+    'consulta_amb'
   ]);
 
   const TELAS_AVANCO_PERMITIDO = new Set([
     'cadweb_busca',
     'cadweb_confirmacao',
     'marcar_passo1',
-    'marcar_procedimentos'
+    'marcar_procedimentos',
+    'consulta_amb'
   ]);
 
   const TELAS_VOLTAR_PERMITIDO = new Set([
@@ -2107,6 +2153,11 @@
       document.querySelector('input#btnSolicitar, input[name="btnSolicitar"]')
     ) {
       return null;
+    }
+
+    if (telaAtual === 'consulta_amb') {
+      const btnPesqAmb = document.querySelector('input[name="pesquisar"]');
+      return (btnPesqAmb && !botaoEhProibidoParaAvanco(btnPesqAmb)) ? btnPesqAmb : null;
     }
 
     if (telaAtual === 'cadweb_busca') {
@@ -2300,6 +2351,279 @@
     }
   }
 
+  function lerConsultaAmbRamSisreg() {
+    return new Promise(resolve => {
+      try {
+        if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {
+          chrome.runtime.sendMessage({ type: 'REGULAAI_BG_GET_AMB_CNS' }, resp => {
+            if (!chrome.runtime.lastError && resp && resp.ok) {
+              resolve(resp.amb || null);
+              return;
+            }
+            lerConsultaAmbSessionDireto().then(resolve);
+          });
+          return;
+        }
+      } catch (_) {}
+      lerConsultaAmbSessionDireto().then(resolve);
+    });
+  }
+
+  function lerConsultaAmbSessionDireto() {
+    try {
+      const store = typeof chrome !== 'undefined' && chrome.storage ? chrome.storage.session : null;
+      if (!store || typeof store.get !== 'function') return Promise.resolve(null);
+      return Promise.resolve(store.get('regulaai_amb_cns_ativo')).then(res => {
+        const atual = res ? res.regulaai_amb_cns_ativo : null;
+        if (!atual) return null;
+        if (atual.expira_em && Date.now() > Number(atual.expira_em)) return null;
+        return atual;
+      }).catch(() => null);
+    } catch (_) {
+      return Promise.resolve(null);
+    }
+  }
+
+  function limparConsultaAmbRamSisreg() {
+    return new Promise(resolve => {
+      try {
+        if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {
+          chrome.runtime.sendMessage({ type: 'REGULAAI_BG_CLEAR_AMB_CNS' }, () => {
+            if (!chrome.runtime.lastError) {
+              resolve(true);
+              return;
+            }
+            limparConsultaAmbSessionDireto().then(resolve);
+          });
+          return;
+        }
+      } catch (_) {}
+      limparConsultaAmbSessionDireto().then(resolve);
+    });
+  }
+
+  function limparConsultaAmbSessionDireto() {
+    try {
+      const store = typeof chrome !== 'undefined' && chrome.storage ? chrome.storage.session : null;
+      if (!store || typeof store.remove !== 'function') return Promise.resolve(false);
+      return Promise.resolve(store.remove('regulaai_amb_cns_ativo')).then(() => true).catch(() => false);
+    } catch (_) {
+      return Promise.resolve(false);
+    }
+  }
+
+  const REGEX_AMB_DEVOLVIDO = /\b(devolvid|negad|cancelad|indeferid|recusad|rejeitad|estornad)\w*/;
+  const REGEX_AMB_AGENDADO = /\b(agendad|autorizad|confirmad|executad|marcad|realizad)\w*/;
+  const REGEX_AMB_PENDENTE = /\b(pendent|aguard|fila|analis|solicitad|reavali)\w*|\bem regulacao\b/;
+  const REGEX_AMB_DATA_HORA = /\b(\d{2}\/\d{2}\/\d{4})(?:\s+(\d{2}:\d{2}))?\b/;
+  const REGEX_AMB_CABECALHO = /\b(solicitac\w*|situac\w*|status|procedimento|data|paciente|executante|unidade|cns|central)\b/;
+  const REGEX_AMB_IGNORAR_LINHA = /\b(nenhum registro|nenhuma solicitac\w*|total de registros|registros encontrados|pagina\s+\d|mostrando\s+\d)\b/;
+
+  function limparTextoCelulaAmb(el) {
+    return String((el && el.textContent) || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function ehTabelaDeFiltroAmb(tabela) {
+    if (!tabela || ehElementoDoMano(tabela)) return true;
+    if (typeof tabela.querySelector === 'function') {
+      if (tabela.querySelector('input[name="cns_paciente"], input[name="pesquisar"]')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function classificarStatusAmb(textoNorm) {
+    if (!textoNorm) return null;
+    if (REGEX_AMB_DEVOLVIDO.test(textoNorm)) return 'devolvido';
+    if (REGEX_AMB_AGENDADO.test(textoNorm)) return 'agendado';
+    if (REGEX_AMB_PENDENTE.test(textoNorm)) return 'pendente';
+    return null;
+  }
+
+  function rotuloCategoriaAmb(cat) {
+    if (cat === 'agendado') return 'Agendado';
+    if (cat === 'pendente') return 'Pendente';
+    if (cat === 'devolvido') return 'Devolvido';
+    return 'Outro';
+  }
+
+  function destacarLinhaResultadoAmb(tr, categoria) {
+    if (!tr || !tr.style) return;
+    const estilos = {
+      agendado: { border: '4px solid #16a34a', bg: '#f0fdf4' },
+      pendente: { border: '4px solid #d97706', bg: '#fffbeb' },
+      devolvido: { border: '4px solid #dc2626', bg: '#fef2f2' },
+      outro: { border: '4px solid #64748b', bg: '#f8fafc' }
+    };
+    const est = estilos[categoria] || estilos.outro;
+    tr.style.borderLeft = est.border;
+    tr.style.backgroundColor = est.bg;
+  }
+
+  function extrairResultadosConsultaAmb() {
+    const vazio = {
+      total: 0,
+      contadores: { agendado: 0, pendente: 0, devolvido: 0, outro: 0 },
+      itens: []
+    };
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
+      return vazio;
+    }
+
+    const tabelasListagem = Array.from(document.querySelectorAll('table.table_listagem') || [])
+      .filter(t => !ehTabelaDeFiltroAmb(t));
+
+    let candidatas = tabelasListagem;
+    if (candidatas.length === 0) {
+      candidatas = Array.from(document.querySelectorAll('table') || []).filter(t => {
+        if (ehTabelaDeFiltroAmb(t)) return false;
+        const trs = Array.from(t.querySelectorAll?.('tr') || []);
+        if (trs.length < 2) return false;
+        const txt = normTexto(t.textContent || '');
+        return Boolean(classificarStatusAmb(txt) || REGEX_AMB_DATA_HORA.test(txt));
+      });
+    }
+
+    const elCnsFiltro = typeof document.querySelector === 'function'
+      ? document.querySelector('input[name="cns_paciente"]')
+      : null;
+    const cnsFiltro = String((elCnsFiltro && elCnsFiltro.value) || '').replace(/\D/g, '');
+
+    const contadores = { agendado: 0, pendente: 0, devolvido: 0, outro: 0 };
+    const itens = [];
+    const vistos = new Set();
+
+    for (const tabela of candidatas) {
+      const linhas = Array.from(tabela.querySelectorAll?.('tr') || []);
+      let mapaCols = {
+        codigo: -1,
+        situacao: -1,
+        procedimento: -1,
+        data: -1,
+        paciente: -1,
+        unidade: -1
+      };
+
+      for (const tr of linhas) {
+        if (itens.length >= 60) break;
+        if (!tr || ehElementoDoMano(tr)) continue;
+        if (typeof tr.querySelector === 'function' && tr.querySelector('input[type="text"], select')) {
+          continue;
+        }
+        const celulasEls = Array.from(tr.querySelectorAll?.('td, th') || []);
+        const celulas = celulasEls.map(limparTextoCelulaAmb);
+        const celulasNaoVazias = celulas.filter(Boolean);
+        if (celulasNaoVazias.length < 2) continue;
+
+        const textoLinha = celulasNaoVazias.join(' | ');
+        const textoNorm = normTexto(textoLinha);
+        if (!textoNorm || REGEX_AMB_IGNORAR_LINHA.test(textoNorm)) continue;
+
+        const clsTr = String(tr.className || '').toLowerCase();
+        const temData = REGEX_AMB_DATA_HORA.test(textoLinha);
+        const catLinha = classificarStatusAmb(textoNorm);
+        const qtdHeaderHits = celulas.filter(c => REGEX_AMB_CABECALHO.test(normTexto(c))).length;
+        const ehCabecalho = clsTr.includes('cabecalho') ||
+          clsTr.includes('header') ||
+          (qtdHeaderHits >= 2 && !temData && !catLinha);
+
+        if (ehCabecalho) {
+          mapaCols = { codigo: -1, situacao: -1, procedimento: -1, data: -1, paciente: -1, unidade: -1 };
+          celulas.forEach((c, idx) => {
+            const cn = normTexto(c);
+            if (!cn) return;
+            if (mapaCols.codigo < 0 && /\b(solicitac\w*|codigo|cod\.?|num\w*)\b/.test(cn)) mapaCols.codigo = idx;
+            else if (mapaCols.situacao < 0 && /\b(situac\w*|status)\b/.test(cn)) mapaCols.situacao = idx;
+            else if (mapaCols.procedimento < 0 && /\b(procedimento|exame|especialidade|consulta)\b/.test(cn)) mapaCols.procedimento = idx;
+            else if (mapaCols.data < 0 && /\bdata\b/.test(cn)) mapaCols.data = idx;
+            else if (mapaCols.paciente < 0 && /\b(paciente|usuario|nome)\b/.test(cn)) mapaCols.paciente = idx;
+            else if (mapaCols.unidade < 0 && /\b(executante|unidade|ups|estabelecimento|local)\b/.test(cn)) mapaCols.unidade = idx;
+          });
+          continue;
+        }
+
+        const codigosNaLinha = (textoLinha.match(/\b\d{7,15}\b/g) || [])
+          .filter(cod => cod !== cnsFiltro && cod.length !== 15);
+        const temCodigoValido = codigosNaLinha.length > 0;
+        if (!catLinha && !temData && !temCodigoValido) {
+          continue;
+        }
+
+        const categoria = catLinha || 'outro';
+
+        let codigo = '';
+        if (mapaCols.codigo >= 0 && celulas[mapaCols.codigo]) {
+          const mCod = celulas[mapaCols.codigo].match(/\b(\d{7,15})\b/);
+          if (mCod && mCod[1] !== cnsFiltro) codigo = mCod[1];
+        }
+        if (!codigo && codigosNaLinha.length > 0) {
+          codigo = codigosNaLinha[0];
+        }
+
+        let dataHora = '';
+        if (mapaCols.data >= 0 && celulas[mapaCols.data]) {
+          const mDt = celulas[mapaCols.data].match(REGEX_AMB_DATA_HORA);
+          if (mDt) dataHora = mDt[2] ? `${mDt[1]} ${mDt[2]}` : mDt[1];
+        }
+        if (!dataHora) {
+          const mDtLinha = textoLinha.match(REGEX_AMB_DATA_HORA);
+          if (mDtLinha) dataHora = mDtLinha[2] ? `${mDtLinha[1]} ${mDtLinha[2]}` : mDtLinha[1];
+        }
+
+        let situacao = '';
+        if (mapaCols.situacao >= 0 && celulas[mapaCols.situacao]) {
+          situacao = celulas[mapaCols.situacao].slice(0, 48);
+        } else {
+          const celStatus = celulas.find(c => Boolean(classificarStatusAmb(normTexto(c))));
+          situacao = celStatus ? celStatus.slice(0, 48) : rotuloCategoriaAmb(categoria);
+        }
+
+        const nomePacienteRef = mapaCols.paciente >= 0 ? normTexto(celulas[mapaCols.paciente] || '') : '';
+        let procedimento = '';
+        if (mapaCols.procedimento >= 0 && celulas[mapaCols.procedimento]) {
+          procedimento = celulas[mapaCols.procedimento].slice(0, 110);
+        } else {
+          const candidatasProc = celulas.filter(c => {
+            if (!c || c.length < 4) return false;
+            const cn = normTexto(c);
+            if (cn === normTexto(situacao)) return false;
+            if (nomePacienteRef && cn === nomePacienteRef) return false;
+            if (/^[\d\s./:\-]+$/.test(c)) return false;
+            if (REGEX_AMB_DATA_HORA.test(c) && c.length <= 18) return false;
+            return true;
+          }).sort((a, b) => b.length - a.length);
+          procedimento = (candidatasProc[0] || '').slice(0, 110);
+        }
+
+        const unidade = (mapaCols.unidade >= 0 && celulas[mapaCols.unidade])
+          ? celulas[mapaCols.unidade].slice(0, 70)
+          : '';
+
+        const chaveItem = `${codigo}|${dataHora}|${normTexto(procedimento)}|${categoria}`;
+        if (vistos.has(chaveItem)) continue;
+        vistos.add(chaveItem);
+
+        contadores[categoria] = (contadores[categoria] || 0) + 1;
+        itens.push({
+          codigo,
+          dataHora,
+          situacao,
+          categoria,
+          procedimento: procedimento || 'Solicitação ambulatorial',
+          unidade
+        });
+        destacarLinhaResultadoAmb(tr, categoria);
+      }
+    }
+
+    return {
+      total: itens.length,
+      contadores,
+      itens
+    };
+  }
+
   function definirConteudoEstaticoSvg(el, svgMarkup) {
     if (!el) return;
     try {
@@ -2357,7 +2681,9 @@
     #mano-float-bairro-status[hidden], #mano-float-exames[hidden],
     #mano-float-btn-preencher[hidden], #mano-float-btn-limpar[hidden],
     #mano-float-btn-voltar[hidden], #mano-float-btn-avancar[hidden],
-    #mano-float-nav-row[hidden], #mano-float-trava-final[hidden], #mano-float-feedback[hidden] {
+    #mano-float-nav-row[hidden], #mano-float-amb-resumo[hidden],
+    #mano-float-trava-final[hidden], #mano-float-feedback[hidden],
+    .mf-stepper-dots[hidden] {
       display: none !important;
     }
     #mano-float-hdr {
@@ -2554,6 +2880,105 @@
       border-radius: 9px !important;
       padding: 7px 9px !important;
     }
+    #mano-float-amb-resumo {
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 6px !important;
+      background: #f8fafc !important;
+      border: 1px solid #cbd5e1 !important;
+      border-radius: 9px !important;
+      padding: 7px !important;
+    }
+    .mf-amb-chips {
+      display: flex !important;
+      flex-wrap: wrap !important;
+      gap: 4px !important;
+    }
+    .mf-amb-chip {
+      border: 1px solid #cbd5e1 !important;
+      background: #ffffff !important;
+      color: #334155 !important;
+      border-radius: 999px !important;
+      padding: 2px 7px !important;
+      font-size: 10.5px !important;
+      font-weight: 700 !important;
+      cursor: pointer !important;
+    }
+    .mf-amb-chip.active {
+      background: #0f4c81 !important;
+      border-color: #0f4c81 !important;
+      color: #ffffff !important;
+    }
+    .mf-amb-chip.cat-agendado { border-color: #86efac !important; color: #166534 !important; }
+    .mf-amb-chip.cat-agendado.active { background: #16a34a !important; border-color: #16a34a !important; color: #ffffff !important; }
+    .mf-amb-chip.cat-pendente { border-color: #fcd34d !important; color: #92400e !important; }
+    .mf-amb-chip.cat-pendente.active { background: #d97706 !important; border-color: #d97706 !important; color: #ffffff !important; }
+    .mf-amb-chip.cat-devolvido { border-color: #fca5a5 !important; color: #991b1b !important; }
+    .mf-amb-chip.cat-devolvido.active { background: #dc2626 !important; border-color: #dc2626 !important; color: #ffffff !important; }
+    .mf-amb-list {
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 5px !important;
+      max-height: 220px !important;
+      overflow-y: auto !important;
+      padding-right: 2px !important;
+    }
+    .mf-amb-item {
+      background: #ffffff !important;
+      border: 1px solid #e2e8f0 !important;
+      border-left: 3px solid #64748b !important;
+      border-radius: 7px !important;
+      padding: 5px 7px !important;
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 3px !important;
+    }
+    .mf-amb-item.cat-agendado { border-left-color: #16a34a !important; }
+    .mf-amb-item.cat-pendente { border-left-color: #d97706 !important; }
+    .mf-amb-item.cat-devolvido { border-left-color: #dc2626 !important; }
+    .mf-amb-item-proc {
+      font-size: 11px !important;
+      font-weight: 700 !important;
+      color: #0f172a !important;
+      word-break: break-word !important;
+    }
+    .mf-amb-item-meta {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      flex-wrap: wrap !important;
+      gap: 4px !important;
+      font-size: 10px !important;
+      color: #475569 !important;
+    }
+    .mf-amb-pill {
+      display: inline-block !important;
+      border-radius: 999px !important;
+      padding: 1px 6px !important;
+      font-size: 9.5px !important;
+      font-weight: 700 !important;
+    }
+    .mf-amb-pill.cat-agendado { background: #dcfce7 !important; color: #166534 !important; }
+    .mf-amb-pill.cat-pendente { background: #fef3c7 !important; color: #92400e !important; }
+    .mf-amb-pill.cat-devolvido { background: #fee2e2 !important; color: #991b1b !important; }
+    .mf-amb-pill.cat-outro { background: #e2e8f0 !important; color: #334155 !important; }
+    .mf-amb-copy-btn {
+      border: 1px solid #cbd5e1 !important;
+      background: #f8fafc !important;
+      color: #0f4c81 !important;
+      border-radius: 5px !important;
+      padding: 1px 6px !important;
+      font-size: 10px !important;
+      font-weight: 700 !important;
+      cursor: pointer !important;
+    }
+    .mf-amb-copy-btn:hover { background: #eff6ff !important; }
+    .mf-amb-empty {
+      font-size: 10.5px !important;
+      color: #475569 !important;
+      text-align: center !important;
+      padding: 4px 2px !important;
+    }
     .mf-trava-ico { color: #d97706 !important; flex-shrink: 0 !important; margin-top: 1px !important; display: inline-flex !important; }
     #mano-float-feedback {
       font-size: 11px !important;
@@ -2616,6 +3041,9 @@
         posLeft: null,
         posTop: null,
         payload: null,
+        ambPayload: null,
+        ambFiltroCat: 'todos',
+        ultimoAmbAutoKey: '',
         ultimoExamesAutoKey: '',
         ultimoAutoPreenchimentoKey: ''
       };
@@ -2623,7 +3051,100 @@
     return window.__manoFloatUiState;
   }
 
-  function montarOuAtualizarPainelFlutuanteSisreg(payloadForcado) {
+  function renderizarResumoAmbPainel(container, st) {
+    if (!container) return;
+    while (container.firstChild) container.removeChild(container.firstChild);
+    const res = extrairResultadosConsultaAmb();
+    if (!res || res.total === 0) {
+      const vazioEl = document.createElement('div');
+      vazioEl.className = 'mf-amb-empty';
+      vazioEl.textContent = 'Informe ou preencha o CNS e clique em Pesquisar para ver o resumo colorido aqui.';
+      container.appendChild(vazioEl);
+      return;
+    }
+
+    const filtroAtual = st.ambFiltroCat || 'todos';
+    const chipsRow = document.createElement('div');
+    chipsRow.className = 'mf-amb-chips';
+    const defs = [
+      { key: 'todos', label: `Todos (${res.total})`, cls: '' },
+      { key: 'agendado', label: `Agendados (${res.contadores.agendado || 0})`, cls: 'cat-agendado' },
+      { key: 'pendente', label: `Pendentes (${res.contadores.pendente || 0})`, cls: 'cat-pendente' },
+      { key: 'devolvido', label: `Devolvidos (${res.contadores.devolvido || 0})`, cls: 'cat-devolvido' }
+    ];
+    for (const def of defs) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `mf-amb-chip${def.cls ? ` ${def.cls}` : ''}${filtroAtual === def.key ? ' active' : ''}`;
+      chip.textContent = def.label;
+      if (typeof chip.addEventListener === 'function') {
+        chip.addEventListener('click', () => {
+          st.ambFiltroCat = def.key;
+          renderizarResumoAmbPainel(container, st);
+        });
+      }
+      chipsRow.appendChild(chip);
+    }
+    container.appendChild(chipsRow);
+
+    const filtrados = filtroAtual === 'todos'
+      ? res.itens
+      : res.itens.filter(item => item.categoria === filtroAtual);
+
+    const listEl = document.createElement('div');
+    listEl.className = 'mf-amb-list';
+    if (filtrados.length === 0) {
+      const semEl = document.createElement('div');
+      semEl.className = 'mf-amb-empty';
+      semEl.textContent = 'Nenhum item nesta categoria.';
+      listEl.appendChild(semEl);
+    } else {
+      for (const item of filtrados) {
+        const card = document.createElement('div');
+        card.className = `mf-amb-item cat-${item.categoria}`;
+        const procEl = document.createElement('div');
+        procEl.className = 'mf-amb-item-proc';
+        procEl.textContent = item.procedimento;
+        const metaEl = document.createElement('div');
+        metaEl.className = 'mf-amb-item-meta';
+
+        const pill = document.createElement('span');
+        pill.className = `mf-amb-pill cat-${item.categoria}`;
+        pill.textContent = item.situacao || rotuloCategoriaAmb(item.categoria);
+        metaEl.appendChild(pill);
+
+        if (item.dataHora) {
+          const dtEl = document.createElement('span');
+          dtEl.textContent = item.dataHora;
+          metaEl.appendChild(dtEl);
+        }
+
+        if (item.codigo) {
+          const btnCod = document.createElement('button');
+          btnCod.type = 'button';
+          btnCod.className = 'mf-amb-copy-btn';
+          btnCod.textContent = `Copiar ${item.codigo}`;
+          if (typeof btnCod.addEventListener === 'function') {
+            btnCod.addEventListener('click', () => {
+              if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                void navigator.clipboard.writeText(item.codigo).then(() => {
+                  btnCod.textContent = 'Copiado!';
+                }).catch(() => {});
+              }
+            });
+          }
+          metaEl.appendChild(btnCod);
+        }
+
+        card.appendChild(procEl);
+        card.appendChild(metaEl);
+        listEl.appendChild(card);
+      }
+    }
+    container.appendChild(listEl);
+  }
+
+  function montarOuAtualizarPainelFlutuanteSisreg(payloadForcado, ambPayloadForcado) {
     const telaAtual = detectarTelaSisreg();
     const existente = typeof document.getElementById === 'function'
       ? document.getElementById('mano-float-widget')
@@ -2646,6 +3167,9 @@
     const st = obterEstadoPainelFlutuante();
     if (payloadForcado !== undefined) {
       st.payload = payloadForcado || null;
+    }
+    if (ambPayloadForcado !== undefined) {
+      st.ambPayload = ambPayloadForcado || null;
     }
 
     let reabrirBtn = reabrirExistente;
@@ -2812,6 +3336,10 @@
       navRow.appendChild(btnVoltar);
       navRow.appendChild(btnAvancar);
 
+      const ambResumoEl = document.createElement('div');
+      ambResumoEl.id = 'mano-float-amb-resumo';
+      ambResumoEl.hidden = true;
+
       const travaFinalEl = document.createElement('div');
       travaFinalEl.id = 'mano-float-trava-final';
       travaFinalEl.hidden = true;
@@ -2832,6 +3360,7 @@
       const rodapeIco = document.createElement('span');
       definirConteudoEstaticoSvg(rodapeIco, MANO_SVG.lock);
       const rodapeTxt = document.createElement('span');
+      rodapeTxt.id = 'mano-float-footer-txt';
       rodapeTxt.textContent = 'Nunca clica em Enviar/Confirmar final';
       rodapeEl.appendChild(rodapeIco);
       rodapeEl.appendChild(rodapeTxt);
@@ -2842,6 +3371,7 @@
       corpo.appendChild(examesEl);
       corpo.appendChild(acoesRow);
       corpo.appendChild(navRow);
+      corpo.appendChild(ambResumoEl);
       corpo.appendChild(travaFinalEl);
       corpo.appendChild(feedbackEl);
       corpo.appendChild(rodapeEl);
@@ -2874,10 +3404,15 @@
       if (typeof btnPreencher.addEventListener === 'function') {
         btnPreencher.addEventListener('click', () => {
           const telaClick = detectarTelaSisreg();
-          const txtEx = String(examesEl.value || '').trim();
-          const payloadEfetivo = telaClick === 'marcar_procedimentos'
-            ? { ...(st.payload || {}), procedimento_nome: txtEx || st.payload?.procedimento_nome || '' }
-            : st.payload;
+          let payloadEfetivo = st.payload;
+          if (telaClick === 'consulta_amb') {
+            const cnsAmbClick = extrairCnsConsultaAmb(st.ambPayload) || extrairCnsConsultaAmb(st.payload);
+            if (!cnsAmbClick) return;
+            payloadEfetivo = { cns: cnsAmbClick };
+          } else if (telaClick === 'marcar_procedimentos') {
+            const txtEx = String(examesEl.value || '').trim();
+            payloadEfetivo = { ...(st.payload || {}), procedimento_nome: txtEx || st.payload?.procedimento_nome || '' };
+          }
           if (!payloadEfetivo) return;
           const res = preencherTelaSisreg(payloadEfetivo);
           feedbackEl.hidden = false;
@@ -2925,12 +3460,24 @@
 
       if (typeof btnLimpar.addEventListener === 'function') {
         btnLimpar.addEventListener('click', () => {
+          const ehAmb = detectarTelaSisreg() === 'consulta_amb';
+          if (ehAmb) {
+            void limparConsultaAmbRamSisreg().then(() => {
+              st.ambPayload = null;
+              st.ultimoAmbAutoKey = '';
+              feedbackEl.hidden = false;
+              if (feedbackEl.style) feedbackEl.style.color = '#475569';
+              feedbackEl.textContent = 'CNS AMB removido da memória RAM.';
+              montarOuAtualizarPainelFlutuanteSisreg(st.payload, null);
+            });
+            return;
+          }
           void limparPayloadRamSisreg().then(() => {
             st.payload = null;
             feedbackEl.hidden = false;
             if (feedbackEl.style) feedbackEl.style.color = '#475569';
             feedbackEl.textContent = 'Memória RAM limpa.';
-            montarOuAtualizarPainelFlutuanteSisreg(null);
+            montarOuAtualizarPainelFlutuanteSisreg(null, st.ambPayload);
           });
         });
       }
@@ -3001,6 +3548,7 @@
 
     const corpoEl = typeof document.getElementById === 'function' ? document.getElementById('mano-float-body') : null;
     const minEl = typeof document.getElementById === 'function' ? document.getElementById('mano-float-min') : null;
+    const stepperDotsNode = typeof box.querySelector === 'function' ? box.querySelector('.mf-stepper-dots') : null;
     const stepperLblNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-stepper-label') : null;
     const resumoTextNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-resumo-text') : null;
     const bairroNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-bairro-status') : null;
@@ -3012,7 +3560,12 @@
     const btnVoltarNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-btn-voltar') : null;
     const btnAvNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-btn-avancar') : null;
     const btnAvLblNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-avancar-lbl') : null;
+    const ambResumoNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-amb-resumo') : null;
     const travaFinalNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-trava-final') : null;
+    const rodapeTxtNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-footer-txt') : null;
+    const ehConsultaAmb = telaAtual === 'consulta_amb';
+
+    if (stepperDotsNode) stepperDotsNode.hidden = ehConsultaAmb;
 
     const indiceEtapa = {
       cadweb_busca: 1,
@@ -3022,10 +3575,12 @@
       marcar_final: 5
     }[telaAtual] || 1;
 
-    for (let i = 1; i <= 5; i++) {
-      const bar = typeof document.getElementById === 'function' ? document.getElementById(`mano-float-step-bar-${i}`) : null;
-      if (bar) {
-        bar.className = `mf-step-bar${i < indiceEtapa ? ' done' : (i === indiceEtapa ? ' active' : '')}`;
+    if (!ehConsultaAmb) {
+      for (let i = 1; i <= 5; i++) {
+        const bar = typeof document.getElementById === 'function' ? document.getElementById(`mano-float-step-bar-${i}`) : null;
+        if (bar) {
+          bar.className = `mf-step-bar${i < indiceEtapa ? ' done' : (i === indiceEtapa ? ' active' : '')}`;
+        }
       }
     }
 
@@ -3035,9 +3590,16 @@
         cadweb_confirmacao: 'Etapa 2/5 · Conferir Bairro',
         marcar_passo1: 'Etapa 3/5 · Solicitação Passo 1',
         marcar_procedimentos: 'Etapa 4/5 · Exames Passo 2',
-        marcar_final: 'Etapa 5/5 · Formulário Final (Trava)'
+        marcar_final: 'Etapa 5/5 · Formulário Final (Trava)',
+        consulta_amb: '🔎 Consulta AMB · Somente CNS'
       };
-      stepperLblNode.textContent = mapasEtapas[telaAtual] || 'Mano SISREG';
+      stepperLblNode.textContent = mapasEtapas[telaAtual] || 'RegulaAí SISREG';
+    }
+
+    if (rodapeTxtNode) {
+      rodapeTxtNode.textContent = ehConsultaAmb
+        ? 'Somente consulta (CNS) · zero envio automático'
+        : 'Nunca clica em Enviar/Confirmar final';
     }
 
     if (corpoEl) corpoEl.hidden = Boolean(st.minimizado);
@@ -3050,10 +3612,18 @@
     setEstiloBox('width', st.minimizado ? '215px' : '320px');
 
     const p = st.payload;
+    const cnsAmbAtivo = extrairCnsConsultaAmb(st.ambPayload) || extrairCnsConsultaAmb(p);
+    const nomeAmbAtivo = (st.ambPayload && st.ambPayload.nome_ref) || (p && p.nome_paciente) || '';
     const docsResumo = extrairDocumentosPacientePayload(p);
     const ehBuscaCadweb = telaAtual === 'cadweb_busca';
     if (resumoTextNode) {
-      if (p) {
+      if (ehConsultaAmb) {
+        if (cnsAmbAtivo) {
+          resumoTextNode.textContent = nomeAmbAtivo ? `CNS ${cnsAmbAtivo} · ${nomeAmbAtivo}` : `CNS ${cnsAmbAtivo}`;
+        } else {
+          resumoTextNode.textContent = 'Nenhum CNS (15 dígitos) na memória. Envie pela aba Consultar AMB do RegulaAí.';
+        }
+      } else if (p) {
         const nm = p.nome_paciente || '(Sem nome)';
         if (ehBuscaCadweb && docsResumo.resumoDocs) {
           const docPrincipal = docsResumo.cns15
@@ -3117,7 +3687,7 @@
     }
 
     if (btnClrNode) {
-      btnClrNode.hidden = !p;
+      btnClrNode.hidden = ehConsultaAmb ? !Boolean(st.ambPayload || cnsAmbAtivo) : !p;
     }
 
     if (btnFillNode) {
@@ -3129,13 +3699,16 @@
           cadweb_busca: 'Reaplicar Busca',
           marcar_passo1: 'Reaplicar Passo 1',
           marcar_procedimentos: 'Reaplicar Exames',
-          marcar_final: 'Reaplicar Final'
+          marcar_final: 'Reaplicar Final',
+          consulta_amb: 'Preencher CNS'
         };
         const rotulo = rotulosBotao[telaAtual] || 'Preencher Tela';
         if (btnFillLblNode) btnFillLblNode.textContent = rotulo;
         btnFillNode.setAttribute?.('aria-label', rotulo);
         const temEx = Boolean(examesNode && String(examesNode.value || '').trim());
-        btnFillNode.disabled = ehPasso2 ? !(p || temEx) : !p;
+        btnFillNode.disabled = ehConsultaAmb
+          ? !cnsAmbAtivo
+          : (ehPasso2 ? !(p || temEx) : !p);
       }
     }
 
@@ -3162,7 +3735,8 @@
           cadweb_busca: 'Pesquisar',
           cadweb_confirmacao: bairroBloq ? 'Bairro fora da área' : 'Continuar',
           marcar_passo1: 'Avançar (OK)',
-          marcar_procedimentos: 'Avançar para Final'
+          marcar_procedimentos: 'Avançar para Final',
+          consulta_amb: 'Pesquisar'
         };
         const textoAv = rotulosAv[telaAtual] || 'Passar de Fase';
         if (btnAvLblNode) btnAvLblNode.textContent = textoAv;
@@ -3174,12 +3748,33 @@
       navRowNode.hidden = !podeVoltar && !podeAvancarTela;
     }
 
+    if (ambResumoNode) {
+      ambResumoNode.hidden = !ehConsultaAmb;
+      if (ehConsultaAmb) {
+        renderizarResumoAmbPainel(ambResumoNode, st);
+      }
+    }
+
     if (travaFinalNode) {
       travaFinalNode.hidden = telaAtual !== 'marcar_final';
     }
 
     const feedbackNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-feedback') : null;
-    if (p && (telaAtual === 'cadweb_busca' || telaAtual === 'marcar_passo1' || telaAtual === 'marcar_procedimentos' || telaAtual === 'marcar_final')) {
+    if (ehConsultaAmb && cnsAmbAtivo) {
+      const elCnsAmbInput = typeof document.querySelector === 'function'
+        ? document.querySelector('input[name="cns_paciente"]')
+        : null;
+      const jaPreenchido = Boolean(elCnsAmbInput && String(elCnsAmbInput.value || '').trim());
+      if (st.ultimoAmbAutoKey !== cnsAmbAtivo && !jaPreenchido) {
+        st.ultimoAmbAutoKey = cnsAmbAtivo;
+        const resAmbAuto = preencherTelaSisreg({ cns: cnsAmbAtivo });
+        if (feedbackNode && resAmbAuto && resAmbAuto.ok) {
+          feedbackNode.hidden = false;
+          if (feedbackNode.style) feedbackNode.style.color = '#065f46';
+          feedbackNode.textContent = `⚡ Automático: CNS ${cnsAmbAtivo} preenchido. Clique em Pesquisar.`;
+        }
+      }
+    } else if (p && (telaAtual === 'cadweb_busca' || telaAtual === 'marcar_passo1' || telaAtual === 'marcar_procedimentos' || telaAtual === 'marcar_final')) {
       const autoKey = `${telaAtual}|${p.patient_id || ''}|${p.enviado_em || ''}|${docsResumo.docBuscaCadweb || ''}|${p.procedimento_nome || ''}`;
       if (st.ultimoAutoPreenchimentoKey !== autoKey) {
         st.ultimoAutoPreenchimentoKey = autoKey;
@@ -3215,6 +3810,7 @@
   window.__manoMontarPainelFlutuante = montarOuAtualizarPainelFlutuanteSisreg;
   window.__manoAvancarFaseSisreg = avancarFaseIntermediariaSisreg;
   window.__manoVoltarFaseSisreg = voltarFaseSisreg;
+  window.__regulaAiExtrairResultadosAmb = extrairResultadosConsultaAmb;
 
   try {
     if (detectarTelaSisreg() === 'cadweb_confirmacao') {
@@ -3226,13 +3822,13 @@
         (chrome.storage && chrome.storage.session && typeof chrome.storage.session.get === 'function')
       );
       if (temChromePayload) {
-        void lerPayloadRamSisreg()
-          .then(payload => {
-            try { montarOuAtualizarPainelFlutuanteSisreg(payload); } catch {}
+        void Promise.all([lerPayloadRamSisreg(), lerConsultaAmbRamSisreg()])
+          .then(([payload, amb]) => {
+            try { montarOuAtualizarPainelFlutuanteSisreg(payload, amb); } catch {}
           })
           .catch(() => {});
       } else {
-        montarOuAtualizarPainelFlutuanteSisreg(null);
+        montarOuAtualizarPainelFlutuanteSisreg(null, null);
       }
     }
   } catch {}
@@ -3240,9 +3836,13 @@
   if (!window.__manoFloatStorageListenerAtivo && typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
     window.__manoFloatStorageListenerAtivo = true;
     chrome.storage.onChanged.addListener((changes, areaName) => {
-      if (areaName === 'session' && changes && Object.prototype.hasOwnProperty.call(changes, 'mano_payload_ativo')) {
-        if (TELAS_PAINEL_FLUTUANTE.has(detectarTelaSisreg())) {
-          montarOuAtualizarPainelFlutuanteSisreg(changes.mano_payload_ativo?.newValue || null);
+      if (areaName === 'session' && changes) {
+        const mudouPayload = Object.prototype.hasOwnProperty.call(changes, 'mano_payload_ativo');
+        const mudouAmb = Object.prototype.hasOwnProperty.call(changes, 'regulaai_amb_cns_ativo');
+        if ((mudouPayload || mudouAmb) && TELAS_PAINEL_FLUTUANTE.has(detectarTelaSisreg())) {
+          const novoPayload = mudouPayload ? (changes.mano_payload_ativo?.newValue || null) : undefined;
+          const novoAmb = mudouAmb ? (changes.regulaai_amb_cns_ativo?.newValue || null) : undefined;
+          montarOuAtualizarPainelFlutuanteSisreg(novoPayload, novoAmb);
         }
       }
     });

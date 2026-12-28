@@ -1,9 +1,9 @@
-// Popup do RegulaAí · SISREG III (v1.7.0)
+// Popup do RegulaAí · SISREG III (v1.7.1)
 // Lê o payload temporário em RAM (chrome.storage.session), detecta a tela atual
 // do SISREG III e preenche visivelmente apenas os campos da tela aberta.
 const SISREG_ORIGIN_PREFIX = 'https://sisregiii.saude.gov.br/';
-const TELAS_PREENCHIVEIS = new Set(['cadweb_busca', 'marcar_passo1', 'marcar_procedimentos', 'marcar_final']);
-const TELAS_AVANCO_PERMITIDO = new Set(['cadweb_busca', 'cadweb_confirmacao', 'marcar_passo1', 'marcar_procedimentos']);
+const TELAS_PREENCHIVEIS = new Set(['cadweb_busca', 'marcar_passo1', 'marcar_procedimentos', 'marcar_final', 'consulta_amb']);
+const TELAS_AVANCO_PERMITIDO = new Set(['cadweb_busca', 'cadweb_confirmacao', 'marcar_passo1', 'marcar_procedimentos', 'consulta_amb']);
 const TELAS_VOLTAR_PERMITIDO = new Set(['cadweb_confirmacao', 'marcar_passo1', 'marcar_procedimentos', 'marcar_final', 'marcar_resumo']);
 const ROTULOS_TELA = {
   login: '🔐 Tela de Login (preenchimento manual obrigatório)',
@@ -15,12 +15,14 @@ const ROTULOS_TELA = {
   marcar_procedimentos: '☑️ Seleção de Exames / Procedimentos (Passo 2)',
   marcar_resumo: '📄 Resumo da Solicitação',
   marcar_final: '📝 Formulário Final (Data desejada, Caráter, CRM e Observação)',
+  consulta_amb: '🔎 Consulta AMB (Gerenciador de Solicitações)',
   sisreg_outra: '🌐 Outra tela do SISREG III'
 };
 
 let _ultimoDiagnostico = null;
 let _tabIdAtual = null;
 let _payloadAtivo = null;
+let _ambAtivo = null;
 let _telaPrincipal = null;
 let _statusBairroAtual = null;
 let _ultimoExamesPopupKey = '';
@@ -56,12 +58,23 @@ function atualizarBoxPasso2() {
   }
 }
 
+function obterCnsAmbPopup() {
+  const cnsAmb = String(_ambAtivo?.cns || '').replace(/\D/g, '');
+  if (/^\d{15}$/.test(cnsAmb)) return cnsAmb;
+  const cnsMain = String(_payloadAtivo?.nu_cns || '').replace(/\D/g, '');
+  if (/^\d{15}$/.test(cnsMain)) return cnsMain;
+  const cpfMain = String(_payloadAtivo?.cpf || '').replace(/\D/g, '');
+  if (/^\d{15}$/.test(cpfMain)) return cpfMain;
+  return '';
+}
+
 function atualizarBotaoPreencher() {
   const btn = document.getElementById('btn-preencher');
   if (btn) {
     const txtPasso2 = String(document.getElementById('popup-exames-passo2')?.value || '').trim();
     const temPasso2 = _telaPrincipal === 'marcar_procedimentos' && Boolean(txtPasso2 || _payloadAtivo?.procedimento_nome);
-    const pode = Boolean(_tabIdAtual && TELAS_PREENCHIVEIS.has(_telaPrincipal) && (_payloadAtivo || temPasso2));
+    const temAmb = _telaPrincipal === 'consulta_amb' && Boolean(obterCnsAmbPopup());
+    const pode = Boolean(_tabIdAtual && TELAS_PREENCHIVEIS.has(_telaPrincipal) && (_telaPrincipal === 'consulta_amb' ? temAmb : (_payloadAtivo || temPasso2)));
     btn.disabled = !pode;
   }
   atualizarBotaoAvancar();
@@ -110,7 +123,8 @@ function atualizarBotaoAvancar() {
     cadweb_busca: 'Pesquisar',
     cadweb_confirmacao: bairroBloqueado ? 'Bairro fora da área' : 'Continuar',
     marcar_passo1: 'Avançar (OK)',
-    marcar_procedimentos: 'Avançar para Final'
+    marcar_procedimentos: 'Avançar para Final',
+    consulta_amb: 'Pesquisar no SISREG'
   };
   const txt = rotulos[_telaPrincipal] || 'Passar de Fase';
   if (btnAvLbl) btnAvLbl.textContent = txt;
@@ -131,6 +145,50 @@ async function lerPayloadFallbackPopup() {
   } catch {
     return null;
   }
+}
+
+async function lerAmbFallbackPopup() {
+  try {
+    const store = chrome?.storage?.session;
+    if (!store || typeof store.get !== 'function') return null;
+    const res = await store.get('regulaai_amb_cns_ativo');
+    const atual = res ? res.regulaai_amb_cns_ativo : null;
+    if (!atual) return null;
+    if (!atual.expira_em || Date.now() > Number(atual.expira_em)) {
+      await store.remove('regulaai_amb_cns_ativo').catch(() => {});
+      return null;
+    }
+    return atual;
+  } catch {
+    return null;
+  }
+}
+
+function carregarConsultaAmbMemoria() {
+  return new Promise(resolve => {
+    if (!chrome?.runtime?.sendMessage) {
+      void lerAmbFallbackPopup().then(a => {
+        _ambAtivo = a || null;
+        if (_payloadAtivo === null && _ambAtivo) renderizarCardPayload(null);
+        resolve(_ambAtivo);
+      });
+      return;
+    }
+    chrome.runtime.sendMessage({ type: 'REGULAAI_BG_GET_AMB_CNS' }, resp => {
+      const lastErr = chrome.runtime.lastError;
+      if (lastErr || !resp) {
+        void lerAmbFallbackPopup().then(a => {
+          _ambAtivo = a || null;
+          if (_payloadAtivo === null && _ambAtivo) renderizarCardPayload(null);
+          resolve(_ambAtivo);
+        });
+        return;
+      }
+      _ambAtivo = resp.ok && resp.amb ? resp.amb : null;
+      if (_payloadAtivo === null && _ambAtivo) renderizarCardPayload(null);
+      resolve(_ambAtivo);
+    });
+  });
 }
 
 function renderizarCardPayload(payload) {
@@ -166,10 +224,19 @@ function renderizarCardPayload(payload) {
       : '';
     if (meta) meta.textContent = hora ? `Na memória RAM desde ${hora} (expira em 30 min)` : 'Pronto para preencher';
     if (btnLimpar) btnLimpar.hidden = false;
+  } else if (_ambAtivo && _ambAtivo.cns) {
+    if (card) card.className = 'card status-ok';
+    const refTxt = _ambAtivo.nome_ref ? ` · ${_ambAtivo.nome_ref}` : '';
+    if (texto) texto.textContent = `Consulta AMB — CNS ${_ambAtivo.cns}${refTxt}`;
+    const hora = _ambAtivo.enviado_em
+      ? new Date(_ambAtivo.enviado_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+      : '';
+    if (meta) meta.textContent = hora ? `CNS na memória RAM desde ${hora} (expira em 30 min)` : 'Pronto para consultar AMB';
+    if (btnLimpar) btnLimpar.hidden = false;
   } else {
     if (card) card.className = 'card status-warn';
     if (texto) texto.textContent = 'Nenhum paciente carregado na memória.';
-    if (meta) meta.textContent = 'Abra /admin/mano, escolha um encaminhamento e clique em "🚀 Enviar para Extensão SISREG".';
+    if (meta) meta.textContent = 'Abra /admin/mano (ou /admin/regulaai), escolha um encaminhamento ou CNS AMB e envie para a extensão.';
     if (btnLimpar) btnLimpar.hidden = true;
   }
 
@@ -217,7 +284,12 @@ function isUrlPainelMano(urlStr) {
       (h.startsWith('fila-usf-chico-mendes-') && h.endsWith('.vercel.app')) ||
       h === 'localhost' ||
       h === '127.0.0.1';
-    return hostOk && (u.pathname === '/' || u.pathname === '/index.html' || u.pathname.startsWith('/admin/mano'));
+    return hostOk && (
+      u.pathname === '/' ||
+      u.pathname === '/index.html' ||
+      u.pathname.startsWith('/admin/mano') ||
+      u.pathname.startsWith('/admin/regulaai')
+    );
   } catch {
     return false;
   }
@@ -287,7 +359,7 @@ async function inspecionarTabSisreg() {
     _telaPrincipal = escolherTelaPrincipal(frames);
     _ultimoDiagnostico = {
       extensao: 'regulaai-sisreg',
-      versao: '1.7.0',
+      versao: '1.7.1',
       coletadoEm: new Date().toISOString(),
       telaPrincipal: _telaPrincipal,
       totalFrames: frames.length,
@@ -303,9 +375,18 @@ async function inspecionarTabSisreg() {
     const rotulo = ROTULOS_TELA[_telaPrincipal] || _telaPrincipal;
     if (TELAS_PREENCHIVEIS.has(_telaPrincipal)) {
       const temTxtPasso2 = Boolean(String(document.getElementById('popup-exames-passo2')?.value || '').trim());
+      const temAmb = Boolean(obterCnsAmbPopup());
+      const pronto = _telaPrincipal === 'consulta_amb'
+        ? temAmb
+        : (_payloadAtivo || (_telaPrincipal === 'marcar_procedimentos' && temTxtPasso2));
+      const msgSemDados = _telaPrincipal === 'consulta_amb'
+        ? 'Envie um CNS de 15 dígitos pela aba Consultar AMB do RegulaAí.'
+        : (_telaPrincipal === 'marcar_procedimentos'
+            ? 'Digite/cole os exames abaixo ou envie pelo /admin/mano.'
+            : 'Envie os dados pelo /admin/mano primeiro.');
       definirCardTela(
         'status-ok',
-        `${rotulo}. ${(_payloadAtivo || (_telaPrincipal === 'marcar_procedimentos' && temTxtPasso2)) ? 'Clique no botão verde abaixo para preencher.' : (_telaPrincipal === 'marcar_procedimentos' ? 'Digite/cole os exames abaixo ou envie pelo /admin/mano.' : 'Envie os dados pelo /admin/mano primeiro.')}`
+        `${rotulo}. ${pronto ? 'Clique no botão verde abaixo para preencher.' : msgSemDados}`
       );
     } else if (_telaPrincipal === 'login') {
       definirCardTela('status-warn', rotulo);
@@ -346,12 +427,14 @@ async function inspecionarTabSisreg() {
 
 async function executarPreenchimentoTela() {
   const txtPasso2 = String(document.getElementById('popup-exames-passo2')?.value || '').trim();
-  const payload = _telaPrincipal === 'marcar_procedimentos'
-    ? {
-        ...(_payloadAtivo || {}),
-        procedimento_nome: txtPasso2 || _payloadAtivo?.procedimento_nome || ''
-      }
-    : _payloadAtivo;
+  const payload = _telaPrincipal === 'consulta_amb'
+    ? (obterCnsAmbPopup() ? { cns: obterCnsAmbPopup(), nome_ref: _ambAtivo?.nome_ref || _payloadAtivo?.nome_paciente || '' } : null)
+    : (_telaPrincipal === 'marcar_procedimentos'
+        ? {
+            ...(_payloadAtivo || {}),
+            procedimento_nome: txtPasso2 || _payloadAtivo?.procedimento_nome || ''
+          }
+        : _payloadAtivo);
 
   if (!_tabIdAtual || !payload) return;
   definirFeedback('Preenchendo tela...');
@@ -451,14 +534,22 @@ async function executarVoltarFase() {
 }
 
 async function limparMemoriaExtensao() {
-  chrome.runtime.sendMessage({ type: 'MANO_BG_CLEAR_PAYLOAD' }, async () => {
-    if (chrome.runtime.lastError) {
-      try {
-        await chrome?.storage?.session?.remove('mano_payload_ativo');
-      } catch {}
-    }
-    await carregarPayloadMemoria();
-    definirFeedback('🧹 Memória da extensão limpa.');
+  const limparSession = async () => {
+    try {
+      await chrome?.storage?.session?.remove('mano_payload_ativo');
+      await chrome?.storage?.session?.remove('regulaai_amb_cns_ativo');
+    } catch {}
+  };
+  chrome.runtime.sendMessage({ type: 'MANO_BG_CLEAR_PAYLOAD' }, () => {
+    const err1 = chrome.runtime.lastError;
+    chrome.runtime.sendMessage({ type: 'REGULAAI_BG_CLEAR_AMB_CNS' }, async () => {
+      if (err1 || chrome.runtime.lastError) {
+        await limparSession();
+      }
+      _ambAtivo = null;
+      await carregarPayloadMemoria();
+      definirFeedback('🧹 Memória da extensão limpa.');
+    });
   });
 }
 
@@ -478,6 +569,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('btn-avancar')?.addEventListener('click', executarAvancoFase);
   document.getElementById('btn-testar')?.addEventListener('click', async () => {
     await carregarPayloadMemoria();
+    await carregarConsultaAmbMemoria();
     await inspecionarTabSisreg();
   });
   document.getElementById('btn-limpar-memoria')?.addEventListener('click', limparMemoriaExtensao);
@@ -485,5 +577,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('popup-exames-passo2')?.addEventListener('input', atualizarBotaoPreencher);
 
   await carregarPayloadMemoria();
+  await carregarConsultaAmbMemoria();
   await inspecionarTabSisreg();
 });
