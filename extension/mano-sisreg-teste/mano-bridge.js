@@ -18,7 +18,7 @@
 
   function isPathPermitidoMano(pathname) {
     const p = String(pathname || '');
-    return p === '/' || p === '/index.html' || p.startsWith('/admin/mano');
+    return p === '/' || p === '/index.html' || p.startsWith('/admin/mano') || p.startsWith('/admin/regulaai');
   }
 
   if (!isHostPermitidoMano(window.location.hostname) || !isPathPermitidoMano(window.location.pathname)) {

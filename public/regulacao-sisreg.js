@@ -1933,12 +1933,12 @@
     bar.style.cssText = 'background:#eef2ff;border-color:#818cf8;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;';
     bar.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:2px;">
-        <span style="font-size:12px;font-weight:800;color:#3730a3;">📋 Mano SISREG (Admin)</span>
+        <span style="font-size:12px;font-weight:800;color:#3730a3;">📋 RegulaAí · SISREG</span>
         <span id="sisreg-mano-resumo-envio" style="font-size:11px;font-weight:700;color:#1e3a8a;"></span>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
         <button type="button" id="sisreg-btn-enviar-mano-ext" class="btn btn-primary btn-sm" style="background:#15803d;border-color:#15803d;" onclick="enviarPreviaParaExtensaoMano()">🚀 Enviar p/ Extensão SISREG</button>
-        <button type="button" id="sisreg-btn-abrir-mano" class="btn btn-outline btn-sm" onclick="abrirPreviaNoManoAdmin()">📋 Abrir no Mano</button>
+        <button type="button" id="sisreg-btn-abrir-mano" class="btn btn-outline btn-sm" onclick="abrirPreviaNoManoAdmin()">📋 Abrir no RegulaAí</button>
       </div>
     `;
     ancora.insertAdjacentElement('afterend', bar);

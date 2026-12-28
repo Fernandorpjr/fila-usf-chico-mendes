@@ -3,25 +3,33 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Mano SISREG III — Administração (USF Chico Mendes)</title>
+  <title>RegulaAí · SISREG III — USF Chico Mendes</title>
   <link rel="stylesheet" href="/admin/mano/assets/mano.css" />
 </head>
 <body>
-  <header class="mano-topbar">
+  <header class="mano-topbar regulaai-topbar">
     <div class="mano-topbar-inner">
       <div class="mano-topbar-left">
+        <div class="regulaai-brand">
+          <div class="regulaai-brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+          </div>
+          <div class="regulaai-brand-text">
+            <h1>RegulaAí</h1>
+            <span class="regulaai-subtitle">Regulação Assistida SISREG III · USF Chico Mendes</span>
+          </div>
+        </div>
         <div id="mano-role-badge" class="mano-badge-admin">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
           <span id="mano-role-label">ADMIN</span>
         </div>
-        <h1>Mano · Regulação Assistida SISREG III</h1>
         <div class="mano-topbar-pills">
           <span id="mano-ext-pill" class="mano-pill">🔌 Extensão: verificando...</span>
           <span id="mano-db-pill" class="mano-pill">Conectando...</span>
         </div>
       </div>
       <div class="mano-topbar-actions">
-        <button id="btn-atualizar-lista" class="btn btn-topbar-ghost" type="button">
+        <button id="btn-atualizar-lista" class="btn btn-topbar-ghost" type="button" title="Atualizar lista de encaminhamentos">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
           <span>Atualizar</span>
         </button>
@@ -37,13 +45,13 @@
     </div>
   </header>
 
-  <div id="mano-aviso-bairros" class="mano-territorio-banner" role="alert">
-    <strong>⚠️ Atenção — Área de Abrangência (USF Chico Mendes):</strong>
-    regule apenas usuários dos bairros
+  <div id="mano-aviso-bairros" class="mano-territorio-banner regulaai-territorio-banner" role="alert">
+    <strong>Área de abrangência (USF Chico Mendes):</strong>
+    regule apenas usuários de
     <span class="bairro-tag">Areias</span>
     <span class="bairro-tag">Estância</span>
     <span class="bairro-tag">Caçote</span>
-    — solicitações de outros bairros voltam da regulação.
+    — outros bairros voltam da regulação.
   </div>
 
   <main class="mano-layout">
@@ -53,8 +61,17 @@
           <h2>Encaminhamentos (7 dias)</h2>
           <span id="mano-total-badge" class="mano-count">0</span>
         </div>
-        <p class="muted">Recepção e Regulação · expiração em 7 dias.</p>
-        <input id="mano-busca" class="mano-busca-input" type="search" placeholder="Buscar por nome, CPF ou CNS..." autocomplete="off" />
+        <p class="muted">Recepção e Regulação · expiração automática em 7 dias.</p>
+        <div class="regulaai-sidebar-tools">
+          <input id="mano-busca" class="mano-busca-input" type="search" placeholder="Buscar nome, CNS, CPF ou código..." autocomplete="off" />
+          <label class="regulaai-sort-label">
+            <span>Ordenar</span>
+            <select id="regulaai-ordenacao" class="regulaai-sort-select" aria-label="Ordenar encaminhamentos">
+              <option value="recentes">Mais recentes</option>
+              <option value="vencimento">Vencendo primeiro (7d)</option>
+            </select>
+          </label>
+        </div>
         <div id="mano-filtros-status" class="mano-filtros-status">
           <button type="button" class="mano-filter-chip active" data-filtro="pendente">Pendentes</button>
           <button type="button" class="mano-filter-chip" data-filtro="concluido">Concluídos</button>
@@ -69,24 +86,27 @@
     </aside>
 
     <section class="mano-workspace">
-      <div id="mano-empty" class="card mano-empty">
+      <div id="mano-empty" class="card mano-empty regulaai-empty">
         <div class="mano-empty-icon" aria-hidden="true">
-          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6"/><path d="M9 16h4"/></svg>
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
         </div>
         <h3>Selecione um encaminhamento à esquerda</h3>
-        <p class="mano-empty-sub">O documento aparecerá ao lado do formulário editável do SISREG III para conferência e envio assistido.</p>
+        <p class="mano-empty-sub">Fluxo guiado em 3 passos com conferência visual lado a lado e envio seguro para o SISREG III.</p>
         <div class="mano-empty-steps">
           <div class="mano-empty-step">
-            <strong>1. Confira o documento</strong>
-            <span>Amplie, gire ou use Ler documento para sugerir os campos.</span>
+            <span class="regulaai-step-num">1</span>
+            <strong>Confira paciente e área</strong>
+            <span>O semáforo destaca CNS/CPF e avisa se o bairro for fora de Areias, Estância ou Caçote.</span>
           </div>
           <div class="mano-empty-step">
-            <strong>2. Envie para o SISREG</strong>
-            <span>Clique em Enviar para Extensão e use o painel flutuante no SISREG.</span>
+            <span class="regulaai-step-num">2</span>
+            <strong>Valide exames e códigos</strong>
+            <span>Use Ler documento, busque no catálogo oficial ou clique em Resolver códigos.</span>
           </div>
           <div class="mano-empty-step">
-            <strong>3. Conclua com segurança</strong>
-            <span>O envio final no SISREG é sempre seu; depois registre o código aqui.</span>
+            <span class="regulaai-step-num">3</span>
+            <strong>Envie e conclua com segurança</strong>
+            <span>A extensão nunca clica em Enviar final; registre o código gerado no SISREG.</span>
           </div>
         </div>
       </div>
@@ -95,6 +115,16 @@
         <div class="card mano-viewer-card">
           <div class="card-head">
             <h2 id="viewer-title">Documento do Atendimento</h2>
+            <div class="regulaai-viewer-head-right">
+              <div id="viewer-anexo-nav" class="regulaai-anexo-nav" hidden>
+                <button id="btn-anexo-prev" class="btn btn-sm btn-outline" type="button" title="Anexo anterior" aria-label="Anexo anterior">◀</button>
+                <span id="viewer-anexo-lbl" class="regulaai-anexo-lbl">1/1</span>
+                <button id="btn-anexo-next" class="btn btn-sm btn-outline" type="button" title="Próximo anexo" aria-label="Próximo anexo">▶</button>
+              </div>
+              <button id="btn-viewer-expand" class="btn btn-sm btn-outline" type="button" title="Ampliar área do documento (Esc para sair)">
+                <span>⤢ Expandir</span>
+              </button>
+            </div>
           </div>
           <div class="viewer-toolbar">
             <div class="viewer-controls">
@@ -115,6 +145,7 @@
                 <span>Girar 90°</span>
               </button>
             </div>
+            <span class="regulaai-viewer-hint">Ctrl + rolagem para zoom</span>
           </div>
           <div id="viewer-meta" class="muted viewer-meta-bar"></div>
           <div id="viewer-stage" class="viewer-stage">
@@ -127,10 +158,12 @@
 
         <div class="card mano-form-card">
           <div class="card-head">
-            <h2>Dados para o SISREG III</h2>
+            <div>
+              <h2>Ficha guiada · SISREG III</h2>
+            </div>
             <div class="card-head-actions">
               <span id="form-status-pill" class="mano-pill pill-pendente">Pendente</span>
-              <button id="btn-excluir-atendimento" class="btn btn-sm btn-danger-soft" type="button" title="Excluir este encaminhamento do Mano agora (não apaga o paciente da fila)">
+              <button id="btn-excluir-atendimento" class="btn btn-sm btn-danger-soft" type="button" title="Excluir este encaminhamento do RegulaAí agora (não apaga o paciente da fila)">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
                 <span>Excluir</span>
               </button>
@@ -141,19 +174,36 @@
             </div>
           </div>
 
+          <!-- Semáforo de prontidão interativo -->
+          <div id="regulaai-readiness" class="regulaai-readiness" role="status" aria-live="polite">
+            <button type="button" class="readiness-pill pending" data-focus="f-nu_cns">CNS/CPF</button>
+            <button type="button" class="readiness-pill neutral" data-focus="mano-previa-resumo">Território</button>
+            <button type="button" class="readiness-pill pending" data-focus="f-procedimento_nome">PA + Exames</button>
+            <button type="button" class="readiness-pill neutral" data-focus="f-nomeprofsol">Solicitante</button>
+          </div>
+
+          <!-- Alerta contextual de bairro fora da área -->
+          <div id="regulaai-bairro-alerta" class="regulaai-bairro-alerta" role="alert" hidden></div>
+
           <form id="mano-form" class="mano-form">
-            <div class="mano-section">
+            <div class="mano-section regulaai-section">
               <div class="mano-section-title">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-                <span>1. Identificação do Paciente</span>
+                <span class="regulaai-sec-badge">1</span>
+                <span>Paciente & Território</span>
               </div>
               <div class="grid-2">
                 <label>
-                  Cartão SUS (CNS)
-                  <input id="f-nu_cns" name="nu_cns" type="text" maxlength="20" placeholder="15 dígitos (ou use CPF)" />
+                  <span class="regulaai-input-lbl-row">
+                    <span>Cartão SUS (CNS · 15 dígitos)</span>
+                    <button id="btn-copiar-cns" class="regulaai-mini-copy" type="button" title="Copiar CNS">Copiar</button>
+                  </span>
+                  <input id="f-nu_cns" name="nu_cns" type="text" maxlength="20" placeholder="15 dígitos (obrigatório p/ AMB)" />
                 </label>
                 <label>
-                  CPF do Paciente
+                  <span class="regulaai-input-lbl-row">
+                    <span>CPF do Paciente (11 dígitos)</span>
+                    <button id="btn-copiar-cpf" class="regulaai-mini-copy" type="button" title="Copiar CPF">Copiar</button>
+                  </span>
                   <input id="f-cpf" name="cpf" type="text" maxlength="18" placeholder="11 dígitos (ou use CNS)" />
                 </label>
               </div>
@@ -177,10 +227,10 @@
               <div id="mano-previa-resumo" class="mano-previa-resumo" hidden></div>
             </div>
 
-            <div class="mano-section">
+            <div class="mano-section regulaai-section">
               <div class="mano-section-title">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-                <span>2. Solicitação SISREG (Passo 1 e Passo 2)</span>
+                <span class="regulaai-sec-badge">2</span>
+                <span>Solicitação SISREG (Passo 1 e Passo 2)</span>
               </div>
               <label>
                 Procedimento Ambulatorial / Grupo
@@ -216,11 +266,13 @@
                   </span>
                 </span>
                 <div class="mano-cat-search-wrap">
-                  <input id="mano-catalogo-busca" type="search" maxlength="120" placeholder="Buscar no catálogo oficial SISREG por nome ou código 10 dígitos (ex.: abdome total ou 0205020046)..." autocomplete="off" />
+                  <input id="mano-catalogo-busca" type="search" maxlength="120" placeholder="Buscar no catálogo oficial SISREG por nome ou código 10 dígitos..." autocomplete="off" />
                   <div id="mano-catalogo-sugestoes" class="mano-cat-sugestoes" hidden></div>
                 </div>
-                <textarea id="f-procedimento_nome" name="procedimento_nome" rows="5" maxlength="2500" placeholder="Digite ou cole 1 exame por linha (nome completo e/ou código SISREG de 10 dígitos). Ex.: ULTRA-SONOGRAFIA DE ABDOMEN TOTAL (0205020046)"></textarea>
+                <textarea id="f-procedimento_nome" name="procedimento_nome" rows="4" maxlength="2500" placeholder="Digite ou cole 1 exame por linha (nome completo e/ou código SISREG de 10 dígitos). Ex.: ULTRA-SONOGRAFIA DE ABDOMEN TOTAL (0205020046)"></textarea>
               </label>
+
+              <div id="regulaai-exames-chips" class="regulaai-exames-chips" hidden></div>
 
               <div class="grid-2">
                 <label>
@@ -245,10 +297,10 @@
               </div>
             </div>
 
-            <div class="mano-section">
+            <div class="mano-section regulaai-section">
               <div class="mano-section-title">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-                <span>3. Finalização (Formulário Final)</span>
+                <span class="regulaai-sec-badge">3</span>
+                <span>Justificativa & Finalização</span>
               </div>
               <div class="grid-2">
                 <label>
@@ -269,44 +321,56 @@
 
               <label>
                 Observações Clínicas / Justificativa
-                <textarea id="f-observacao" name="observacao" rows="4" maxlength="2000" placeholder="Transcreva ou confira do documento ao lado"></textarea>
+                <textarea id="f-observacao" name="observacao" rows="3" maxlength="2000" placeholder="Transcreva ou confira do documento ao lado"></textarea>
               </label>
             </div>
 
-            <div class="mano-actions-row">
-              <button id="btn-ler-ia-mano" class="btn btn-ia" type="button" title="Lê automaticamente o documento ao lado e sugere os campos">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
-                <span>Ler documento</span>
-              </button>
-              <button id="btn-salvar-rascunho" class="btn btn-primary" type="button">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-                <span>Salvar Rascunho</span>
-              </button>
-              <button id="btn-enviar-extensao" class="btn btn-sisreg btn-span-2" type="button">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-                <span>Enviar para Extensão SISREG</span>
-              </button>
-              <button id="btn-limpar-extensao" class="btn btn-outline btn-sm btn-span-2" type="button" hidden>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-                <span>Limpar Memória da Extensão</span>
-              </button>
-            </div>
-
-            <div class="mano-concluir-box">
-              <div class="mano-concluir-row">
-                <label>
-                  Código da Solicitação no SISREG III (obrigatório para concluir)
-                  <input id="f-codigo_solicitacao" name="codigo_solicitacao" type="text" maxlength="40" placeholder="Ex.: 999888777" />
-                </label>
-                <button id="btn-concluir" class="btn btn-success" type="button">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-                  <span>Concluir</span>
+            <!-- Barra fixa de ações guiadas (sempre visível) -->
+            <div class="regulaai-sticky-footer">
+              <div class="mano-actions-row regulaai-actions-grid">
+                <button id="btn-ler-ia-mano" class="btn btn-ia" type="button" title="Lê automaticamente o documento ao lado e sugere os campos">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
+                  <span>Ler documento</span>
+                </button>
+                <button id="btn-salvar-rascunho" class="btn btn-primary" type="button" title="Salvar rascunho (Ctrl+S)">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                  <span>Salvar Rascunho</span>
+                </button>
+                <button id="btn-enviar-extensao" class="btn btn-sisreg btn-span-2" type="button">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                  <span>Enviar para Extensão SISREG</span>
+                </button>
+                <button id="btn-limpar-extensao" class="btn btn-outline btn-sm btn-span-2" type="button" hidden>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                  <span>Limpar Memória da Extensão</span>
                 </button>
               </div>
-            </div>
 
-            <div id="mano-aviso-ativo" class="aviso-ativo" hidden></div>
-            <div id="mano-feedback" class="mano-feedback" aria-live="polite"></div>
+              <div class="mano-concluir-box regulaai-concluir-box">
+                <div class="mano-concluir-row">
+                  <label>
+                    Código da Solicitação no SISREG III (obrigatório para concluir)
+                    <input id="f-codigo_solicitacao" name="codigo_solicitacao" type="text" maxlength="40" placeholder="Ex.: 999888777" />
+                  </label>
+                  <button id="btn-concluir" class="btn btn-success" type="button">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                    <span>Concluir</span>
+                  </button>
+                </div>
+                <label class="regulaai-next-check">
+                  <input id="chk-concluir-proximo" type="checkbox" checked />
+                  <span>Abrir automaticamente o próximo pendente ao concluir</span>
+                </label>
+              </div>
+
+              <div class="regulaai-safe-strip">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                <span>Preenchimento assistido: o envio final no SISREG é sempre confirmado por você. · Atalho: <strong>Ctrl+S</strong> salva.</span>
+              </div>
+
+              <div id="mano-aviso-ativo" class="aviso-ativo" hidden></div>
+              <div id="mano-feedback" class="mano-feedback" aria-live="polite"></div>
+            </div>
           </form>
         </div>
       </div>

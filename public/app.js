@@ -1710,7 +1710,7 @@ async function toggleAdmin() {
     showToast(
       isAdmin
         ? '🔓 Modo administrador ativado!'
-        : (isGerente ? '👔 Modo gerente ativado!' : '📋 Modo regulador ativado — Mano SISREG liberado!')
+        : (isGerente ? '👔 Modo gerente ativado!' : '📋 Modo regulador ativado — RegulaAí liberado!')
     );
     updateAdminUI();
   } else {
@@ -1733,8 +1733,8 @@ function syncReguladorManoMenuButton(ativo) {
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
   link.className = 'btn-regulador-mano';
-  link.title = 'Abrir Mano SISREG III (Perfil Regulador)';
-  link.textContent = '📋 Mano SISREG';
+  link.title = 'Abrir RegulaAí — Regulação Assistida SISREG III (Perfil Regulador)';
+  link.textContent = '📋 RegulaAí';
   if (btnAdmin && btnAdmin.parentElement === headerRight) {
     headerRight.insertBefore(link, btnAdmin);
   } else {
@@ -1759,8 +1759,8 @@ function syncAdminManoMenuButton(ativo) {
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
   link.className = 'admin-tb-btn admin-tb-btn--purple admin-strict-only';
-  link.title = 'Área sigilosa de apoio ao SISREG III (Somente Administrador)';
-  link.textContent = '📋 Mano SISREG';
+  link.title = 'Abrir RegulaAí — Regulação Assistida SISREG III (Somente Administrador)';
+  link.textContent = '📋 RegulaAí';
   const btnReset = pod.querySelector('button[onclick="resetData()"]');
   if (btnReset) pod.insertBefore(link, btnReset);
   else pod.appendChild(link);

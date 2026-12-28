@@ -205,7 +205,7 @@ test('Mano Fase 1 (Segurança Admin & Privacidade): bloqueia 401/403 para não-a
   assert.equal(frontHtml.includes('id="btn-ler-ia-mano"'), true);
   assert.equal(frontHtml.includes('id="mano-busca"'), true);
   assert.equal(frontHtml.includes('id="mano-filtros-status"'), true);
-  assert.equal(frontHtml.includes('class="mano-section"'), true);
+  assert.equal(/class="[^"]*\bmano-section\b/.test(frontHtml), true);
   assert.equal(frontHtml.includes('id="btn-zoom-reset"'), true);
   const regSisregSrc = fs.readFileSync(path.join(ROOT, 'public', 'regulacao-sisreg.js'), 'utf8');
   assert.equal(regSisregSrc.includes('enviarPreviaParaExtensaoMano'), true);
@@ -347,7 +347,7 @@ test('Mano Fase 1 (Segurança Admin & Privacidade): bloqueia 401/403 para não-a
     const adminHdr = { 'x-test-role': 'admin' };
     const rHtml = await fetch(`${base}/admin/mano`, { headers: adminHdr });
     assert.equal(rHtml.status, 200);
-    assert.ok((await rHtml.text()).includes('Mano · Regulação Assistida SISREG III'));
+    assert.ok((await rHtml.text()).includes('RegulaAí'));
 
     const rJs = await fetch(`${base}/admin/mano/assets/mano.js`, { headers: adminHdr });
     assert.equal(rJs.status, 200);

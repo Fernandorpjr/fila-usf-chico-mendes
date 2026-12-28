@@ -16,6 +16,9 @@
   let _lendoIa = false;
   let _filtroTexto = '';
   let _filtroStatus = 'pendente';
+  let _ordenacao = 'recentes';
+  let _anexoIndiceAtual = null;
+  let _anexoQtdAtual = 0;
   let _roleAtual = 'admin';
   let _autoSelecaoPendente = (() => {
     try {
@@ -333,9 +336,9 @@
     const nome = item.fila_nome || item.paciente_nome_ocr || `Atendimento #${item.patient_id}`;
     const ativoFila = ['aguardando', 'chamado'].includes(String(item.fila_status || '').toLowerCase());
     const avisoFila = ativoFila
-      ? '\n\nATENÇÃO: este paciente ainda está ativo na fila. O paciente NÃO será removido da fila, mas o anexo/encaminhamento sairá do Mano.'
-      : '\n\nO paciente permanecerá no histórico da fila; apenas o encaminhamento e anexo do Mano serão excluídos.';
-    const confirmou = window.confirm(`Excluir encaminhamento de "${nome}" do Mano agora (sem esperar 7 dias)?${avisoFila}`);
+      ? '\n\nATENÇÃO: este paciente ainda está ativo na fila. O paciente NÃO será removido da fila, mas o anexo/encaminhamento sairá do RegulaAí.'
+      : '\n\nO paciente permanecerá no histórico da fila; apenas o encaminhamento e anexo do RegulaAí serão excluídos.';
+    const confirmou = window.confirm(`Excluir encaminhamento de "${nome}" do RegulaAí agora (sem esperar 7 dias)?${avisoFila}`);
     if (!confirmou) return;
     try {
       await apiJson(`/api/admin/mano/atendimentos/${item.patient_id}`, { method: 'DELETE' });
@@ -347,7 +350,7 @@
         }
       }
       await carregarTudo();
-      definirFeedback(`Encaminhamento de "${nome}" excluído do Mano.`);
+      definirFeedback(`Encaminhamento de "${nome}" excluído do RegulaAí.`);
     } catch (err) {
       definirFeedback(err.message || 'Falha ao excluir encaminhamento.', true);
     }
@@ -373,6 +376,7 @@
         item.campos_json?.cpf,
         item.dados_extras?.paciente_cpf,
         item.fila_cpf,
+        item.codigo_solicitacao,
         docs.nu_cns,
         docs.cpf
       ].filter(Boolean).join(' ').toLowerCase();
@@ -381,6 +385,13 @@
       const bateDoc = docTexto.includes(termo) || (termoDigitos.length >= 3 && docDigitos.includes(termoDigitos));
       return nome.includes(termo) || bateDoc || String(item.patient_id).includes(termo);
     });
+    if (_ordenacao === 'vencimento') {
+      filtrados.sort((a, b) => {
+        const ea = new Date(a.expira_em || 0).getTime() || Number.MAX_SAFE_INTEGER;
+        const eb = new Date(b.expira_em || 0).getTime() || Number.MAX_SAFE_INTEGER;
+        return ea - eb;
+      });
+    }
     if (badge) badge.textContent = filtrados.length === _atendimentos.length ? String(_atendimentos.length) : `${filtrados.length}/${_atendimentos.length}`;
     box.innerHTML = '';
 
@@ -441,7 +452,7 @@
       const btnDel = document.createElement('button');
       btnDel.type = 'button';
       btnDel.className = 'mano-item-del';
-      btnDel.title = 'Excluir encaminhamento do Mano agora';
+      btnDel.title = 'Excluir encaminhamento do RegulaAí agora';
       btnDel.setAttribute('aria-label', `Excluir encaminhamento de ${titulo.textContent}`);
       btnDel.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>';
       btnDel.addEventListener('click', ev => {
@@ -509,18 +520,89 @@
     return '';
   }
 
+  function atualizarChipsExames() {
+    const box = el('regulaai-exames-chips');
+    const tx = el('f-procedimento_nome');
+    if (!box || !tx) return;
+    const linhas = String(tx.value || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    box.innerHTML = '';
+    if (linhas.length === 0) {
+      box.hidden = true;
+      return;
+    }
+    for (const linha of linhas.slice(0, 24)) {
+      const mCod = linha.match(/\b(0\d{9})\b/);
+      const chip = document.createElement('span');
+      chip.className = `regulaai-exame-chip ${mCod ? 'ok' : 'warn'}`;
+      chip.textContent = mCod ? `✔ ${linha}` : `⚠ ${linha} (sem cód.)`;
+      box.appendChild(chip);
+    }
+    box.hidden = false;
+  }
+
+  function atualizarSemaforoProntidao() {
+    const container = el('regulaai-readiness');
+    if (!container) return;
+    const pills = container.querySelectorAll('.readiness-pill');
+    const cnsDig = String(el('f-nu_cns')?.value || '').replace(/\D/g, '');
+    const cpfDig = String(el('f-cpf')?.value || '').replace(/\D/g, '');
+    const pa = String(el('f-pa')?.value || '').trim();
+    const procs = String(el('f-procedimento_nome')?.value || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    const comCod = procs.filter(l => /\b0\d{9}\b/.test(l)).length;
+    const sol = String(el('f-nomeprofsol')?.value || '').trim();
+    const bairro = String(_contextoPreviaAtual?.bairro || '').trim();
+    const bairroCls = classificarBairroAreaUsf(bairro);
+
+    const setPill = (idx, cls, text) => {
+      const p = pills[idx];
+      if (!p) return;
+      p.className = `readiness-pill ${cls}`;
+      p.textContent = text;
+    };
+
+    if (cnsDig.length === 15) setPill(0, 'ok', '✔ CNS (15)');
+    else if (cpfDig.length === 11) setPill(0, 'ok', '✔ CPF (11)');
+    else setPill(0, 'pending', '⚠ Sem CNS/CPF');
+
+    if (bairroCls === 'ok') setPill(1, 'ok', `✔ Área USF (${bairro})`);
+    else if (bairroCls === 'alerta') setPill(1, 'danger', `⛔ Fora da área (${bairro})`);
+    else setPill(1, 'neutral', '• Bairro não lido');
+
+    if (pa && procs.length > 0 && comCod === procs.length) setPill(2, 'ok', `✔ PA + ${procs.length} cód.`);
+    else if (pa && procs.length > 0) setPill(2, 'pending', `⚠ ${comCod}/${procs.length} c/ cód.`);
+    else if (pa) setPill(2, 'pending', '⚠ Falta exame');
+    else setPill(2, 'pending', '⚠ Falta PA/exames');
+
+    if (sol) setPill(3, 'ok', '✔ Solicitante');
+    else setPill(3, 'neutral', '• Sem solicitante');
+
+    const alertaBairro = el('regulaai-bairro-alerta');
+    if (alertaBairro) {
+      if (bairroCls === 'alerta') {
+        alertaBairro.textContent = `⛔ ATENÇÃO: bairro "${bairro}" fora da área de abrangência da USF Chico Mendes (Areias, Estância, Caçote). Confirme antes de enviar ao SISREG para evitar devolução.`;
+        alertaBairro.hidden = false;
+      } else {
+        alertaBairro.hidden = true;
+        alertaBairro.textContent = '';
+      }
+    }
+  }
+
   function atualizarContadorExames() {
     const badge = el('mano-exames-count');
     const txt = el('f-procedimento_nome');
-    if (!badge || !txt) return;
-    const qtd = String(txt.value || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).length;
-    if (qtd > 0) {
-      badge.textContent = `${qtd} exame(s)`;
-      badge.hidden = false;
-    } else {
-      badge.textContent = '';
-      badge.hidden = true;
+    if (badge && txt) {
+      const qtd = String(txt.value || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).length;
+      if (qtd > 0) {
+        badge.textContent = `${qtd} exame(s)`;
+        badge.hidden = false;
+      } else {
+        badge.textContent = '';
+        badge.hidden = true;
+      }
     }
+    atualizarChipsExames();
+    atualizarSemaforoProntidao();
   }
 
   function classificarBairroAreaUsf(bairroRaw) {
@@ -596,6 +678,7 @@
       box.appendChild(divHip);
     }
     box.hidden = false;
+    atualizarSemaforoProntidao();
   }
 
   function extrairDocumentosItemMano(item) {
@@ -703,13 +786,75 @@
     return campos;
   }
 
+  function atualizarNavegacaoAnexos(indice, qtd) {
+    _anexoIndiceAtual = Number.isInteger(indice) ? indice : null;
+    _anexoQtdAtual = Number(qtd) || 0;
+    const nav = el('viewer-anexo-nav');
+    const lbl = el('viewer-anexo-lbl');
+    const prev = el('btn-anexo-prev');
+    const next = el('btn-anexo-next');
+    if (!nav) return;
+    if (_anexoQtdAtual > 1 && _anexoIndiceAtual !== null) {
+      nav.hidden = false;
+      if (lbl) lbl.textContent = `${_anexoIndiceAtual + 1}/${_anexoQtdAtual}`;
+      if (prev) prev.disabled = _anexoIndiceAtual <= 0;
+      if (next) next.disabled = _anexoIndiceAtual >= _anexoQtdAtual - 1;
+    } else {
+      nav.hidden = true;
+    }
+  }
+
+  async function carregarAnexoNoViewer(patientId, indice = null) {
+    const img = el('viewer-img');
+    const miss = el('viewer-missing');
+    const meta = el('viewer-meta');
+    limparRecursosPdfViewer();
+    if (img) {
+      img.hidden = true;
+      img.src = '';
+      img.style.transform = '';
+    }
+    if (miss) {
+      miss.hidden = false;
+      miss.textContent = 'Carregando anexo de receitas_previas...';
+    }
+    try {
+      const qs = Number.isInteger(indice) ? `?indice=${indice}` : '';
+      const data = await apiJson(`/api/admin/mano/atendimentos/${patientId}/anexo${qs}`);
+      const a = data.anexo;
+      atualizarNavegacaoAnexos(a.indice, a.qtd_anexos);
+      if (meta) {
+        meta.textContent = `Origem: receitas_previas · Anexo ${a.indice + 1} de ${a.qtd_anexos} · Uso atual: ${(data.quem_usa || []).join(' | ')}`;
+      }
+      if (miss) miss.hidden = true;
+      if (a.tipo === 'pdf') {
+        _tipoDocumentoAtual = 'pdf';
+        await carregarPdfNoViewer(a.imagem_base64);
+      } else {
+        _tipoDocumentoAtual = 'image';
+        if (img) {
+          img.src = a.imagem_base64;
+          img.hidden = false;
+        }
+        aplicarTransformViewer();
+      }
+    } catch (err) {
+      atualizarNavegacaoAnexos(null, 0);
+      if (meta) meta.textContent = '';
+      if (miss) {
+        miss.hidden = false;
+        miss.textContent = err.message || 'Anexo indisponível.';
+      }
+    }
+  }
+
   async function selecionarAtendimento(item) {
     _selecionado = item;
     _zoom = 1;
     _rot = 0;
     _tipoDocumentoAtual = null;
     atualizarLabelZoom();
-    limparRecursosPdfViewer();
+    atualizarNavegacaoAnexos(null, 0);
     definirFeedback('');
     const aviso = el('mano-aviso-ativo');
     if (aviso) {
@@ -721,35 +866,8 @@
     el('mano-empty').hidden = true;
     el('mano-editor').hidden = false;
     preencherFormulario(item);
-
-    const img = el('viewer-img');
-    const miss = el('viewer-missing');
-    const meta = el('viewer-meta');
-    img.hidden = true;
-    img.src = '';
-    img.style.transform = '';
-    miss.hidden = false;
-    miss.textContent = 'Carregando anexo de receitas_previas...';
-
-    try {
-      const data = await apiJson(`/api/admin/mano/atendimentos/${item.patient_id}/anexo`);
-      const a = data.anexo;
-      meta.textContent = `Origem: receitas_previas · Anexo ${a.indice + 1} de ${a.qtd_anexos} · Uso atual: ${(data.quem_usa || []).join(' | ')}`;
-      miss.hidden = true;
-      if (a.tipo === 'pdf') {
-        _tipoDocumentoAtual = 'pdf';
-        await carregarPdfNoViewer(a.imagem_base64);
-      } else {
-        _tipoDocumentoAtual = 'image';
-        img.src = a.imagem_base64;
-        img.hidden = false;
-        aplicarTransformViewer();
-      }
-    } catch (err) {
-      meta.textContent = '';
-      miss.hidden = false;
-      miss.textContent = err.message || 'Anexo indisponível.';
-    }
+    atualizarSemaforoProntidao();
+    await carregarAnexoNoViewer(item.patient_id, null);
   }
 
   function mostrarAvisoOpcao1(patientId, textoAviso, quemUsa) {
@@ -877,7 +995,7 @@
       const concluidos = _atendimentos.filter(a => String(a.mano_status || '').toLowerCase() === 'concluido');
       if (concluidos.length === 0) return;
       const ok = window.confirm(
-        `Remover ${concluidos.length} encaminhamento(s) já concluído(s) do Mano agora?\n\nItens pendentes e pacientes da fila NÃO serão afetados.`
+        `Remover ${concluidos.length} encaminhamento(s) já concluído(s) do RegulaAí agora?\n\nItens pendentes e pacientes da fila NÃO serão afetados.`
       );
       if (!ok) return;
       try {
@@ -886,7 +1004,7 @@
           fecharEditorLocal();
         }
         await carregarTudo();
-        definirFeedback(`${res.total_excluidos || 0} encaminhamento(s) concluído(s) removido(s) do Mano.`);
+        definirFeedback(`${res.total_excluidos || 0} encaminhamento(s) concluído(s) removido(s) do RegulaAí.`);
       } catch (err) {
         definirFeedback(err.message || 'Falha ao limpar concluídos.', true);
       }
@@ -894,9 +1012,73 @@
     el('mano-ext-pill')?.addEventListener('click', async () => {
       const res = await verificarConexaoExtensao();
       if (res && res.ok) {
-        definirFeedback('✅ Extensão Mano conectada.');
+        definirFeedback('✅ Extensão RegulaAí conectada.');
       } else {
         definirFeedback(res?.error || '⚠️ Extensão não detectada.', true);
+      }
+    });
+    el('btn-viewer-expand')?.addEventListener('click', () => {
+      const split = el('mano-editor');
+      const btn = el('btn-viewer-expand');
+      if (!split) return;
+      const expanded = split.classList.toggle('viewer-expanded');
+      if (btn) btn.innerHTML = expanded ? '<span>⤡ Normal</span>' : '<span>⤢ Expandir</span>';
+    });
+    el('btn-anexo-prev')?.addEventListener('click', () => {
+      if (_selecionado && _anexoIndiceAtual !== null && _anexoIndiceAtual > 0) {
+        void carregarAnexoNoViewer(_selecionado.patient_id, _anexoIndiceAtual - 1);
+      }
+    });
+    el('btn-anexo-next')?.addEventListener('click', () => {
+      if (_selecionado && _anexoIndiceAtual !== null && _anexoIndiceAtual < _anexoQtdAtual - 1) {
+        void carregarAnexoNoViewer(_selecionado.patient_id, _anexoIndiceAtual + 1);
+      }
+    });
+    el('regulaai-ordenacao')?.addEventListener('change', ev => {
+      _ordenacao = String(ev.target?.value || 'recentes');
+      renderLista();
+    });
+    el('regulaai-readiness')?.addEventListener('click', ev => {
+      const pill = ev.target?.closest?.('.readiness-pill');
+      const targetId = pill?.getAttribute('data-focus');
+      if (!targetId) return;
+      const targetEl = el(targetId);
+      if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (typeof targetEl.focus === 'function') targetEl.focus();
+      }
+    });
+    const copiarCampoDoc = (inputId, rotulo) => {
+      const raw = String(el(inputId)?.value || '').trim();
+      const dig = raw.replace(/\D/g, '') || raw;
+      if (!dig) {
+        definirFeedback(`Campo ${rotulo} vazio.`, true);
+        return;
+      }
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(dig).then(() => {
+          definirFeedback(`📋 ${rotulo} copiado: ${dig}`);
+        }).catch(() => {});
+      }
+    };
+    el('btn-copiar-cns')?.addEventListener('click', () => copiarCampoDoc('f-nu_cns', 'CNS'));
+    el('btn-copiar-cpf')?.addEventListener('click', () => copiarCampoDoc('f-cpf', 'CPF'));
+    ['f-nu_cns', 'f-cpf', 'f-pa', 'f-nomeprofsol'].forEach(id => {
+      el(id)?.addEventListener('input', atualizarSemaforoProntidao);
+    });
+    document.addEventListener('keydown', ev => {
+      if ((ev.ctrlKey || ev.metaKey) && String(ev.key).toLowerCase() === 's') {
+        if (_selecionado && !el('mano-editor')?.hidden) {
+          ev.preventDefault();
+          el('btn-salvar-rascunho')?.click();
+        }
+      } else if (ev.key === 'Escape') {
+        const split = el('mano-editor');
+        if (split && split.classList.contains('viewer-expanded')) {
+          split.classList.remove('viewer-expanded');
+          const btnExp = el('btn-viewer-expand');
+          if (btnExp) btnExp.innerHTML = '<span>⤢ Expandir</span>';
+        }
       }
     });
     el('btn-zoom-in')?.addEventListener('click', () => { _zoom = Math.min(3, Number((_zoom + 0.25).toFixed(2))); aplicarTransformViewer(); });
@@ -1255,7 +1437,19 @@
         } else {
           definirFeedback(`✅ Solicitação concluída (${res.solicitacao.codigo_solicitacao}) e anexo higienizado.`);
         }
+        const abrirProximo = Boolean(el('chk-concluir-proximo')?.checked) && !res.aviso_anexo_ativo;
+        const conclId = _selecionado.patient_id;
         await carregarTudo();
+        if (abrirProximo) {
+          const prox = _atendimentos.find(a =>
+            Number(a.patient_id) !== Number(conclId) &&
+            String(a.mano_status || 'pendente').toLowerCase() !== 'concluido'
+          );
+          if (prox) {
+            await selecionarAtendimento(prox);
+            definirFeedback(`✅ Concluído (${res.solicitacao.codigo_solicitacao}). Próximo pendente aberto.`);
+          }
+        }
       } catch (err) {
         definirFeedback(err.message, true);
       }
