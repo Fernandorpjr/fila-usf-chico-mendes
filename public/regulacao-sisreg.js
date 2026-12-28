@@ -1937,6 +1937,7 @@
         <span id="sisreg-mano-resumo-envio" style="font-size:11px;font-weight:700;color:#1e3a8a;"></span>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" id="sisreg-btn-pesquisar-amb" class="btn btn-primary btn-sm" style="background:#0f4c81;border-color:#0f4c81;" onclick="pesquisarAmbPreviaNoSisreg()" title="Abre o SISREG III na Consulta AMB já com o CNS de 15 dígitos">🔎 Pesquisar AMB (CNS)</button>
         <button type="button" id="sisreg-btn-enviar-mano-ext" class="btn btn-primary btn-sm" style="background:#15803d;border-color:#15803d;" onclick="enviarPreviaParaExtensaoMano()">🚀 Enviar p/ Extensão SISREG</button>
         <button type="button" id="sisreg-btn-abrir-mano" class="btn btn-outline btn-sm" onclick="abrirPreviaNoManoAdmin()">📋 Abrir no RegulaAí</button>
       </div>
@@ -2004,8 +2005,8 @@
           }
           return false;
         };
-        const avisoVer = (msg.version && versaoMenor(msg.version, '1.7.2'))
-          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.7.2)`
+        const avisoVer = (msg.version && versaoMenor(msg.version, '1.7.3'))
+          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.7.3)`
           : '';
         if (typeof showToast === 'function') showToast(`🚀 Enviado para Extensão SISREG (${resumoEnviado})${avisoVer}!`);
       } else if (typeof showToast === 'function') {
@@ -2020,6 +2021,102 @@
     window.addEventListener('message', onResp);
     window.postMessage(
       { source: 'MANO_PAGE', type: 'MANO_EXT_ENVIAR_PAYLOAD', requestId, payload: payloadExt },
+      window.location.origin
+    );
+  }
+
+  function pesquisarAmbPreviaNoSisreg() {
+    if (!isAdminManoPermitido()) return;
+    const payload = montarPayloadManoDaPrevia();
+    const cnsCand = String(payload.nu_cns || '').replace(/\D/g, '');
+    const cpfCand = String(payload.cpf || '').replace(/\D/g, '');
+    const cns15 = /^\d{15}$/.test(cnsCand)
+      ? cnsCand
+      : (/^\d{15}$/.test(cpfCand) ? cpfCand : '');
+    if (!cns15) {
+      if (typeof showToast === 'function') {
+        showToast('⚠️ A pesquisa AMB no SISREG aceita somente CNS (15 dígitos). Preencha o Cartão SUS acima.', true);
+      }
+      const elCns = document.getElementById('sr-cns');
+      if (elCns && typeof elCns.focus === 'function') elCns.focus();
+      return;
+    }
+
+    const urlAmb = 'https://sisregiii.saude.gov.br/cgi-bin/gerenciador_solicitacao';
+    const requestId = `previa_amb_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    let finalizado = false;
+
+    const versaoMenor = (a, b) => {
+      const pa = String(a || '').split('.').map(n => parseInt(n, 10) || 0);
+      const pb = String(b || '').split('.').map(n => parseInt(n, 10) || 0);
+      for (let i = 0; i < 3; i++) {
+        if ((pa[i] || 0) < (pb[i] || 0)) return true;
+        if ((pa[i] || 0) > (pb[i] || 0)) return false;
+      }
+      return false;
+    };
+
+    const abrirFallbackNovaAba = () => {
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(cns15).catch(() => {});
+        }
+      } catch (_) {}
+      try {
+        window.open(urlAmb, '_blank', 'noopener,noreferrer');
+      } catch (_) {}
+    };
+
+    const onResp = event => {
+      if (event.source !== window || event.origin !== window.location.origin) return;
+      const msg = event.data;
+      if (!msg || msg.source !== 'MANO_EXT_BRIDGE' || msg.type !== 'MANO_EXT_RESULT' || msg.requestId !== requestId) return;
+      finalizado = true;
+      window.removeEventListener('message', onResp);
+      clearTimeout(timer);
+      if (msg.ok) {
+        if (!msg.aberto) {
+          try { window.open(urlAmb, '_blank', 'noopener,noreferrer'); } catch (_) {}
+        }
+        const avisoVer = (msg.version && versaoMenor(msg.version, '1.7.3'))
+          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.7.3)`
+          : '';
+        if (typeof showToast === 'function') {
+          if (msg.modo === 'login_pendente') {
+            showToast(`🔐 Faça login no SISREG III — o CNS ${cns15} já está pronto na memória${avisoVer}.`);
+          } else {
+            showToast(`🔎 SISREG AMB aberto com CNS ${cns15}${avisoVer}!`);
+          }
+        }
+      } else {
+        abrirFallbackNovaAba();
+        if (typeof showToast === 'function') {
+          showToast(msg.error || `⚠️ CNS ${cns15} copiado. Atualize a extensão para v1.7.3 para preenchimento automático.`, true);
+        }
+      }
+    };
+
+    const timer = setTimeout(() => {
+      if (finalizado) return;
+      window.removeEventListener('message', onResp);
+      abrirFallbackNovaAba();
+      if (typeof showToast === 'function') {
+        showToast(`🔎 SISREG AMB aberto (CNS ${cns15} copiado). Atualize a extensão para v1.7.3 para preencher automático.`);
+      }
+    }, 2000);
+
+    window.addEventListener('message', onResp);
+    window.postMessage(
+      {
+        source: 'MANO_PAGE',
+        type: 'REGULAAI_EXT_ABRIR_AMB_SISREG',
+        requestId,
+        payload: {
+          cns: cns15,
+          nome_ref: payload.nome_paciente || '',
+          patient_id: payload.patient_id || null
+        }
+      },
       window.location.origin
     );
   }
@@ -5690,6 +5787,7 @@
   window.sincronizarBarraManoPrevia = sincronizarBarraManoPrevia;
   window.montarPayloadManoDaPrevia = montarPayloadManoDaPrevia;
   window.enviarPreviaParaExtensaoMano = enviarPreviaParaExtensaoMano;
+  window.pesquisarAmbPreviaNoSisreg = pesquisarAmbPreviaNoSisreg;
   window.abrirPreviaNoManoAdmin = abrirPreviaNoManoAdmin;
   window.selecionarSugestaoPreviaParaMano = selecionarSugestaoPreviaParaMano;
   window.mapearExamesComIaCopiloto = mapearExamesComIaCopiloto;

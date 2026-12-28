@@ -1,11 +1,11 @@
-// Content script do RegulaAí · SISREG III (v1.7.2)
+// Content script do RegulaAí · SISREG III (v1.7.3)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores no diagnóstico.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.7.2';
+  const MANO_EXT_VERSION = '1.7.3';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -3873,9 +3873,15 @@
         ? document.querySelector('input[name="cns_paciente"]')
         : null;
       const jaPreenchido = Boolean(elCnsAmbInput && String(elCnsAmbInput.value || '').trim());
-      if (st.ultimoAmbAutoKey !== cnsAmbAtivo && !jaPreenchido) {
-        st.ultimoAmbAutoKey = cnsAmbAtivo;
+      const enviadoEmAmb = st.ambPayload && Number(st.ambPayload.enviado_em);
+      const autoKeyAmb = `${cnsAmbAtivo}|${enviadoEmAmb || ''}`;
+      const enviadoRecentemente = Boolean(enviadoEmAmb && (Date.now() - enviadoEmAmb) < 20000);
+      if (st.ultimoAmbAutoKey !== autoKeyAmb && (!jaPreenchido || enviadoRecentemente)) {
+        st.ultimoAmbAutoKey = autoKeyAmb;
         const resAmbAuto = preencherTelaSisreg({ cns: cnsAmbAtivo });
+        if (elCnsAmbInput && typeof elCnsAmbInput.focus === 'function') {
+          try { elCnsAmbInput.focus(); } catch {}
+        }
         if (feedbackNode && resAmbAuto && resAmbAuto.ok) {
           feedbackNode.hidden = false;
           if (feedbackNode.style) feedbackNode.style.color = '#065f46';

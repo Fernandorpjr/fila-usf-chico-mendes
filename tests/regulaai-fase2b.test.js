@@ -415,3 +415,131 @@ test('RegulaAí v1.7.2: destaca data nao vencida em verde e CAN em vermelho (sem
   assert.ok(buscarClasse(ambResumo, 'mf-amb-date-ok') >= 1);
   assert.ok(buscarClasse(ambResumo, 'mf-amb-date-vencida') >= 1);
 });
+
+test('RegulaAí v1.7.3: abertura direta AMB via background.js (reusa aba/iframe, respeita login, abre nova aba) e recusa CPF', async () => {
+  const bgCode = fs.readFileSync(path.join(EXT_DIR, 'background.js'), 'utf8');
+
+  const runBg = async ({ tabs = [], docMock = null }) => {
+    const state = {
+      session: {},
+      created: [],
+      updated: [],
+      focusedWin: [],
+      listener: null
+    };
+    const chromeMock = {
+      storage: {
+        session: {
+          setAccessLevel: async () => {},
+          get: async k => ({ [k]: state.session[k] }),
+          set: async obj => Object.assign(state.session, obj),
+          remove: async k => { delete state.session[k]; }
+        }
+      },
+      tabs: {
+        query: async () => tabs,
+        update: async (id, opts) => { state.updated.push({ id, opts }); },
+        create: async opts => { state.created.push(opts); return { id: 99 }; }
+      },
+      windows: {
+        update: async (id, opts) => { state.focusedWin.push({ id, opts }); }
+      },
+      scripting: {
+        executeScript: async ({ func, args }) => {
+          const prevDoc = sandbox.document;
+          const prevWin = sandbox.window;
+          sandbox.document = docMock.document;
+          sandbox.window = docMock.window;
+          try {
+            return [{ result: func(...args) }];
+          } finally {
+            sandbox.document = prevDoc;
+            sandbox.window = prevWin;
+          }
+        }
+      },
+      runtime: {
+        onInstalled: { addListener() {} },
+        onStartup: { addListener() {} },
+        onMessage: { addListener: fn => { state.listener = fn; } }
+      }
+    };
+    const sandbox = {
+      Date, Math, Number, String, Boolean, Array, Object, Set, RegExp, Promise, console,
+      chrome: chromeMock
+    };
+    sandbox.globalThis = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(bgCode, sandbox);
+
+    const enviarMsg = msg => new Promise(resolve => {
+      state.listener(msg, {}, resolve);
+    });
+    return { state, sandbox, enviarMsg };
+  };
+
+  // 1) Aba SISREG existente com iframe f_principal -> foca aba e navega iframe sem criar aba nova
+  const iframeMock = { src: '', contentWindow: { location: { pathname: '/cgi-bin/avisos' } } };
+  const c1 = await runBg({
+    tabs: [{ id: 7, windowId: 1 }],
+    docMock: {
+      document: { querySelector: sel => (sel.includes('f_principal') ? iframeMock : null) },
+      window: { location: { pathname: '/cgi-bin/index', href: '' } }
+    }
+  });
+  const r1 = await c1.enviarMsg({ type: 'REGULAAI_BG_ABRIR_AMB_SISREG', payload: { cns: '700000000000001', nome_ref: 'PAC' } });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.aberto, true);
+  assert.equal(r1.modo, 'iframe_navegado');
+  assert.equal(iframeMock.src, 'https://sisregiii.saude.gov.br/cgi-bin/gerenciador_solicitacao');
+  assert.equal(c1.state.updated[0].id, 7);
+  assert.equal(c1.state.focusedWin[0].id, 1);
+  assert.equal(c1.state.created.length, 0);
+  assert.equal(c1.state.session.regulaai_amb_cns_ativo.cns, '700000000000001');
+
+  // 2) Aba SISREG na tela de login -> apenas foca e NÃO navega nem mexe em campos
+  const c2 = await runBg({
+    tabs: [{ id: 8, windowId: 2 }],
+    docMock: {
+      document: { querySelector: sel => (sel.includes('usuario') ? {} : null) },
+      window: { location: { pathname: '/', href: '' } }
+    }
+  });
+  const r2 = await c2.enviarMsg({ type: 'REGULAAI_BG_ABRIR_AMB_SISREG', payload: { cns: '700000000000002' } });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.modo, 'login_pendente');
+  assert.equal(c2.state.created.length, 0);
+
+  // 3) Sem aba SISREG aberta -> abre nova aba diretamente em /cgi-bin/gerenciador_solicitacao
+  const c3 = await runBg({ tabs: [], docMock: null });
+  const r3 = await c3.enviarMsg({ type: 'REGULAAI_BG_ABRIR_AMB_SISREG', payload: { cns: '700000000000003' } });
+  assert.equal(r3.ok, true);
+  assert.equal(r3.aberto, true);
+  assert.equal(r3.modo, 'nova_aba');
+  assert.equal(c3.state.created[0].url, 'https://sisregiii.saude.gov.br/cgi-bin/gerenciador_solicitacao');
+
+  // 4) Recusa CPF (11 dígitos)
+  const r4 = await c3.enviarMsg({ type: 'REGULAAI_BG_ABRIR_AMB_SISREG', payload: { cns: '12345678901' } });
+  assert.equal(r4.ok, false);
+});
+
+test('RegulaAí v1.7.3: auto-preenchimento substitui CNS antigo quando novo CNS chega recentemente e botoes existem na Previa e RegulaAi', () => {
+  const ctx = criarContextoSisregAmb({ cnsInicial: '700000000000001', comResultados: false });
+  ctx.window.__manoMontarPainelFlutuante(null, {
+    cns: '700000000000999',
+    nome_ref: 'NOVO PACIENTE',
+    enviado_em: Date.now()
+  });
+  assert.equal(ctx.inpCns.value, '700000000000999');
+
+  const regJs = fs.readFileSync(path.join(ROOT, 'public', 'regulacao-sisreg.js'), 'utf8');
+  assert.equal(regJs.includes('id="sisreg-btn-pesquisar-amb"'), true);
+  assert.equal(regJs.includes('function pesquisarAmbPreviaNoSisreg()'), true);
+  assert.equal(regJs.includes('REGULAAI_EXT_ABRIR_AMB_SISREG'), true);
+  assert.equal(regJs.includes('window.pesquisarAmbPreviaNoSisreg = pesquisarAmbPreviaNoSisreg'), true);
+
+  const manoHtml = fs.readFileSync(path.join(ROOT, 'private', 'mano', 'index.html'), 'utf8');
+  const manoJs = fs.readFileSync(path.join(ROOT, 'private', 'mano', 'mano.js'), 'utf8');
+  assert.equal(manoHtml.includes('id="btn-amb-abrir-sisreg"'), true);
+  assert.equal(manoJs.includes('REGULAAI_EXT_ABRIR_AMB_SISREG'), true);
+});

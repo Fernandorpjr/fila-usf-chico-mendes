@@ -1,9 +1,10 @@
 // Service Worker da Extensão Mano SISREG III (v1.0.2)
 // Armazena o payload ativo SOMENTE em memória RAM (chrome.storage.session),
 // com expiração automática de 30 minutos e allowlist estrita de campos.
-const EXT_VERSION = '1.7.2';
+const EXT_VERSION = '1.7.3';
 const STORAGE_KEY = 'mano_payload_ativo';
 const AMB_STORAGE_KEY = 'regulaai_amb_cns_ativo';
+const SISREG_AMB_URL = 'https://sisregiii.saude.gov.br/cgi-bin/gerenciador_solicitacao';
 const PAYLOAD_TTL_MS = 30 * 60 * 1000;
 
 function habilitarAcessoSessao() {
@@ -175,9 +176,87 @@ async function limparConsultaAmbSessao() {
   await store.remove(AMB_STORAGE_KEY);
 }
 
+async function abrirOuFocarSisregAmb() {
+  const hasTabs = typeof chrome !== 'undefined' && chrome.tabs &&
+    typeof chrome.tabs.query === 'function' &&
+    typeof chrome.tabs.create === 'function';
+  if (!hasTabs) {
+    return { aberto: false, modo: 'sem_tabs_api', tabId: null, url: SISREG_AMB_URL };
+  }
+
+  let abas = [];
+  try {
+    abas = await chrome.tabs.query({ url: 'https://sisregiii.saude.gov.br/*' });
+  } catch {
+    abas = [];
+  }
+
+  const tabExistente = Array.isArray(abas) ? abas.find(t => t && typeof t.id === 'number') : null;
+  if (tabExistente) {
+    try {
+      if (typeof chrome.tabs.update === 'function') {
+        await chrome.tabs.update(tabExistente.id, { active: true });
+      }
+      if (chrome.windows && typeof chrome.windows.update === 'function' && typeof tabExistente.windowId === 'number') {
+        await chrome.windows.update(tabExistente.windowId, { focused: true });
+      }
+    } catch {}
+
+    let modo = 'aba_focada';
+    if (chrome.scripting && typeof chrome.scripting.executeScript === 'function') {
+      try {
+        const resExec = await chrome.scripting.executeScript({
+          target: { tabId: tabExistente.id, allFrames: false },
+          func: targetUrl => {
+            const temLogin = Boolean(
+              document.querySelector('input#usuario, input[name="usuario"], input#senha, input[name="senha"]')
+            );
+            if (temLogin) return 'login_pendente';
+            const iframe = document.querySelector('iframe[name="f_principal"]');
+            if (iframe) {
+              try {
+                if (iframe.contentWindow && iframe.contentWindow.location &&
+                    iframe.contentWindow.location.pathname === '/cgi-bin/gerenciador_solicitacao') {
+                  return 'ja_na_tela_amb';
+                }
+              } catch {}
+              iframe.src = targetUrl;
+              return 'iframe_navegado';
+            }
+            if (window.location.pathname === '/cgi-bin/gerenciador_solicitacao') {
+              return 'ja_na_tela_amb';
+            }
+            window.location.href = targetUrl;
+            return 'aba_navegada';
+          },
+          args: [SISREG_AMB_URL]
+        });
+        const ret = resExec && resExec[0] ? resExec[0].result : null;
+        if (ret) modo = ret;
+      } catch {
+        modo = 'aba_focada';
+      }
+    }
+    return { aberto: true, modo, tabId: tabExistente.id, url: SISREG_AMB_URL };
+  }
+
+  try {
+    const novaTab = await chrome.tabs.create({ url: SISREG_AMB_URL, active: true });
+    return {
+      aberto: Boolean(novaTab),
+      modo: 'nova_aba',
+      tabId: novaTab && typeof novaTab.id === 'number' ? novaTab.id : null,
+      url: SISREG_AMB_URL
+    };
+  } catch {
+    return { aberto: false, modo: 'erro_abrir', tabId: null, url: SISREG_AMB_URL };
+  }
+}
+
 globalThis.__manoSanitizarPayload = sanitizarPayloadMano;
 globalThis.__manoCriarResumoPayload = criarResumoPayload;
 globalThis.__regulaAiSanitizarAmb = sanitizarConsultaAmb;
+globalThis.__regulaAiAbrirOuFocarSisregAmb = abrirOuFocarSisregAmb;
 
 if (typeof chrome !== 'undefined' && chrome.runtime) {
   if (chrome.runtime.onInstalled) {
@@ -248,6 +327,23 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
       limparConsultaAmbSessao()
         .then(() => sendResponse({ ok: true }))
         .catch(err => sendResponse({ ok: false, error: err?.message || 'Erro ao limpar CNS AMB.' }));
+      return true;
+    }
+
+    if (msg.type === 'REGULAAI_BG_ABRIR_AMB_SISREG') {
+      salvarConsultaAmbSessao(msg.payload)
+        .then(async amb => {
+          const nav = await abrirOuFocarSisregAmb();
+          sendResponse({
+            ok: true,
+            version: EXT_VERSION,
+            amb,
+            aberto: Boolean(nav && nav.aberto),
+            modo: nav ? nav.modo : 'erro_abrir',
+            url: nav ? nav.url : SISREG_AMB_URL
+          });
+        })
+        .catch(err => sendResponse({ ok: false, error: err?.message || 'CNS inválido para consulta AMB.' }));
       return true;
     }
 

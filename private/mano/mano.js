@@ -987,12 +987,13 @@
     const inp = el('amb-cns-input');
     const st = el('amb-cns-status');
     const btnSend = el('btn-amb-enviar-ext');
+    const btnOpen = el('btn-amb-abrir-sisreg');
     const dig = String(inp?.value || '').replace(/\D/g, '');
     const valido = /^\d{15}$/.test(dig);
     if (st) {
       if (valido) {
         st.className = 'regulaai-amb-status ok';
-        st.textContent = `✔ CNS válido (${dig}) — pronto para copiar ou enviar à extensão.`;
+        st.textContent = `✔ CNS válido (${dig}) — pronto para copiar ou pesquisar no SISREG.`;
       } else if (dig.length === 11) {
         st.className = 'regulaai-amb-status pending';
         st.textContent = '⚠ 11 dígitos detectados (parece CPF). A pesquisa AMB do SISREG exige CNS de 15 dígitos.';
@@ -1002,6 +1003,7 @@
       }
     }
     if (btnSend) btnSend.disabled = !valido;
+    if (btnOpen) btnOpen.disabled = !valido;
     return { dig, valido };
   }
 
@@ -1118,10 +1120,37 @@
         nome_ref: _selecionado?.fila_nome || _selecionado?.paciente_nome_ocr || ''
       });
       if (resp && resp.ok) {
-        atualizarSeloExtensao(true, resp.version || _extVersao || '1.7.2', true);
-        definirAmbFeedback(`✅ CNS ${dig} guardado na memória da extensão v${resp.version || _extVersao || '1.7.2'}.`);
+        atualizarSeloExtensao(true, resp.version || _extVersao || '1.7.3', true);
+        definirAmbFeedback(`✅ CNS ${dig} guardado na memória da extensão v${resp.version || _extVersao || '1.7.3'}.`);
       } else {
-        definirAmbFeedback(resp?.error || '⚠️ Extensão não detectada. Atualize para a v1.7.2 em chrome://extensions.', true);
+        definirAmbFeedback(resp?.error || '⚠️ Extensão não detectada. Atualize para a v1.7.3 em chrome://extensions.', true);
+      }
+    });
+    el('btn-amb-abrir-sisreg')?.addEventListener('click', async () => {
+      const { dig, valido } = atualizarValidacaoAmbCns();
+      if (!valido) {
+        definirAmbFeedback('A pesquisa AMB aceita somente CNS com 15 dígitos.', true);
+        return;
+      }
+      const urlAmb = 'https://sisregiii.saude.gov.br/cgi-bin/gerenciador_solicitacao';
+      const resp = await enviarMensagemExtensao('REGULAAI_EXT_ABRIR_AMB_SISREG', {
+        cns: dig,
+        patient_id: _selecionado?.patient_id || null,
+        nome_ref: _selecionado?.fila_nome || _selecionado?.paciente_nome_ocr || ''
+      });
+      if (resp && resp.ok) {
+        atualizarSeloExtensao(true, resp.version || _extVersao || '1.7.3', true);
+        if (!resp.aberto) {
+          window.open(urlAmb, '_blank', 'noopener,noreferrer');
+        }
+        if (resp.modo === 'login_pendente') {
+          definirAmbFeedback(`🔐 Faça login no SISREG III — o CNS ${dig} já está pronto na memória.`);
+        } else {
+          definirAmbFeedback(`🔎 SISREG AMB aberto com CNS ${dig}. Clique em Pesquisar no painel flutuante.`);
+        }
+      } else {
+        window.open(urlAmb, '_blank', 'noopener,noreferrer');
+        definirAmbFeedback(resp?.error || `⚠️ SISREG AMB aberto. Atualize a extensão para v1.7.3 para preenchimento automático.`, true);
       }
     });
     el('btn-abrir-amb-cns')?.addEventListener('click', () => {
@@ -1548,7 +1577,7 @@
         nu_cns: campos.nu_cns || campos.cpf || ''
       });
       if (respExt && respExt.ok) {
-        atualizarSeloExtensao(true, respExt.version || _extVersao || '1.7.2', true);
+        atualizarSeloExtensao(true, respExt.version || _extVersao || '1.7.3', true);
         const temDoc = Boolean(String(campos.nu_cns || '').replace(/\D/g, '') || String(campos.cpf || '').replace(/\D/g, ''));
         if (temDoc) {
           definirFeedback('✅ Dados enviados para a memória da Extensão! Vá na aba do SISREG III e use o painel flutuante.');

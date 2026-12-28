@@ -1,8 +1,9 @@
 // Ponte segura entre a página /admin/mano e o Service Worker da extensão (v1.0.2).
 // Aceita mensagens exclusivamente da mesma origem e do próprio projeto FILA.
 (function () {
-  const EXT_VERSION = '1.7.2';
+  const EXT_VERSION = '1.7.3';
   const STORAGE_KEY = 'mano_payload_ativo';
+  const AMB_STORAGE_KEY = 'regulaai_amb_cns_ativo';
   const PAYLOAD_TTL_MS = 30 * 60 * 1000;
   const MSG_REINSTALAR =
     'O serviço em segundo plano da extensão não iniciou no Chrome. Abra chrome://extensions, clique em REMOVER no Mano SISREG III, clique em "Carregar sem compactação" apontando para extension/mano-sisreg-teste e depois dê F5 nesta página.';
@@ -158,6 +159,34 @@
         await store.remove(STORAGE_KEY);
         return { ok: true, temDados: false };
       }
+      if (msg.type === 'REGULAAI_BG_SET_AMB_CNS' || msg.type === 'REGULAAI_BG_ABRIR_AMB_SISREG') {
+        const raw = msg.payload || {};
+        const cnsDig = String(raw.cns || raw.nu_cns || '').replace(/\D/g, '');
+        if (!/^\d{15}$/.test(cnsDig)) {
+          return { ok: false, error: 'Informe exatamente 15 dígitos numéricos do CNS para consultar AMB.' };
+        }
+        const now = Date.now();
+        const patientIdNum = Number(raw.patient_id);
+        const amb = {
+          cns: cnsDig,
+          nome_ref: limparStr(raw.nome_ref || raw.nome_paciente, 80),
+          patient_id: Number.isInteger(patientIdNum) && patientIdNum > 0 ? patientIdNum : null,
+          enviado_em: now,
+          expira_em: now + PAYLOAD_TTL_MS
+        };
+        await store.set({ [AMB_STORAGE_KEY]: amb });
+        return {
+          ok: true,
+          version: EXT_VERSION,
+          amb,
+          aberto: false,
+          modo: 'fallback_session'
+        };
+      }
+      if (msg.type === 'REGULAAI_BG_CLEAR_AMB_CNS') {
+        await store.remove(AMB_STORAGE_KEY);
+        return { ok: true, amb: null };
+      }
     } catch (_) {
       return null;
     }
@@ -269,6 +298,22 @@
             requestId,
             ok: Boolean(resp && resp.ok),
             amb: null,
+            serviceWorkerOff: Boolean(resp && resp.serviceWorkerOff),
+            error: resp && !resp.ok ? (resp.error || MSG_REINSTALAR) : null
+          });
+        });
+        return;
+      }
+
+      if (msg.type === 'REGULAAI_EXT_ABRIR_AMB_SISREG') {
+        void enviarParaBackgroundComRetry({ type: 'REGULAAI_BG_ABRIR_AMB_SISREG', payload: msg.payload }).then(resp => {
+          postarResultado({
+            requestId,
+            ok: Boolean(resp && resp.ok),
+            amb: resp ? resp.amb : null,
+            aberto: Boolean(resp && resp.aberto),
+            modo: resp ? resp.modo : null,
+            url: resp ? resp.url : null,
             serviceWorkerOff: Boolean(resp && resp.serviceWorkerOff),
             error: resp && !resp.ok ? (resp.error || MSG_REINSTALAR) : null
           });
