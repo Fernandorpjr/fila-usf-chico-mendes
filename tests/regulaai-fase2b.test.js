@@ -320,3 +320,98 @@ test('RegulaAí Fase 2B: painel flutuante monta em consulta_amb com resumo color
   assert.equal(/whatsapp/i.test(popupJs), false);
   assert.equal(popupJs.includes('consulta_amb'), true);
 });
+
+test('RegulaAí v1.7.2: destaca data nao vencida em verde e CAN em vermelho (sem falso positivo em CANCER/CANAL)', () => {
+  const ctx = criarContextoSisregAmb({ cnsInicial: '700000000000001', comResultados: false });
+  const tblRes = criarElementoMock('table', { className: 'table_listagem' });
+  const mkRow = (cels, cls = '') => {
+    const tr = criarElementoMock('tr', { className: cls });
+    const tds = cels.map(txt => {
+      const td = criarElementoMock('td', { textContent: txt });
+      tr.appendChild(td);
+      return td;
+    });
+    tblRes.appendChild(tr);
+    return { tr, tds };
+  };
+
+  mkRow(['Solicitação', 'Paciente', 'Procedimento', 'Dt. Solic.', 'Dt. Agend.', 'Situação'], 'cabecalho');
+  // 1) Data igual a hoje -> não vencida -> verde
+  const rowHoje = mkRow(['111111101', 'PACIENTE T', 'EXAME LABORATORIAL', '01/12/2026', '28/12/2026', 'AGENDADO']);
+  // 2) Linha com duas datas (solicitação passada + agendamento futuro) -> só a futura fica verde
+  const rowFutura = mkRow(['111111102', 'PACIENTE T', 'CONSULTA OFTALMOLOGIA', '01/10/2026', '05/01/2027', 'MARCADO']);
+  // 3) Data vencida (ontem) -> NÃO fica verde
+  const rowVencida = mkRow(['111111103', 'PACIENTE T', 'EXAME RAIO X', '01/12/2026', '27/12/2026', 'PENDENTE']);
+  // 4) Sigla CAN mesmo com data futura -> vermelho, e data NÃO fica verde
+  const rowCan = mkRow(['111111104', 'PACIENTE T', 'ULTRASSOM ABDOMINAL', '01/12/2026', '10/01/2027', 'CAN']);
+  // 5) Sigla CAN/NEG -> vermelho, e data NÃO fica verde
+  const rowCanNeg = mkRow(['111111105', 'PACIENTE T', 'ECO CARDIOGRAMA', '01/12/2026', '12/01/2027', 'CAN/NEG']);
+  // 6) Palavra CANCER e CANAL com data futura -> NÃO é CAN (verde, não vermelho!)
+  const rowCancer = mkRow(['111111106', 'PACIENTE T', 'RASTREAMENTO CANCER DE MAMA E CANAL RADICULAR', '01/12/2026', '15/01/2027', 'AGENDADO']);
+  // 7) Outro status sem palavra-chave conhecida, mas com data futura -> linha verde
+  const rowOutroFut = mkRow(['111111107', 'PACIENTE T', 'CONSULTA EM DERMATOLOGIA', '01/12/2026', '20/01/2027', 'REGULACAO']);
+
+  ctx.document.body.appendChild(tblRes);
+
+  const refHoje = new Date(2026, 11, 28); // 28/12/2026 local
+  const res = ctx.window.__regulaAiExtrairResultadosAmb(refHoje);
+
+  assert.equal(res.total, 7);
+
+  // 1) Hoje -> verde
+  assert.equal(res.itens[0].dataHora, '28/12/2026');
+  assert.equal(res.itens[0].dataNaoVencida, true);
+  assert.equal(rowHoje.tds[4].style.backgroundColor, '#dcfce7');
+  assert.equal(rowHoje.tds[4].style.color, '#14532d');
+  assert.equal(rowHoje.tds[3].style.backgroundColor, undefined);
+
+  // 2) Futura -> escolhe 05/01/2027, pinta só a célula futura
+  assert.equal(res.itens[1].dataHora, '05/01/2027');
+  assert.equal(res.itens[1].dataNaoVencida, true);
+  assert.equal(rowFutura.tds[4].style.backgroundColor, '#dcfce7');
+  assert.equal(rowFutura.tds[3].style.backgroundColor, undefined);
+
+  // 3) Vencida -> não fica verde
+  assert.equal(res.itens[2].dataHora, '27/12/2026');
+  assert.equal(res.itens[2].dataNaoVencida, false);
+  assert.equal(rowVencida.tds[4].style.backgroundColor, undefined);
+
+  // 4) CAN -> vermelho, data NÃO fica verde
+  assert.equal(res.itens[3].categoria, 'devolvido');
+  assert.equal(res.itens[3].dataNaoVencida, false);
+  assert.equal(rowCan.tr.style.borderLeft, '4px solid #dc2626');
+  assert.equal(rowCan.tds[5].style.color, '#991b1b');
+  assert.equal(rowCan.tds[4].style.backgroundColor, undefined);
+
+  // 5) CAN/NEG -> vermelho, data NÃO fica verde
+  assert.equal(res.itens[4].categoria, 'devolvido');
+  assert.equal(res.itens[4].dataNaoVencida, false);
+  assert.equal(rowCanNeg.tr.style.borderLeft, '4px solid #dc2626');
+  assert.equal(rowCanNeg.tds[5].style.color, '#991b1b');
+  assert.equal(rowCanNeg.tds[4].style.backgroundColor, undefined);
+
+  // 6) CANCER / CANAL -> sem falso positivo de CAN
+  assert.equal(res.itens[5].categoria, 'agendado');
+  assert.equal(res.itens[5].dataNaoVencida, true);
+  assert.equal(rowCancer.tr.style.borderLeft, '4px solid #16a34a');
+  assert.equal(rowCancer.tds[4].style.backgroundColor, '#dcfce7');
+
+  // 7) Outro com data futura -> linha e data em verde
+  assert.equal(res.itens[6].categoria, 'outro');
+  assert.equal(res.itens[6].dataNaoVencida, true);
+  assert.equal(rowOutroFut.tr.style.borderLeft, '4px solid #16a34a');
+  assert.equal(rowOutroFut.tds[4].style.backgroundColor, '#dcfce7');
+
+  // Painel flutuante aplica badge .mf-amb-date-ok para data não vencida e .mf-amb-date-vencida para vencida/CAN
+  ctx.window.__manoMontarPainelFlutuante(null, { cns: '700000000000001' });
+  const ambResumo = ctx.document.getElementById('mano-float-amb-resumo');
+  assert.ok(ambResumo);
+  const buscarClasse = (node, cls) => {
+    let achados = 0;
+    if (String(node.className || '').split(/\s+/).includes(cls)) achados += 1;
+    for (const ch of node.children || []) achados += buscarClasse(ch, cls);
+    return achados;
+  };
+  assert.ok(buscarClasse(ambResumo, 'mf-amb-date-ok') >= 1);
+  assert.ok(buscarClasse(ambResumo, 'mf-amb-date-vencida') >= 1);
+});

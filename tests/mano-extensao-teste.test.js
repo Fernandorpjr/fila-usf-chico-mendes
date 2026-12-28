@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'mano-sisreg-teste');
 
-test('Extensão RegulaAí · SISREG III v1.7.1 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e trava estrita na última fase', () => {
+test('Extensão RegulaAí · SISREG III v1.7.2 (Manifest V3): permissões mínimas, escopo restrito, RAM-only e trava estrita na última fase', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.equal(fs.existsSync(manifestPath), true);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.7.1');
+  assert.equal(manifest.version, '1.7.2');
   assert.deepEqual(manifest.host_permissions, ['https://sisregiii.saude.gov.br/*']);
   assert.equal(manifest.background?.service_worker, 'background.js');
 
@@ -720,10 +720,10 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(okRes.attrs['data-mano-ext-version'], '1.7.1');
+  assert.equal(okRes.attrs['data-mano-ext-version'], '1.7.2');
   assert.equal(okRes.posted.length, 1);
   assert.equal(okRes.posted[0].msg.type, 'MANO_EXT_READY');
-  assert.equal(okRes.posted[0].msg.version, '1.7.1');
+  assert.equal(okRes.posted[0].msg.version, '1.7.2');
 
   // 1b) Também conecta na raiz '/' (Prévia Regulação) no domínio oficial
   const raizRes = await executarBridge({
@@ -738,7 +738,7 @@ test('mano-bridge.js conecta em /admin/mano quando SW responde, acusa serviceWor
       }
     }
   });
-  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.7.1');
+  assert.equal(raizRes.attrs['data-mano-ext-version'], '1.7.2');
   assert.equal(raizRes.posted.length, 1);
   assert.equal(raizRes.posted[0].msg.type, 'MANO_EXT_READY');
   assert.equal(raizRes.posted[0].msg.temDados, true);
@@ -2226,7 +2226,7 @@ test('content.js (v1.6.3): infere PA bidirecionalmente a partir dos exames (USG 
   assert.equal(code.includes("hdrBadge.textContent = 'v1.6.0'"), false);
   assert.equal(code.includes('hdrBadge.textContent = `v${MANO_EXT_VERSION}`'), true);
   assert.equal(popupHtml.includes('v1.6.0'), false);
-  assert.equal(popupHtml.includes('v1.7.1'), true);
+  assert.equal(popupHtml.includes('v1.7.2'), true);
 
   // 2) CSS do #mano-float-widget não trava right/bottom com !important (evita painel esticado/agarrado embaixo ao arrastar)
   const mWidgetCss = code.match(/#mano-float-widget\s*\{([\s\S]*?)\}/);

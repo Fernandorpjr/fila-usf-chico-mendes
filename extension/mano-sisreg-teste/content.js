@@ -1,11 +1,11 @@
-// Content script do RegulaAí · SISREG III (v1.7.1)
+// Content script do RegulaAí · SISREG III (v1.7.2)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores no diagnóstico.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.7.1';
+  const MANO_EXT_VERSION = '1.7.2';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -2412,12 +2412,60 @@
     }
   }
 
-  const REGEX_AMB_DEVOLVIDO = /\b(devolvid|negad|cancelad|indeferid|recusad|rejeitad|estornad)\w*/;
+  const REGEX_AMB_DEVOLVIDO = /\b(can|devolvid\w*|negad\w*|cancelad\w*|indeferid\w*|recusad\w*|rejeitad\w*|estornad\w*)\b/;
   const REGEX_AMB_AGENDADO = /\b(agendad|autorizad|confirmad|executad|marcad|realizad)\w*/;
   const REGEX_AMB_PENDENTE = /\b(pendent|aguard|fila|analis|solicitad|reavali)\w*|\bem regulacao\b/;
   const REGEX_AMB_DATA_HORA = /\b(\d{2}\/\d{2}\/\d{4})(?:\s+(\d{2}:\d{2}))?\b/;
+  const REGEX_AMB_DATA_HORA_GLOBAL = /\b(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}:\d{2}))?\b/g;
   const REGEX_AMB_CABECALHO = /\b(solicitac\w*|situac\w*|status|procedimento|data|paciente|executante|unidade|cns|central)\b/;
   const REGEX_AMB_IGNORAR_LINHA = /\b(nenhum registro|nenhuma solicitac\w*|total de registros|registros encontrados|pagina\s+\d|mostrando\s+\d)\b/;
+
+  function parseDatasBrAmb(texto) {
+    const out = [];
+    const s = String(texto || '');
+    REGEX_AMB_DATA_HORA_GLOBAL.lastIndex = 0;
+    let m;
+    while ((m = REGEX_AMB_DATA_HORA_GLOBAL.exec(s)) !== null) {
+      const dd = Number(m[1]);
+      const mm = Number(m[2]);
+      const yyyy = Number(m[3]);
+      if (mm < 1 || mm > 12 || dd < 1 || dd > 31 || yyyy < 1900 || yyyy > 2200) continue;
+      const dataObj = new Date(yyyy, mm - 1, dd);
+      if (
+        dataObj.getFullYear() !== yyyy ||
+        dataObj.getMonth() !== (mm - 1) ||
+        dataObj.getDate() !== dd
+      ) {
+        continue;
+      }
+      out.push({
+        texto: m[4] ? `${m[1]}/${m[2]}/${m[3]} ${m[4]}` : `${m[1]}/${m[2]}/${m[3]}`,
+        dataObj
+      });
+    }
+    return out;
+  }
+
+  function dataAmbNaoVencidaHoje(dataObj, refDate) {
+    if (!(dataObj instanceof Date) || Number.isNaN(dataObj.getTime())) return false;
+    const ref = refDate instanceof Date && !Number.isNaN(refDate.getTime()) ? refDate : new Date();
+    const hoje = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate());
+    return dataObj.getTime() >= hoje.getTime();
+  }
+
+  function destacarCelulaDataVerdeAmb(td) {
+    if (!td || !td.style) return;
+    td.style.backgroundColor = '#dcfce7';
+    td.style.color = '#14532d';
+    td.style.fontWeight = '700';
+    td.style.borderRadius = '4px';
+  }
+
+  function destacarCelulaStatusVermelhoAmb(td) {
+    if (!td || !td.style) return;
+    td.style.color = '#991b1b';
+    td.style.fontWeight = '700';
+  }
 
   function limparTextoCelulaAmb(el) {
     return String((el && el.textContent) || '').replace(/\s+/g, ' ').trim();
@@ -2461,7 +2509,8 @@
     tr.style.backgroundColor = est.bg;
   }
 
-  function extrairResultadosConsultaAmb() {
+  function extrairResultadosConsultaAmb(refDate) {
+    const refHoje = refDate instanceof Date && !Number.isNaN(refDate.getTime()) ? refDate : new Date();
     const vazio = {
       total: 0,
       contadores: { agendado: 0, pendente: 0, devolvido: 0, outro: 0 },
@@ -2561,15 +2610,36 @@
           codigo = codigosNaLinha[0];
         }
 
-        let dataHora = '';
-        if (mapaCols.data >= 0 && celulas[mapaCols.data]) {
-          const mDt = celulas[mapaCols.data].match(REGEX_AMB_DATA_HORA);
-          if (mDt) dataHora = mDt[2] ? `${mDt[1]} ${mDt[2]}` : mDt[1];
+        const datasLinha = [];
+        celulas.forEach((celTxt, colIdx) => {
+          const parsed = parseDatasBrAmb(celTxt);
+          for (const d of parsed) {
+            datasLinha.push({
+              texto: d.texto,
+              dataObj: d.dataObj,
+              naoVencida: dataAmbNaoVencidaHoje(d.dataObj, refHoje),
+              el: celulasEls[colIdx] || null,
+              colIdx
+            });
+          }
+        });
+
+        const datasNaoVencidas = datasLinha.filter(d => d.naoVencida);
+        let dataEscolhida = null;
+        if (datasNaoVencidas.length > 0) {
+          dataEscolhida = (mapaCols.data >= 0
+            ? datasNaoVencidas.find(d => d.colIdx === mapaCols.data)
+            : null) || datasNaoVencidas.reduce((best, cur) => (
+            cur.dataObj.getTime() > best.dataObj.getTime() ? cur : best
+          ), datasNaoVencidas[0]);
+        } else if (datasLinha.length > 0) {
+          dataEscolhida = (mapaCols.data >= 0
+            ? datasLinha.find(d => d.colIdx === mapaCols.data)
+            : null) || datasLinha[datasLinha.length - 1];
         }
-        if (!dataHora) {
-          const mDtLinha = textoLinha.match(REGEX_AMB_DATA_HORA);
-          if (mDtLinha) dataHora = mDtLinha[2] ? `${mDtLinha[1]} ${mDtLinha[2]}` : mDtLinha[1];
-        }
+
+        const dataHora = dataEscolhida ? dataEscolhida.texto : '';
+        const dataNaoVencida = Boolean(categoria !== 'devolvido' && dataEscolhida && dataEscolhida.naoVencida);
 
         let situacao = '';
         if (mapaCols.situacao >= 0 && celulas[mapaCols.situacao]) {
@@ -2608,12 +2678,33 @@
         itens.push({
           codigo,
           dataHora,
+          dataNaoVencida,
           situacao,
           categoria,
           procedimento: procedimento || 'Solicitação ambulatorial',
           unidade
         });
-        destacarLinhaResultadoAmb(tr, categoria);
+        if (categoria === 'devolvido') {
+          destacarLinhaResultadoAmb(tr, 'devolvido');
+          let marcouCelStatus = false;
+          celulas.forEach((celTxt, colIdx) => {
+            if (REGEX_AMB_DEVOLVIDO.test(normTexto(celTxt))) {
+              destacarCelulaStatusVermelhoAmb(celulasEls[colIdx]);
+              marcouCelStatus = true;
+            }
+          });
+          if (!marcouCelStatus && mapaCols.situacao >= 0) {
+            destacarCelulaStatusVermelhoAmb(celulasEls[mapaCols.situacao]);
+          }
+        } else {
+          for (const d of datasNaoVencidas) {
+            destacarCelulaDataVerdeAmb(d.el);
+          }
+          const catLinhaVisual = (dataNaoVencida && (categoria === 'agendado' || categoria === 'outro'))
+            ? 'agendado'
+            : categoria;
+          destacarLinhaResultadoAmb(tr, catLinhaVisual);
+        }
       }
     }
 
@@ -2962,6 +3053,21 @@
     .mf-amb-pill.cat-pendente { background: #fef3c7 !important; color: #92400e !important; }
     .mf-amb-pill.cat-devolvido { background: #fee2e2 !important; color: #991b1b !important; }
     .mf-amb-pill.cat-outro { background: #e2e8f0 !important; color: #334155 !important; }
+    .mf-amb-date-ok {
+      display: inline-block !important;
+      background: #dcfce7 !important;
+      color: #14532d !important;
+      border: 1px solid #86efac !important;
+      border-radius: 999px !important;
+      padding: 1px 6px !important;
+      font-size: 10px !important;
+      font-weight: 700 !important;
+    }
+    .mf-amb-date-vencida {
+      color: #64748b !important;
+      font-size: 10px !important;
+      font-weight: 600 !important;
+    }
     .mf-amb-copy-btn {
       border: 1px solid #cbd5e1 !important;
       background: #f8fafc !important;
@@ -3101,7 +3207,8 @@
     } else {
       for (const item of filtrados) {
         const card = document.createElement('div');
-        card.className = `mf-amb-item cat-${item.categoria}`;
+        const catCardVisual = (item.categoria === 'outro' && item.dataNaoVencida) ? 'agendado' : item.categoria;
+        card.className = `mf-amb-item cat-${catCardVisual}`;
         const procEl = document.createElement('div');
         procEl.className = 'mf-amb-item-proc';
         procEl.textContent = item.procedimento;
@@ -3115,6 +3222,7 @@
 
         if (item.dataHora) {
           const dtEl = document.createElement('span');
+          dtEl.className = item.dataNaoVencida ? 'mf-amb-date-ok' : 'mf-amb-date-vencida';
           dtEl.textContent = item.dataHora;
           metaEl.appendChild(dtEl);
         }

@@ -1118,10 +1118,10 @@
         nome_ref: _selecionado?.fila_nome || _selecionado?.paciente_nome_ocr || ''
       });
       if (resp && resp.ok) {
-        atualizarSeloExtensao(true, resp.version || _extVersao || '1.7.1', true);
-        definirAmbFeedback(`✅ CNS ${dig} guardado na memória da extensão v${resp.version || _extVersao || '1.7.1'}.`);
+        atualizarSeloExtensao(true, resp.version || _extVersao || '1.7.2', true);
+        definirAmbFeedback(`✅ CNS ${dig} guardado na memória da extensão v${resp.version || _extVersao || '1.7.2'}.`);
       } else {
-        definirAmbFeedback(resp?.error || '⚠️ Extensão não detectada. Atualize para a v1.7.1 em chrome://extensions.', true);
+        definirAmbFeedback(resp?.error || '⚠️ Extensão não detectada. Atualize para a v1.7.2 em chrome://extensions.', true);
       }
     });
     el('btn-abrir-amb-cns')?.addEventListener('click', () => {
@@ -1548,7 +1548,7 @@
         nu_cns: campos.nu_cns || campos.cpf || ''
       });
       if (respExt && respExt.ok) {
-        atualizarSeloExtensao(true, respExt.version || _extVersao || '1.7.1', true);
+        atualizarSeloExtensao(true, respExt.version || _extVersao || '1.7.2', true);
         const temDoc = Boolean(String(campos.nu_cns || '').replace(/\D/g, '') || String(campos.cpf || '').replace(/\D/g, ''));
         if (temDoc) {
           definirFeedback('✅ Dados enviados para a memória da Extensão! Vá na aba do SISREG III e use o painel flutuante.');

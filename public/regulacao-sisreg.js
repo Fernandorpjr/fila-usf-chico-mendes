@@ -2004,8 +2004,8 @@
           }
           return false;
         };
-        const avisoVer = (msg.version && versaoMenor(msg.version, '1.7.1'))
-          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.7.1)`
+        const avisoVer = (msg.version && versaoMenor(msg.version, '1.7.2'))
+          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.7.2)`
           : '';
         if (typeof showToast === 'function') showToast(`🚀 Enviado para Extensão SISREG (${resumoEnviado})${avisoVer}!`);
       } else if (typeof showToast === 'function') {
