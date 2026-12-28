@@ -1,7 +1,7 @@
 // Service Worker da Extensão Mano SISREG III (v1.0.2)
 // Armazena o payload ativo SOMENTE em memória RAM (chrome.storage.session),
 // com expiração automática de 30 minutos e allowlist estrita de campos.
-const EXT_VERSION = '1.7.4';
+const EXT_VERSION = '1.7.5';
 const STORAGE_KEY = 'mano_payload_ativo';
 const AMB_STORAGE_KEY = 'regulaai_amb_cns_ativo';
 const SISREG_AMB_URL = 'https://sisregiii.saude.gov.br/cgi-bin/gerenciador_solicitacao';

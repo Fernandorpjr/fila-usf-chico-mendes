@@ -1,11 +1,11 @@
-// Content script do RegulaAí · SISREG III (v1.7.4)
+// Content script do RegulaAí · SISREG III (v1.7.5)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores no diagnóstico.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.7.4';
+  const MANO_EXT_VERSION = '1.7.5';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -2451,7 +2451,8 @@
     });
   }
 
-  const REGEX_AMB_DEVOLVIDO = /\b(can|devolvid\w*|negad\w*|cancelad\w*|indeferid\w*|recusad\w*|rejeitad\w*|estornad\w*)\b/;
+  const REGEX_AMB_NEGADO = /\b(neg|negad\w*|indeferid\w*|recusad\w*|rejeitad\w*)\b/;
+  const REGEX_AMB_DEVOLVIDO = /\b(can|neg|devolvid\w*|negad\w*|cancelad\w*|indeferid\w*|recusad\w*|rejeitad\w*|estornad\w*)\b/;
   const REGEX_AMB_AGENDADO = /\b(agendad|autorizad|confirmad|executad|marcad|realizad)\w*/;
   const REGEX_AMB_PENDENTE = /\b(pendent|aguard|fila|analis|solicitad|reavali)\w*|\bem regulacao\b/;
   const REGEX_AMB_DATA_HORA = /\b(\d{2}\/\d{2}\/\d{4})(?:\s+(\d{2}:\d{2}))?\b/;
@@ -2490,6 +2491,56 @@
     const ref = refDate instanceof Date && !Number.isNaN(refDate.getTime()) ? refDate : new Date();
     const hoje = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate());
     return dataObj.getTime() >= hoje.getTime();
+  }
+
+  function aplicarEstiloImpAmb(el, propJs, propCss, val) {
+    if (!el || !el.style) return;
+    el.style[propJs] = val;
+    if (typeof el.style.setProperty === 'function') {
+      try { el.style.setProperty(propCss, val, 'important'); } catch {}
+    }
+  }
+
+  function destacarLinhaNegadaEscuraAmb(tr, celulasEls) {
+    aplicarEstiloImpAmb(tr, 'borderLeft', 'border-left', '5px solid #7f1d1d');
+    aplicarEstiloImpAmb(tr, 'backgroundColor', 'background-color', '#991b1b');
+    aplicarEstiloImpAmb(tr, 'color', 'color', '#ffffff');
+    for (const td of celulasEls || []) {
+      aplicarEstiloImpAmb(td, 'backgroundColor', 'background-color', '#991b1b');
+      aplicarEstiloImpAmb(td, 'color', 'color', '#ffffff');
+      aplicarEstiloImpAmb(td, 'fontWeight', 'font-weight', '700');
+      if (td && typeof td.querySelectorAll === 'function') {
+        for (const a of Array.from(td.querySelectorAll('a') || [])) {
+          aplicarEstiloImpAmb(a, 'color', 'color', '#fef2f2');
+        }
+      }
+    }
+  }
+
+  function destacarLinhaCanceladaAmb(tr, celulasEls) {
+    aplicarEstiloImpAmb(tr, 'borderLeft', 'border-left', '4px solid #dc2626');
+    aplicarEstiloImpAmb(tr, 'backgroundColor', 'background-color', '#fee2e2');
+    for (const td of celulasEls || []) {
+      aplicarEstiloImpAmb(td, 'backgroundColor', 'background-color', '#fee2e2');
+      aplicarEstiloImpAmb(td, 'color', 'color', '#991b1b');
+    }
+  }
+
+  function destacarLinhaFuturaTodoVerdeAmb(tr, celulasEls, datasNaoVencidas) {
+    aplicarEstiloImpAmb(tr, 'borderLeft', 'border-left', '4px solid #16a34a');
+    aplicarEstiloImpAmb(tr, 'backgroundColor', 'background-color', '#dcfce7');
+    for (const td of celulasEls || []) {
+      aplicarEstiloImpAmb(td, 'backgroundColor', 'background-color', '#dcfce7');
+      aplicarEstiloImpAmb(td, 'color', 'color', '#14532d');
+    }
+    for (const d of datasNaoVencidas || []) {
+      if (d && d.el) {
+        aplicarEstiloImpAmb(d.el, 'backgroundColor', 'background-color', '#86efac');
+        aplicarEstiloImpAmb(d.el, 'color', 'color', '#052e16');
+        aplicarEstiloImpAmb(d.el, 'fontWeight', 'font-weight', '800');
+        aplicarEstiloImpAmb(d.el, 'borderRadius', 'border-radius', '4px');
+      }
+    }
   }
 
   function destacarCelulaDataVerdeAmb(td) {
@@ -2713,36 +2764,36 @@
         if (vistos.has(chaveItem)) continue;
         vistos.add(chaveItem);
 
+        const ehNegado = REGEX_AMB_NEGADO.test(textoNorm);
         contadores[categoria] = (contadores[categoria] || 0) + 1;
         itens.push({
           codigo,
           dataHora,
           dataNaoVencida,
+          negado: ehNegado,
           situacao,
           categoria,
           procedimento: procedimento || 'Solicitação ambulatorial',
           unidade
         });
-        if (categoria === 'devolvido') {
-          destacarLinhaResultadoAmb(tr, 'devolvido');
+        if (ehNegado) {
+          destacarLinhaNegadaEscuraAmb(tr, celulasEls);
+        } else if (categoria === 'devolvido') {
+          destacarLinhaCanceladaAmb(tr, celulasEls);
           let marcouCelStatus = false;
           celulas.forEach((celTxt, colIdx) => {
             if (REGEX_AMB_DEVOLVIDO.test(normTexto(celTxt))) {
-              destacarCelulaStatusVermelhoAmb(celulasEls[colIdx]);
+              aplicarEstiloImpAmb(celulasEls[colIdx], 'fontWeight', 'font-weight', '700');
               marcouCelStatus = true;
             }
           });
           if (!marcouCelStatus && mapaCols.situacao >= 0) {
-            destacarCelulaStatusVermelhoAmb(celulasEls[mapaCols.situacao]);
+            aplicarEstiloImpAmb(celulasEls[mapaCols.situacao], 'fontWeight', 'font-weight', '700');
           }
+        } else if (dataNaoVencida) {
+          destacarLinhaFuturaTodoVerdeAmb(tr, celulasEls, datasNaoVencidas);
         } else {
-          for (const d of datasNaoVencidas) {
-            destacarCelulaDataVerdeAmb(d.el);
-          }
-          const catLinhaVisual = (dataNaoVencida && (categoria === 'agendado' || categoria === 'outro'))
-            ? 'agendado'
-            : categoria;
-          destacarLinhaResultadoAmb(tr, catLinhaVisual);
+          destacarLinhaResultadoAmb(tr, categoria);
         }
       }
     }
@@ -3066,6 +3117,34 @@
     .mf-amb-item.cat-agendado { border-left-color: #16a34a !important; }
     .mf-amb-item.cat-pendente { border-left-color: #d97706 !important; }
     .mf-amb-item.cat-devolvido { border-left-color: #dc2626 !important; }
+    .mf-amb-item.is-negado {
+      background: #7f1d1d !important;
+      border-color: #450a0a !important;
+      border-left: 4px solid #450a0a !important;
+    }
+    .mf-amb-item.is-negado .mf-amb-item-proc {
+      color: #ffffff !important;
+    }
+    .mf-amb-item.is-negado .mf-amb-item-meta {
+      color: #fecaca !important;
+    }
+    .mf-amb-pill.is-negado {
+      background: #450a0a !important;
+      color: #fecaca !important;
+    }
+    .mf-amb-item.is-negado .mf-amb-copy-btn {
+      background: #991b1b !important;
+      color: #ffffff !important;
+      border-color: #fca5a5 !important;
+    }
+    .mf-amb-item.is-futuro {
+      background: #dcfce7 !important;
+      border-color: #4ade80 !important;
+      border-left: 4px solid #16a34a !important;
+    }
+    .mf-amb-item.is-futuro .mf-amb-item-proc {
+      color: #14532d !important;
+    }
     .mf-amb-item-proc {
       font-size: 11px !important;
       font-weight: 700 !important;
@@ -3248,7 +3327,8 @@
       for (const item of filtrados) {
         const card = document.createElement('div');
         const catCardVisual = (item.categoria === 'outro' && item.dataNaoVencida) ? 'agendado' : item.categoria;
-        card.className = `mf-amb-item cat-${catCardVisual}`;
+        const extraCardCls = item.negado ? ' is-negado' : (item.dataNaoVencida ? ' is-futuro' : '');
+        card.className = `mf-amb-item cat-${catCardVisual}${extraCardCls}`;
         const procEl = document.createElement('div');
         procEl.className = 'mf-amb-item-proc';
         procEl.textContent = item.procedimento;
@@ -3256,7 +3336,7 @@
         metaEl.className = 'mf-amb-item-meta';
 
         const pill = document.createElement('span');
-        pill.className = `mf-amb-pill cat-${item.categoria}`;
+        pill.className = `mf-amb-pill cat-${item.categoria}${item.negado ? ' is-negado' : ''}`;
         pill.textContent = item.situacao || rotuloCategoriaAmb(item.categoria);
         metaEl.appendChild(pill);
 
