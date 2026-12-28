@@ -1,11 +1,11 @@
-// Content script do Mano SISREG III (v1.6.3)
+// Content script do RegulaAí · SISREG III (v1.7.0)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.6.3';
+  const MANO_EXT_VERSION = '1.7.0';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -356,6 +356,19 @@
       };
     });
 
+    const estruturaTabelas = Array.from(document.querySelectorAll('table'))
+      .filter(t => !ehElementoDoMano(t))
+      .slice(0, 15)
+      .map(t => ({
+        id: t.id || null,
+        className: String(t.className || '').trim().slice(0, 80) || null,
+        qtdLinhas: t.querySelectorAll('tr').length,
+        colunas: Array.from(t.querySelectorAll('th'))
+          .slice(0, 20)
+          .map(th => String(th.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 50))
+          .filter(Boolean)
+      }));
+
     const telaDetectada = detectarTelaSisreg();
     const verificacaoBairro = telaDetectada === 'cadweb_confirmacao'
       ? aplicarSinalizacaoBairroCadweb()
@@ -378,7 +391,8 @@
         buttons: buttons.length,
         iframes
       },
-      estruturaCampos
+      estruturaCampos,
+      estruturaTabelas
     };
   }
 
@@ -2672,7 +2686,7 @@
       const hdrIco = document.createElement('span');
       definirConteudoEstaticoSvg(hdrIco, MANO_SVG.clipboard);
       const hdrName = document.createElement('span');
-      hdrName.textContent = 'Mano SISREG';
+      hdrName.textContent = 'RegulaAí SISREG';
       const hdrBadge = document.createElement('span');
       hdrBadge.className = 'mf-hdr-badge';
       hdrBadge.textContent = `v${MANO_EXT_VERSION}`;

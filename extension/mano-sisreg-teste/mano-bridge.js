@@ -1,7 +1,7 @@
 // Ponte segura entre a página /admin/mano e o Service Worker da extensão (v1.0.2).
 // Aceita mensagens exclusivamente da mesma origem e do próprio projeto FILA.
 (function () {
-  const EXT_VERSION = '1.6.3';
+  const EXT_VERSION = '1.7.0';
   const STORAGE_KEY = 'mano_payload_ativo';
   const PAYLOAD_TTL_MS = 30 * 60 * 1000;
   const MSG_REINSTALAR =
@@ -243,6 +243,32 @@
             requestId,
             ok: Boolean(resp && resp.ok),
             temDados: false,
+            serviceWorkerOff: Boolean(resp && resp.serviceWorkerOff),
+            error: resp && !resp.ok ? (resp.error || MSG_REINSTALAR) : null
+          });
+        });
+        return;
+      }
+
+      if (msg.type === 'REGULAAI_EXT_ENVIAR_AMB_CNS') {
+        void enviarParaBackgroundComRetry({ type: 'REGULAAI_BG_SET_AMB_CNS', payload: msg.payload }).then(resp => {
+          postarResultado({
+            requestId,
+            ok: Boolean(resp && resp.ok),
+            amb: resp ? resp.amb : null,
+            serviceWorkerOff: Boolean(resp && resp.serviceWorkerOff),
+            error: resp && !resp.ok ? (resp.error || MSG_REINSTALAR) : null
+          });
+        });
+        return;
+      }
+
+      if (msg.type === 'REGULAAI_EXT_LIMPAR_AMB_CNS') {
+        void enviarParaBackgroundComRetry({ type: 'REGULAAI_BG_CLEAR_AMB_CNS' }).then(resp => {
+          postarResultado({
+            requestId,
+            ok: Boolean(resp && resp.ok),
+            amb: null,
             serviceWorkerOff: Boolean(resp && resp.serviceWorkerOff),
             error: resp && !resp.ok ? (resp.error || MSG_REINSTALAR) : null
           });

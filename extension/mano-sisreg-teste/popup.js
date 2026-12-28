@@ -1,4 +1,4 @@
-// Popup do Mano SISREG III (v1.6.3)
+// Popup do RegulaAí · SISREG III (v1.7.0)
 // Lê o payload temporário em RAM (chrome.storage.session), detecta a tela atual
 // do SISREG III e preenche visivelmente apenas os campos da tela aberta.
 const SISREG_ORIGIN_PREFIX = 'https://sisregiii.saude.gov.br/';
@@ -286,8 +286,8 @@ async function inspecionarTabSisreg() {
     _tabIdAtual = tab.id;
     _telaPrincipal = escolherTelaPrincipal(frames);
     _ultimoDiagnostico = {
-      extensao: 'mano-sisreg',
-      versao: '1.6.3',
+      extensao: 'regulaai-sisreg',
+      versao: '1.7.0',
       coletadoEm: new Date().toISOString(),
       telaPrincipal: _telaPrincipal,
       totalFrames: frames.length,

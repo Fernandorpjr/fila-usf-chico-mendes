@@ -1,8 +1,9 @@
 // Service Worker da Extensão Mano SISREG III (v1.0.2)
 // Armazena o payload ativo SOMENTE em memória RAM (chrome.storage.session),
 // com expiração automática de 30 minutos e allowlist estrita de campos.
-const EXT_VERSION = '1.6.3';
+const EXT_VERSION = '1.7.0';
 const STORAGE_KEY = 'mano_payload_ativo';
+const AMB_STORAGE_KEY = 'regulaai_amb_cns_ativo';
 const PAYLOAD_TTL_MS = 30 * 60 * 1000;
 
 function habilitarAcessoSessao() {
@@ -128,8 +129,55 @@ async function limparPayloadSessao() {
   await store.remove(STORAGE_KEY);
 }
 
+function sanitizarConsultaAmb(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const cnsDig = String(raw.cns || raw.nu_cns || '').replace(/\D/g, '');
+  if (!/^\d{15}$/.test(cnsDig)) return null;
+  const now = Date.now();
+  const patientIdNum = Number(raw.patient_id);
+  const patient_id = Number.isInteger(patientIdNum) && patientIdNum > 0 ? patientIdNum : null;
+  return {
+    cns: cnsDig,
+    nome_ref: limparStr(raw.nome_ref || raw.nome_paciente, 80),
+    patient_id,
+    enviado_em: now,
+    expira_em: now + PAYLOAD_TTL_MS
+  };
+}
+
+async function lerConsultaAmbSessao() {
+  const store = getSessionStore();
+  if (!store) return null;
+  const res = await store.get(AMB_STORAGE_KEY);
+  const atual = res ? res[AMB_STORAGE_KEY] : null;
+  if (!atual) return null;
+  if (!atual.expira_em || Date.now() > Number(atual.expira_em)) {
+    await store.remove(AMB_STORAGE_KEY).catch(() => {});
+    return null;
+  }
+  return atual;
+}
+
+async function salvarConsultaAmbSessao(raw) {
+  const store = getSessionStore();
+  if (!store) throw new Error('Armazenamento em sessão indisponível no navegador.');
+  const amb = sanitizarConsultaAmb(raw);
+  if (!amb) {
+    throw new Error('Informe exatamente 15 dígitos numéricos do CNS para consultar AMB.');
+  }
+  await store.set({ [AMB_STORAGE_KEY]: amb });
+  return amb;
+}
+
+async function limparConsultaAmbSessao() {
+  const store = getSessionStore();
+  if (!store) return;
+  await store.remove(AMB_STORAGE_KEY);
+}
+
 globalThis.__manoSanitizarPayload = sanitizarPayloadMano;
 globalThis.__manoCriarResumoPayload = criarResumoPayload;
+globalThis.__regulaAiSanitizarAmb = sanitizarConsultaAmb;
 
 if (typeof chrome !== 'undefined' && chrome.runtime) {
   if (chrome.runtime.onInstalled) {
@@ -179,6 +227,27 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
       limparPayloadSessao()
         .then(() => sendResponse({ ok: true }))
         .catch(err => sendResponse({ ok: false, error: err?.message || 'Erro ao limpar memória.' }));
+      return true;
+    }
+
+    if (msg.type === 'REGULAAI_BG_SET_AMB_CNS') {
+      salvarConsultaAmbSessao(msg.payload)
+        .then(amb => sendResponse({ ok: true, amb }))
+        .catch(err => sendResponse({ ok: false, error: err?.message || 'CNS inválido para consulta AMB.' }));
+      return true;
+    }
+
+    if (msg.type === 'REGULAAI_BG_GET_AMB_CNS') {
+      lerConsultaAmbSessao()
+        .then(amb => sendResponse({ ok: true, amb }))
+        .catch(err => sendResponse({ ok: false, amb: null, error: err?.message || 'Erro ao ler CNS AMB.' }));
+      return true;
+    }
+
+    if (msg.type === 'REGULAAI_BG_CLEAR_AMB_CNS') {
+      limparConsultaAmbSessao()
+        .then(() => sendResponse({ ok: true }))
+        .catch(err => sendResponse({ ok: false, error: err?.message || 'Erro ao limpar CNS AMB.' }));
       return true;
     }
 

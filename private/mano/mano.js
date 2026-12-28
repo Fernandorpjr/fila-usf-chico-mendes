@@ -19,6 +19,8 @@
   let _ordenacao = 'recentes';
   let _anexoIndiceAtual = null;
   let _anexoQtdAtual = 0;
+  let _modoAtual = 'solicitar';
+  let _ambFiltroTexto = '';
   let _roleAtual = 'admin';
   let _autoSelecaoPendente = (() => {
     try {
@@ -941,6 +943,7 @@
         else fecharEditorLocal();
       }
       renderLista();
+      renderListaAmbCns();
       if (_autoSelecaoPendente) {
         const alvoId = _autoSelecaoPendente;
         _autoSelecaoPendente = null;
@@ -973,7 +976,165 @@
     };
   }
 
+  function definirAmbFeedback(msg, isErro = false) {
+    const f = el('amb-feedback');
+    if (!f) return;
+    f.className = isErro ? 'mano-feedback erro' : 'mano-feedback';
+    f.textContent = msg || '';
+  }
+
+  function atualizarValidacaoAmbCns() {
+    const inp = el('amb-cns-input');
+    const st = el('amb-cns-status');
+    const btnSend = el('btn-amb-enviar-ext');
+    const dig = String(inp?.value || '').replace(/\D/g, '');
+    const valido = /^\d{15}$/.test(dig);
+    if (st) {
+      if (valido) {
+        st.className = 'regulaai-amb-status ok';
+        st.textContent = `✔ CNS válido (${dig}) — pronto para copiar ou enviar à extensão.`;
+      } else if (dig.length === 11) {
+        st.className = 'regulaai-amb-status pending';
+        st.textContent = '⚠ 11 dígitos detectados (parece CPF). A pesquisa AMB do SISREG exige CNS de 15 dígitos.';
+      } else {
+        st.className = 'regulaai-amb-status pending';
+        st.textContent = `Informe exatamente 15 dígitos do CNS (${dig.length}/15).`;
+      }
+    }
+    if (btnSend) btnSend.disabled = !valido;
+    return { dig, valido };
+  }
+
+  function alternarModoRegulaAi(modo) {
+    _modoAtual = modo === 'amb' ? 'amb' : 'solicitar';
+    const isAmb = _modoAtual === 'amb';
+    const tabSol = el('tab-modo-solicitar');
+    const tabAmb = el('tab-modo-amb');
+    const viewSol = el('regulaai-solicitar-view');
+    const panelAmb = el('regulaai-amb-panel');
+    if (tabSol) {
+      tabSol.classList.toggle('active', !isAmb);
+      tabSol.setAttribute('aria-selected', String(!isAmb));
+    }
+    if (tabAmb) {
+      tabAmb.classList.toggle('active', isAmb);
+      tabAmb.setAttribute('aria-selected', String(isAmb));
+    }
+    if (viewSol) viewSol.hidden = isAmb;
+    if (panelAmb) panelAmb.hidden = !isAmb;
+    if (isAmb) {
+      atualizarValidacaoAmbCns();
+      renderListaAmbCns();
+    }
+  }
+
+  function renderListaAmbCns() {
+    const box = el('amb-lista-cns');
+    if (!box) return;
+    const termo = String(_ambFiltroTexto || '').trim().toLowerCase();
+    const termoDig = termo.replace(/\D/g, '');
+    const vistos = new Set();
+    const comCns = [];
+    for (const item of _atendimentos) {
+      const docs = extrairDocumentosItemMano(item);
+      const cns = String(docs.nu_cns || '').replace(/\D/g, '');
+      if (!/^\d{15}$/.test(cns) || vistos.has(cns)) continue;
+      const nome = String(item.fila_nome || item.paciente_nome_ocr || `Atendimento #${item.patient_id}`).trim();
+      if (termo && !nome.toLowerCase().includes(termo) && !(termoDig.length >= 3 && cns.includes(termoDig))) {
+        continue;
+      }
+      vistos.add(cns);
+      comCns.push({ patient_id: item.patient_id, nome, cns });
+    }
+    box.innerHTML = '';
+    if (comCns.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'muted';
+      empty.textContent = 'Nenhum atendimento recente com CNS de 15 dígitos encontrado.';
+      box.appendChild(empty);
+      return;
+    }
+    for (const it of comCns.slice(0, 30)) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'regulaai-amb-item';
+      const spNome = document.createElement('span');
+      spNome.className = 'regulaai-amb-item-nome';
+      spNome.textContent = it.nome;
+      const spCns = document.createElement('span');
+      spCns.className = 'regulaai-amb-item-cns';
+      spCns.textContent = `CNS: ${it.cns}`;
+      b.appendChild(spNome);
+      b.appendChild(spCns);
+      b.addEventListener('click', () => {
+        const inp = el('amb-cns-input');
+        if (inp) inp.value = it.cns;
+        atualizarValidacaoAmbCns();
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(it.cns).catch(() => {});
+        }
+        definirAmbFeedback(`CNS de ${it.nome} selecionado e copiado: ${it.cns}`);
+      });
+      box.appendChild(b);
+    }
+  }
+
   document.addEventListener('DOMContentLoaded', () => {
+    el('tab-modo-solicitar')?.addEventListener('click', () => alternarModoRegulaAi('solicitar'));
+    el('tab-modo-amb')?.addEventListener('click', () => alternarModoRegulaAi('amb'));
+    el('amb-cns-input')?.addEventListener('input', () => {
+      atualizarValidacaoAmbCns();
+      definirAmbFeedback('');
+    });
+    el('amb-busca-lista')?.addEventListener('input', ev => {
+      _ambFiltroTexto = String(ev.target?.value || '');
+      renderListaAmbCns();
+    });
+    el('btn-amb-copiar-cns')?.addEventListener('click', () => {
+      const { dig, valido } = atualizarValidacaoAmbCns();
+      if (!valido) {
+        definirAmbFeedback('Informe exatamente 15 dígitos do CNS antes de copiar.', true);
+        return;
+      }
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(dig).then(() => {
+          definirAmbFeedback(`📋 CNS copiado: ${dig}`);
+        }).catch(() => {
+          definirAmbFeedback(`CNS pronto: ${dig}`);
+        });
+      } else {
+        definirAmbFeedback(`CNS pronto: ${dig}`);
+      }
+    });
+    el('btn-amb-enviar-ext')?.addEventListener('click', async () => {
+      const { dig, valido } = atualizarValidacaoAmbCns();
+      if (!valido) {
+        definirAmbFeedback('A pesquisa AMB aceita somente CNS com 15 dígitos.', true);
+        return;
+      }
+      const resp = await enviarMensagemExtensao('REGULAAI_EXT_ENVIAR_AMB_CNS', {
+        cns: dig,
+        patient_id: _selecionado?.patient_id || null,
+        nome_ref: _selecionado?.fila_nome || _selecionado?.paciente_nome_ocr || ''
+      });
+      if (resp && resp.ok) {
+        atualizarSeloExtensao(true, resp.version || _extVersao || '1.7.0', true);
+        definirAmbFeedback(`✅ CNS ${dig} guardado na memória da extensão v${resp.version || _extVersao || '1.7.0'}.`);
+      } else {
+        definirAmbFeedback(resp?.error || '⚠️ Extensão não detectada. Atualize para a v1.7.0 em chrome://extensions.', true);
+      }
+    });
+    el('btn-abrir-amb-cns')?.addEventListener('click', () => {
+      const dig = String(el('f-nu_cns')?.value || '').replace(/\D/g, '');
+      const inp = el('amb-cns-input');
+      if (inp && dig) inp.value = dig;
+      alternarModoRegulaAi('amb');
+      if (/^\d{15}$/.test(dig)) {
+        definirAmbFeedback(`CNS carregado da ficha: ${dig}`);
+      } else {
+        definirAmbFeedback('Esta ficha ainda não tem CNS de 15 dígitos preenchido.', true);
+      }
+    });
     el('btn-atualizar-lista')?.addEventListener('click', carregarTudo);
     el('btn-fechar-pagina')?.addEventListener('click', () => {
       window.close();
@@ -1387,7 +1548,7 @@
         nu_cns: campos.nu_cns || campos.cpf || ''
       });
       if (respExt && respExt.ok) {
-        atualizarSeloExtensao(true, respExt.version || _extVersao || '1.6.3', true);
+        atualizarSeloExtensao(true, respExt.version || _extVersao || '1.7.0', true);
         const temDoc = Boolean(String(campos.nu_cns || '').replace(/\D/g, '') || String(campos.cpf || '').replace(/\D/g, ''));
         if (temDoc) {
           definirFeedback('✅ Dados enviados para a memória da Extensão! Vá na aba do SISREG III e use o painel flutuante.');

@@ -86,6 +86,45 @@
     </aside>
 
     <section class="mano-workspace">
+      <div id="regulaai-mode-tabs" class="regulaai-mode-tabs" role="tablist" aria-label="Modos do RegulaAí">
+        <button id="tab-modo-solicitar" type="button" class="regulaai-mode-tab active" role="tab" aria-selected="true">📝 Solicitar (7 dias)</button>
+        <button id="tab-modo-amb" type="button" class="regulaai-mode-tab" role="tab" aria-selected="false">🔎 Consultar AMB (CNS)</button>
+      </div>
+
+      <section id="regulaai-amb-panel" class="card regulaai-amb-panel" hidden>
+        <div class="card-head">
+          <div>
+            <h2>Consulta de Solicitação AMB · Somente CNS</h2>
+            <p class="muted" style="margin:3px 0 0;">Pesquise no SISREG III se o exame ou consulta já saiu (uso exclusivo com CNS de 15 dígitos).</p>
+          </div>
+          <a class="btn btn-sm btn-outline" href="https://sisregiii.saude.gov.br/" target="_blank" rel="noopener noreferrer">🌐 Abrir SISREG III</a>
+        </div>
+
+        <div class="regulaai-amb-box">
+          <label class="regulaai-amb-field">
+            <span>Cartão Nacional de Saúde (CNS — 15 dígitos)</span>
+            <div class="regulaai-amb-input-row">
+              <input id="amb-cns-input" type="text" inputmode="numeric" maxlength="20" placeholder="Digite ou cole o CNS de 15 dígitos" autocomplete="off" />
+              <button id="btn-amb-copiar-cns" class="btn btn-outline" type="button">📋 Copiar CNS</button>
+              <button id="btn-amb-enviar-ext" class="btn btn-sisreg" type="button" disabled>🚀 Enviar CNS p/ Extensão</button>
+            </div>
+          </label>
+          <div id="amb-cns-status" class="regulaai-amb-status pending">Informe exatamente 15 dígitos do CNS (CPF não é aceito nesta pesquisa).</div>
+          <div id="amb-feedback" class="mano-feedback" aria-live="polite"></div>
+        </div>
+
+        <div class="regulaai-amb-note">
+          <strong>Próximo passo (Fase 2B):</strong> para ativar o preenchimento automático e o resumo colorido direto na tela de resultado AMB do SISREG, abra a tela de <em>Solicitação AMB</em> com a extensão <strong>v1.7.0</strong>, clique em <strong>Diagnóstico</strong> (na tela de filtro e na de resultado) e envie o JSON estrutural — nenhum dado real de paciente é lido.
+        </div>
+
+        <div class="regulaai-amb-list-head">
+          <h3>Atendimentos recentes com CNS (1 clique)</h3>
+          <input id="amb-busca-lista" class="mano-busca-input" type="search" placeholder="Filtrar por nome ou CNS..." autocomplete="off" />
+        </div>
+        <div id="amb-lista-cns" class="regulaai-amb-lista"></div>
+      </section>
+
+      <div id="regulaai-solicitar-view">
       <div id="mano-empty" class="card mano-empty regulaai-empty">
         <div class="mano-empty-icon" aria-hidden="true">
           <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
@@ -195,7 +234,10 @@
                 <label>
                   <span class="regulaai-input-lbl-row">
                     <span>Cartão SUS (CNS · 15 dígitos)</span>
-                    <button id="btn-copiar-cns" class="regulaai-mini-copy" type="button" title="Copiar CNS">Copiar</button>
+                    <span style="display:inline-flex;gap:4px;">
+                      <button id="btn-abrir-amb-cns" class="regulaai-mini-copy regulaai-mini-amb" type="button" title="Usar este CNS na aba Consultar AMB">🔎 AMB</button>
+                      <button id="btn-copiar-cns" class="regulaai-mini-copy" type="button" title="Copiar CNS">Copiar</button>
+                    </span>
                   </span>
                   <input id="f-nu_cns" name="nu_cns" type="text" maxlength="20" placeholder="15 dígitos (obrigatório p/ AMB)" />
                 </label>
@@ -373,6 +415,7 @@
             </div>
           </form>
         </div>
+      </div>
       </div>
     </section>
   </main>
