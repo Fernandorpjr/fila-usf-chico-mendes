@@ -1,11 +1,11 @@
-// Content script do RegulaAí · SISREG III (v1.7.5)
+// Content script do RegulaAí · SISREG III (v1.7.6)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores no diagnóstico.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.7.5';
+  const MANO_EXT_VERSION = '1.7.6';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -264,6 +264,72 @@
       status: classif.status,
       bairroPermitido: classif.bairroPermitido
     };
+  }
+
+  function extrairCns15DeTexto(raw) {
+    const txt = String(raw || '');
+    const mFmt = txt.match(/\b([12789]\d{2}[\s.\-]?\d{4}[\s.\-]?\d{4}[\s.\-]?\d{4})\b/);
+    if (mFmt) {
+      const dig = mFmt[1].replace(/\D/g, '');
+      if (/^\d{15}$/.test(dig)) return dig;
+    }
+    const mPuro = txt.match(/\b(\d{15})\b/);
+    if (mPuro) return mPuro[1];
+    return '';
+  }
+
+  function extrairCnsDaTelaCadwebConfirmacao() {
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
+      return '';
+    }
+    // 1) Inputs cujo name/id contém cns
+    const inputs = Array.from(document.querySelectorAll('input') || []).filter(el => !ehElementoDoMano(el));
+    for (const inp of inputs) {
+      const chave = `${inp.getAttribute?.('name') || ''} ${inp.id || ''}`;
+      if (/cns/i.test(chave)) {
+        const dig = String(inp.value || '').replace(/\D/g, '');
+        if (/^\d{15}$/.test(dig)) return dig;
+      }
+    }
+
+    // 2) Rótulos em tabela/lista (CNS, Cartão Nacional, Cartão SUS)
+    const elsRotulo = Array.from(document.querySelectorAll('td, th, dt, label, b, strong') || [])
+      .filter(el => !ehElementoDoMano(el));
+    for (const el of elsRotulo) {
+      const txtBruto = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!txtBruto || txtBruto.length > 100) continue;
+      const n = normTexto(txtBruto);
+      if (!/\b(cns|cartao nacional|cartao sus|num\.?\s*cns)\b/.test(n)) continue;
+
+      const cnsMesmo = extrairCns15DeTexto(txtBruto);
+      if (cnsMesmo) return cnsMesmo;
+
+      const prox = el.nextElementSibling;
+      if (prox && !ehElementoDoMano(prox)) {
+        const cnsProx = extrairCns15DeTexto(prox.textContent || '');
+        if (cnsProx) return cnsProx;
+      }
+
+      if (el.tagName === 'TD' || el.tagName === 'TH') {
+        const tr = typeof el.closest === 'function' ? el.closest('tr') : null;
+        const proxTr = tr ? tr.nextElementSibling : null;
+        const idx = typeof el.cellIndex === 'number' ? el.cellIndex : -1;
+        if (proxTr && idx >= 0 && proxTr.cells && proxTr.cells[idx] && !ehElementoDoMano(proxTr.cells[idx])) {
+          const cnsAbaixo = extrairCns15DeTexto(proxTr.cells[idx].textContent || '');
+          if (cnsAbaixo) return cnsAbaixo;
+        }
+      }
+    }
+
+    // 3) Fallback no corpo da página (ignorando elementos do painel RegulaAí)
+    const blocos = document.body && document.body.children
+      ? Array.from(document.body.children).filter(el => !ehElementoDoMano(el))
+      : [];
+    for (const bloco of blocos) {
+      const cnsBloco = extrairCns15DeTexto(bloco.textContent || '');
+      if (cnsBloco && /^[12789]/.test(cnsBloco)) return cnsBloco;
+    }
+    return '';
   }
 
   function detectarTelaSisreg() {
@@ -2452,7 +2518,8 @@
   }
 
   const REGEX_AMB_NEGADO = /\b(neg|negad\w*|indeferid\w*|recusad\w*|rejeitad\w*)\b/;
-  const REGEX_AMB_DEVOLVIDO = /\b(can|neg|devolvid\w*|negad\w*|cancelad\w*|indeferid\w*|recusad\w*|rejeitad\w*|estornad\w*)\b/;
+  const REGEX_AMB_DEVOLVIDA_SIGLA = /\b(dev|devolvid\w*|devoluc\w*)\b/;
+  const REGEX_AMB_DEVOLVIDO = /\b(can|neg|dev|devolvid\w*|devoluc\w*|negad\w*|cancelad\w*|indeferid\w*|recusad\w*|rejeitad\w*|estornad\w*)\b/;
   const REGEX_AMB_AGENDADO = /\b(agendad|autorizad|confirmad|executad|marcad|realizad)\w*/;
   const REGEX_AMB_PENDENTE = /\b(pendent|aguard|fila|analis|solicitad|reavali)\w*|\bem regulacao\b/;
   const REGEX_AMB_DATA_HORA = /\b(\d{2}\/\d{2}\/\d{4})(?:\s+(\d{2}:\d{2}))?\b/;
@@ -2524,6 +2591,21 @@
       aplicarEstiloImpAmb(td, 'backgroundColor', 'background-color', '#fee2e2');
       aplicarEstiloImpAmb(td, 'color', 'color', '#991b1b');
     }
+  }
+
+  function destacarLinhaDevolvidaLaranjaAmb(tr, celulasEls, celulas) {
+    aplicarEstiloImpAmb(tr, 'borderLeft', 'border-left', '4px solid #ea580c');
+    aplicarEstiloImpAmb(tr, 'backgroundColor', 'background-color', '#ffedd5');
+    (celulasEls || []).forEach((td, idx) => {
+      aplicarEstiloImpAmb(td, 'backgroundColor', 'background-color', '#ffedd5');
+      aplicarEstiloImpAmb(td, 'color', 'color', '#9a3412');
+      const txtCel = celulas && celulas[idx] ? normTexto(celulas[idx]) : '';
+      if (txtCel && REGEX_AMB_DEVOLVIDA_SIGLA.test(txtCel)) {
+        aplicarEstiloImpAmb(td, 'backgroundColor', 'background-color', '#fed7aa');
+        aplicarEstiloImpAmb(td, 'color', 'color', '#7c2d12');
+        aplicarEstiloImpAmb(td, 'fontWeight', 'font-weight', '800');
+      }
+    });
   }
 
   function destacarLinhaFuturaTodoVerdeAmb(tr, celulasEls, datasNaoVencidas) {
@@ -2765,12 +2847,14 @@
         vistos.add(chaveItem);
 
         const ehNegado = REGEX_AMB_NEGADO.test(textoNorm);
+        const ehDevolvidaLaranja = !ehNegado && REGEX_AMB_DEVOLVIDA_SIGLA.test(textoNorm);
         contadores[categoria] = (contadores[categoria] || 0) + 1;
         itens.push({
           codigo,
           dataHora,
           dataNaoVencida,
           negado: ehNegado,
+          devolvidaLaranja: ehDevolvidaLaranja,
           situacao,
           categoria,
           procedimento: procedimento || 'Solicitação ambulatorial',
@@ -2778,6 +2862,8 @@
         });
         if (ehNegado) {
           destacarLinhaNegadaEscuraAmb(tr, celulasEls);
+        } else if (ehDevolvidaLaranja) {
+          destacarLinhaDevolvidaLaranjaAmb(tr, celulasEls, celulas);
         } else if (categoria === 'devolvido') {
           destacarLinhaCanceladaAmb(tr, celulasEls);
           let marcouCelStatus = false;
@@ -2862,6 +2948,7 @@
     #mano-float-bairro-status[hidden], #mano-float-exames[hidden],
     #mano-float-btn-preencher[hidden], #mano-float-btn-limpar[hidden],
     #mano-float-btn-voltar[hidden], #mano-float-btn-avancar[hidden],
+    #mano-float-btn-amb-etapa2[hidden],
     #mano-float-nav-row[hidden], #mano-float-amb-resumo[hidden],
     #mano-float-trava-final[hidden], #mano-float-feedback[hidden],
     .mf-stepper-dots[hidden] {
@@ -3117,6 +3204,24 @@
     .mf-amb-item.cat-agendado { border-left-color: #16a34a !important; }
     .mf-amb-item.cat-pendente { border-left-color: #d97706 !important; }
     .mf-amb-item.cat-devolvido { border-left-color: #dc2626 !important; }
+    .mf-btn-amb {
+      width: 100% !important;
+      background: #0f4c81 !important;
+      color: #ffffff !important;
+      border-color: #0b3d6b !important;
+    }
+    .mf-amb-item.is-devolvida-laranja {
+      background: #ffedd5 !important;
+      border-color: #fb923c !important;
+      border-left: 4px solid #ea580c !important;
+    }
+    .mf-amb-item.is-devolvida-laranja .mf-amb-item-proc {
+      color: #9a3412 !important;
+    }
+    .mf-amb-pill.is-devolvida-laranja {
+      background: #fed7aa !important;
+      color: #7c2d12 !important;
+    }
     .mf-amb-item.is-negado {
       background: #7f1d1d !important;
       border-color: #450a0a !important;
@@ -3327,7 +3432,9 @@
       for (const item of filtrados) {
         const card = document.createElement('div');
         const catCardVisual = (item.categoria === 'outro' && item.dataNaoVencida) ? 'agendado' : item.categoria;
-        const extraCardCls = item.negado ? ' is-negado' : (item.dataNaoVencida ? ' is-futuro' : '');
+        const extraCardCls = item.negado
+          ? ' is-negado'
+          : (item.devolvidaLaranja ? ' is-devolvida-laranja' : (item.dataNaoVencida ? ' is-futuro' : ''));
         card.className = `mf-amb-item cat-${catCardVisual}${extraCardCls}`;
         const procEl = document.createElement('div');
         procEl.className = 'mf-amb-item-proc';
@@ -3336,7 +3443,8 @@
         metaEl.className = 'mf-amb-item-meta';
 
         const pill = document.createElement('span');
-        pill.className = `mf-amb-pill cat-${item.categoria}${item.negado ? ' is-negado' : ''}`;
+        const extraPillCls = item.negado ? ' is-negado' : (item.devolvidaLaranja ? ' is-devolvida-laranja' : '');
+        pill.className = `mf-amb-pill cat-${item.categoria}${extraPillCls}`;
         pill.textContent = item.situacao || rotuloCategoriaAmb(item.categoria);
         metaEl.appendChild(pill);
 
@@ -3593,16 +3701,57 @@
       rodapeEl.appendChild(rodapeIco);
       rodapeEl.appendChild(rodapeTxt);
 
+      const btnAmbEtapa2 = document.createElement('button');
+      btnAmbEtapa2.id = 'mano-float-btn-amb-etapa2';
+      btnAmbEtapa2.type = 'button';
+      btnAmbEtapa2.className = 'mf-btn mf-btn-amb';
+      btnAmbEtapa2.hidden = true;
+      const btnAmbEtapa2Lbl = document.createElement('span');
+      btnAmbEtapa2Lbl.id = 'mano-float-amb-etapa2-lbl';
+      btnAmbEtapa2Lbl.textContent = '🔎 Pesquisar AMB';
+      btnAmbEtapa2.appendChild(btnAmbEtapa2Lbl);
+
       corpo.appendChild(stepperEl);
       corpo.appendChild(resumoEl);
       corpo.appendChild(bairroStatusEl);
       corpo.appendChild(examesEl);
       corpo.appendChild(acoesRow);
+      corpo.appendChild(btnAmbEtapa2);
       corpo.appendChild(navRow);
       corpo.appendChild(ambResumoEl);
       corpo.appendChild(travaFinalEl);
       corpo.appendChild(feedbackEl);
       corpo.appendChild(rodapeEl);
+
+      if (typeof btnAmbEtapa2.addEventListener === 'function') {
+        btnAmbEtapa2.addEventListener('click', () => {
+          const cns15 = extrairCnsDaTelaCadwebConfirmacao() || extrairCnsConsultaAmb(st.payload);
+          feedbackEl.hidden = false;
+          if (!cns15) {
+            if (feedbackEl.style) feedbackEl.style.color = '#b91c1c';
+            feedbackEl.textContent = 'CNS de 15 dígitos não localizado nesta tela.';
+            return;
+          }
+          if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {
+            chrome.runtime.sendMessage({
+              type: 'REGULAAI_BG_ABRIR_AMB_SISREG',
+              payload: {
+                cns: cns15,
+                nome_ref: (st.payload && st.payload.nome_paciente) || '',
+                patient_id: (st.payload && st.payload.patient_id) || null,
+                auto_pesquisar: true,
+                forcar_nova_aba: true
+              }
+            }, () => {});
+            if (feedbackEl.style) feedbackEl.style.color = '#065f46';
+            feedbackEl.textContent = `🔎 Abrindo Pesquisa AMB com CNS ${cns15} em nova aba...`;
+          } else if (typeof window.open === 'function') {
+            window.open('https://sisregiii.saude.gov.br/cgi-bin/gerenciador_solicitacao', '_blank', 'noopener,noreferrer');
+            if (feedbackEl.style) feedbackEl.style.color = '#065f46';
+            feedbackEl.textContent = `🔎 Pesquisa AMB aberta (CNS ${cns15}).`;
+          }
+        });
+      }
 
       box.appendChild(hdr);
       box.appendChild(corpo);
@@ -3914,6 +4063,28 @@
       }
     }
 
+    const btnAmbEtapa2Node = typeof document.getElementById === 'function'
+      ? document.getElementById('mano-float-btn-amb-etapa2')
+      : null;
+    const btnAmbEtapa2LblNode = typeof document.getElementById === 'function'
+      ? document.getElementById('mano-float-amb-etapa2-lbl')
+      : null;
+    if (btnAmbEtapa2Node) {
+      if (telaAtual === 'cadweb_confirmacao') {
+        const cnsEtapa2 = extrairCnsDaTelaCadwebConfirmacao() || extrairCnsConsultaAmb(st.payload);
+        st.cnsEtapa2 = cnsEtapa2;
+        btnAmbEtapa2Node.hidden = false;
+        btnAmbEtapa2Node.disabled = !cnsEtapa2;
+        if (btnAmbEtapa2LblNode) {
+          btnAmbEtapa2LblNode.textContent = cnsEtapa2
+            ? `🔎 Pesquisar AMB (${cnsEtapa2})`
+            : '🔎 Pesquisar AMB (CNS não localizado)';
+        }
+      } else {
+        btnAmbEtapa2Node.hidden = true;
+      }
+    }
+
     if (btnClrNode) {
       btnClrNode.hidden = ehConsultaAmb ? !Boolean(st.ambPayload || cnsAmbAtivo) : !p;
     }
@@ -4103,6 +4274,7 @@
   window.__manoVoltarFaseSisreg = voltarFaseSisreg;
   window.__regulaAiExtrairResultadosAmb = extrairResultadosConsultaAmb;
   window.__regulaAiExecutarBuscaAmb = executarBuscaAmbAutomatica;
+  window.__regulaAiExtrairCnsCadweb = extrairCnsDaTelaCadwebConfirmacao;
 
   try {
     if (detectarTelaSisreg() === 'cadweb_confirmacao') {

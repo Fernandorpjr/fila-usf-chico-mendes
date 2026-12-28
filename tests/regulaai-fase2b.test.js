@@ -665,3 +665,183 @@ test('RegulaAí v1.7.4: auto-pesquisa AMB executa 1 unica vez (sem loop), consom
   assert.equal(bgState.session.regulaai_amb_cns_ativo.auto_pesquisar_pendente, false);
   assert.equal(bgState.session.regulaai_amb_cns_ativo.cns, '700000000000777');
 });
+
+test('RegulaAí v1.7.6: DEV/DEVOLVIDO em laranja (sem falso positivo em DEVIDO/DEVER) e botao Pesquisar AMB na Etapa 2', async () => {
+  // 1) DEV/DEVOLVIDO em laranja na Consulta AMB
+  const ctx = criarContextoSisregAmb({ cnsInicial: '700000000000001', comResultados: false });
+  const tblRes = criarElementoMock('table', { className: 'table_listagem' });
+  const mkRow = (cels, cls = '') => {
+    const tr = criarElementoMock('tr', { className: cls });
+    const tds = cels.map(txt => {
+      const td = criarElementoMock('td', { textContent: txt });
+      tr.appendChild(td);
+      return td;
+    });
+    tblRes.appendChild(tr);
+    return { tr, tds };
+  };
+  mkRow(['Solicitação', 'Paciente', 'Procedimento', 'Dt. Agend.', 'Situação'], 'cabecalho');
+  const rowDev = mkRow(['222222201', 'PAC T', 'CONSULTA NEUROLOGIA', '15/01/2027', 'DEV']);
+  const rowDevolvido = mkRow(['222222202', 'PAC T', 'USG TIREOIDE', '18/01/2027', 'DEVOLVIDO']);
+  const rowDevNeg = mkRow(['222222203', 'PAC T', 'RM CRANIO', '20/01/2027', 'DEV/NEG']);
+  const rowDevido = mkRow(['222222204', 'PAC T', 'EXAME DEVIDO DEVER ROTINA', '22/01/2027', 'AGENDADO']);
+  ctx.document.body.appendChild(tblRes);
+
+  const res = ctx.window.__regulaAiExtrairResultadosAmb(new Date(2026, 11, 28));
+  assert.equal(res.total, 4);
+
+  // DEV -> laranja, data futura NÃO fica verde
+  assert.equal(res.itens[0].devolvidaLaranja, true);
+  assert.equal(res.itens[0].negado, false);
+  assert.equal(rowDev.tr.style.borderLeft, '4px solid #ea580c');
+  assert.equal(rowDev.tr.style.backgroundColor, '#ffedd5');
+  assert.equal(rowDev.tds[4].style.backgroundColor, '#fed7aa');
+  assert.equal(rowDev.tds[4].style.color, '#7c2d12');
+
+  // DEVOLVIDO -> laranja
+  assert.equal(res.itens[1].devolvidaLaranja, true);
+  assert.equal(rowDevolvido.tr.style.borderLeft, '4px solid #ea580c');
+
+  // DEV/NEG -> prioridade máxima: BEM VERMELHO ESCURO
+  assert.equal(res.itens[2].negado, true);
+  assert.equal(res.itens[2].devolvidaLaranja, false);
+  assert.equal(rowDevNeg.tr.style.borderLeft, '5px solid #7f1d1d');
+  assert.equal(rowDevNeg.tr.style.backgroundColor, '#991b1b');
+
+  // DEVIDO / DEVER -> sem falso positivo de DEV (fica todo verde!)
+  assert.equal(res.itens[3].devolvidaLaranja, false);
+  assert.equal(res.itens[3].negado, false);
+  assert.equal(rowDevido.tr.style.borderLeft, '4px solid #16a34a');
+  assert.equal(rowDevido.tds[0].style.backgroundColor, '#dcfce7');
+
+  // Painel flutuante aplica .is-devolvida-laranja
+  ctx.window.__manoMontarPainelFlutuante(null, { cns: '700000000000001' });
+  const ambResumo = ctx.document.getElementById('mano-float-amb-resumo');
+  const contarClasse = (node, cls) => {
+    let n = String(node.className || '').split(/\s+/).includes(cls) ? 1 : 0;
+    for (const ch of node.children || []) n += contarClasse(ch, cls);
+    return n;
+  };
+  assert.ok(contarClasse(ambResumo, 'is-devolvida-laranja') >= 2);
+
+  // 2) Etapa 2/5 (cadweb_confirmacao): extrai CNS formatado e botão Pesquisar AMB abre nova aba
+  const head2 = criarElementoMock('head');
+  const body2 = criarElementoMock('body');
+  const tblCad = criarElementoMock('table');
+  const trCns = criarElementoMock('tr');
+  const tdLbl = criarElementoMock('td', { textContent: 'CNS:' });
+  const tdVal = criarElementoMock('td', { textContent: '700 0000 0000 0001' });
+  tdLbl.nextElementSibling = tdVal;
+  trCns.appendChild(tdLbl);
+  trCns.appendChild(tdVal);
+  tblCad.appendChild(trCns);
+  const btnCont = criarElementoMock('input', { name: 'btn_continuar', type: 'button', value: 'Continuar' });
+  body2.appendChild(tblCad);
+  body2.appendChild(btnCont);
+  const root2 = criarElementoMock('html');
+  root2.appendChild(head2);
+  root2.appendChild(body2);
+  const msgsEnviadas = [];
+  const doc2 = {
+    head: head2,
+    body: body2,
+    createElement: tag => criarElementoMock(tag),
+    getElementById(id) {
+      const find = node => {
+        for (const ch of node.children) {
+          if (ch.id === id) return ch;
+          const s = find(ch);
+          if (s) return s;
+        }
+        return null;
+      };
+      return find(root2);
+    },
+    querySelector: sel => root2.querySelector(sel),
+    querySelectorAll: sel => root2.querySelectorAll(sel),
+    addEventListener() {}
+  };
+  const win2 = {
+    location: { host: 'sisregiii.saude.gov.br', pathname: '/cgi-bin/cadweb50' },
+    name: 'f_principal',
+    addEventListener() {}
+  };
+  win2.top = win2;
+  const sb2 = {
+    window: win2, document: doc2,
+    Date, Math, Number, String, Boolean, Array, Object, Set, RegExp, Promise,
+    Event: function Event(t) { this.type = t; },
+    console,
+    chrome: {
+      runtime: {
+        lastError: null,
+        sendMessage: (msg, cb) => {
+          msgsEnviadas.push(msg);
+          if (cb) cb({ ok: true });
+        }
+      }
+    }
+  };
+  sb2.globalThis = sb2;
+  vm.createContext(sb2);
+  vm.runInContext(CONTENT_JS, sb2);
+
+  assert.equal(win2.__manoDetectarTelaSisreg(), 'cadweb_confirmacao');
+  assert.equal(win2.__regulaAiExtrairCnsCadweb(), '700000000000001');
+  win2.__manoMontarPainelFlutuante(null, null);
+  const btnAmb2 = doc2.getElementById('mano-float-btn-amb-etapa2');
+  assert.ok(btnAmb2);
+  assert.equal(btnAmb2.hidden, false);
+  assert.equal(btnAmb2.disabled, false);
+  const lblAmb2 = doc2.getElementById('mano-float-amb-etapa2-lbl');
+  assert.equal(lblAmb2.textContent.includes('700000000000001'), true);
+
+  // Simular clique no botão Pesquisar AMB da Etapa 2
+  (btnAmb2._events.click || []).forEach(fn => fn());
+  const msgAmb2 = msgsEnviadas.find(m => m && m.type === 'REGULAAI_BG_ABRIR_AMB_SISREG');
+  assert.ok(msgAmb2);
+  assert.equal(msgAmb2.payload.cns, '700000000000001');
+  assert.equal(msgAmb2.payload.auto_pesquisar, true);
+  assert.equal(msgAmb2.payload.forcar_nova_aba, true);
+
+  // 3) background.js respeita forcar_nova_aba mesmo com aba SISREG ja aberta
+  const bgCode = fs.readFileSync(path.join(EXT_DIR, 'background.js'), 'utf8');
+  const createdTabs = [];
+  const bgState = { session: {}, listener: null };
+  const sbBg = {
+    Date, Math, Number, String, Boolean, Array, Object, Set, RegExp, Promise, console, setTimeout,
+    chrome: {
+      storage: {
+        session: {
+          setAccessLevel: async () => {},
+          get: async k => ({ [k]: bgState.session[k] }),
+          set: async obj => Object.assign(bgState.session, obj),
+          remove: async k => { delete bgState.session[k]; }
+        }
+      },
+      tabs: {
+        query: async () => [{ id: 12, windowId: 1 }],
+        update: async () => {},
+        create: async opts => { createdTabs.push(opts); return { id: 45 }; }
+      },
+      windows: { update: async () => {} },
+      scripting: { executeScript: async () => [{ result: null }] },
+      runtime: {
+        onInstalled: { addListener() {} },
+        onStartup: { addListener() {} },
+        onMessage: { addListener: fn => { bgState.listener = fn; } }
+      }
+    }
+  };
+  sbBg.globalThis = sbBg;
+  vm.createContext(sbBg);
+  vm.runInContext(bgCode, sbBg);
+  const resBg = await new Promise(resolve => bgState.listener({
+    type: 'REGULAAI_BG_ABRIR_AMB_SISREG',
+    payload: { cns: '700000000000001', auto_pesquisar: true, forcar_nova_aba: true }
+  }, {}, resolve));
+  assert.equal(resBg.ok, true);
+  assert.equal(resBg.modo, 'nova_aba');
+  assert.equal(createdTabs.length, 1);
+  assert.equal(createdTabs[0].url, 'https://sisregiii.saude.gov.br/cgi-bin/gerenciador_solicitacao');
+});

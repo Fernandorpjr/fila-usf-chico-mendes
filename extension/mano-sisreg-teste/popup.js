@@ -1,4 +1,4 @@
-// Popup do RegulaAí · SISREG III (v1.7.5)
+// Popup do RegulaAí · SISREG III (v1.7.6)
 // Lê o payload temporário em RAM (chrome.storage.session), detecta a tela atual
 // do SISREG III e preenche visivelmente apenas os campos da tela aberta.
 const SISREG_ORIGIN_PREFIX = 'https://sisregiii.saude.gov.br/';
@@ -359,7 +359,7 @@ async function inspecionarTabSisreg() {
     _telaPrincipal = escolherTelaPrincipal(frames);
     _ultimoDiagnostico = {
       extensao: 'regulaai-sisreg',
-      versao: '1.7.5',
+      versao: '1.7.6',
       coletadoEm: new Date().toISOString(),
       telaPrincipal: _telaPrincipal,
       totalFrames: frames.length,

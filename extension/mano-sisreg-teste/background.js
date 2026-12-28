@@ -1,7 +1,7 @@
 // Service Worker da Extensão Mano SISREG III (v1.0.2)
 // Armazena o payload ativo SOMENTE em memória RAM (chrome.storage.session),
 // com expiração automática de 30 minutos e allowlist estrita de campos.
-const EXT_VERSION = '1.7.5';
+const EXT_VERSION = '1.7.6';
 const STORAGE_KEY = 'mano_payload_ativo';
 const AMB_STORAGE_KEY = 'regulaai_amb_cns_ativo';
 const SISREG_AMB_URL = 'https://sisregiii.saude.gov.br/cgi-bin/gerenciador_solicitacao';
@@ -220,7 +220,8 @@ async function injetarEDispararAmbNaAba(tabId, amb) {
   }
 }
 
-async function abrirOuFocarSisregAmb(amb) {
+async function abrirOuFocarSisregAmb(amb, opcoes = {}) {
+  const forcarNovaAba = Boolean(opcoes && opcoes.forcarNovaAba);
   const hasTabs = typeof chrome !== 'undefined' && chrome.tabs &&
     typeof chrome.tabs.query === 'function' &&
     typeof chrome.tabs.create === 'function';
@@ -229,10 +230,12 @@ async function abrirOuFocarSisregAmb(amb) {
   }
 
   let abas = [];
-  try {
-    abas = await chrome.tabs.query({ url: 'https://sisregiii.saude.gov.br/*' });
-  } catch {
-    abas = [];
+  if (!forcarNovaAba) {
+    try {
+      abas = await chrome.tabs.query({ url: 'https://sisregiii.saude.gov.br/*' });
+    } catch {
+      abas = [];
+    }
   }
 
   const agendarFallbackAutoPesquisa = (tabId, ambRef) => {
@@ -253,7 +256,9 @@ async function abrirOuFocarSisregAmb(amb) {
     }, 1400);
   };
 
-  const tabExistente = Array.isArray(abas) ? abas.find(t => t && typeof t.id === 'number') : null;
+  const tabExistente = !forcarNovaAba && Array.isArray(abas)
+    ? abas.find(t => t && typeof t.id === 'number')
+    : null;
   if (tabExistente) {
     try {
       if (typeof chrome.tabs.update === 'function') {
@@ -402,9 +407,10 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
     }
 
     if (msg.type === 'REGULAAI_BG_ABRIR_AMB_SISREG') {
+      const forcarNovaAba = Boolean(msg.payload && msg.payload.forcar_nova_aba);
       salvarConsultaAmbSessao(msg.payload)
         .then(async amb => {
-          const nav = await abrirOuFocarSisregAmb(amb);
+          const nav = await abrirOuFocarSisregAmb(amb, { forcarNovaAba });
           sendResponse({
             ok: true,
             version: EXT_VERSION,
