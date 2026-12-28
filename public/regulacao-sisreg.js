@@ -2005,8 +2005,8 @@
           }
           return false;
         };
-        const avisoVer = (msg.version && versaoMenor(msg.version, '1.7.3'))
-          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.7.3)`
+        const avisoVer = (msg.version && versaoMenor(msg.version, '1.7.4'))
+          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.7.4)`
           : '';
         if (typeof showToast === 'function') showToast(`🚀 Enviado para Extensão SISREG (${resumoEnviado})${avisoVer}!`);
       } else if (typeof showToast === 'function') {
@@ -2078,20 +2078,29 @@
         if (!msg.aberto) {
           try { window.open(urlAmb, '_blank', 'noopener,noreferrer'); } catch (_) {}
         }
-        const avisoVer = (msg.version && versaoMenor(msg.version, '1.7.3'))
-          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.7.3)`
+        const avisoVer = (msg.version && versaoMenor(msg.version, '1.7.4'))
+          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.7.4)`
           : '';
         if (typeof showToast === 'function') {
           if (msg.modo === 'login_pendente') {
             showToast(`🔐 Faça login no SISREG III — o CNS ${cns15} já está pronto na memória${avisoVer}.`);
           } else {
-            showToast(`🔎 SISREG AMB aberto com CNS ${cns15}${avisoVer}!`);
+            showToast(`🔎 SISREG AMB pesquisando CNS ${cns15}${avisoVer}!`);
           }
         }
       } else {
+        window.postMessage(
+          {
+            source: 'MANO_PAGE',
+            type: 'REGULAAI_EXT_ENVIAR_AMB_CNS',
+            requestId: `${requestId}_fb`,
+            payload: { cns: cns15, nome_ref: payload.nome_paciente || '', patient_id: payload.patient_id || null }
+          },
+          window.location.origin
+        );
         abrirFallbackNovaAba();
         if (typeof showToast === 'function') {
-          showToast(msg.error || `⚠️ CNS ${cns15} copiado. Atualize a extensão para v1.7.3 para preenchimento automático.`, true);
+          showToast(msg.error || `⚠️ CNS ${cns15} copiado. Atualize a extensão para v1.7.4 e dê F5 nesta página.`, true);
         }
       }
     };
@@ -2099,9 +2108,18 @@
     const timer = setTimeout(() => {
       if (finalizado) return;
       window.removeEventListener('message', onResp);
+      window.postMessage(
+        {
+          source: 'MANO_PAGE',
+          type: 'REGULAAI_EXT_ENVIAR_AMB_CNS',
+          requestId: `${requestId}_fb`,
+          payload: { cns: cns15, nome_ref: payload.nome_paciente || '', patient_id: payload.patient_id || null }
+        },
+        window.location.origin
+      );
       abrirFallbackNovaAba();
       if (typeof showToast === 'function') {
-        showToast(`🔎 SISREG AMB aberto (CNS ${cns15} copiado). Atualize a extensão para v1.7.3 para preencher automático.`);
+        showToast(`🔎 SISREG AMB aberto (CNS ${cns15} copiado). Atualize a extensão para v1.7.4 e dê F5 nesta página.`);
       }
     }, 2000);
 
@@ -2114,7 +2132,8 @@
         payload: {
           cns: cns15,
           nome_ref: payload.nome_paciente || '',
-          patient_id: payload.patient_id || null
+          patient_id: payload.patient_id || null,
+          auto_pesquisar: true
         }
       },
       window.location.origin

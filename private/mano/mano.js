@@ -1120,10 +1120,10 @@
         nome_ref: _selecionado?.fila_nome || _selecionado?.paciente_nome_ocr || ''
       });
       if (resp && resp.ok) {
-        atualizarSeloExtensao(true, resp.version || _extVersao || '1.7.3', true);
-        definirAmbFeedback(`✅ CNS ${dig} guardado na memória da extensão v${resp.version || _extVersao || '1.7.3'}.`);
+        atualizarSeloExtensao(true, resp.version || _extVersao || '1.7.4', true);
+        definirAmbFeedback(`✅ CNS ${dig} guardado na memória da extensão v${resp.version || _extVersao || '1.7.4'}.`);
       } else {
-        definirAmbFeedback(resp?.error || '⚠️ Extensão não detectada. Atualize para a v1.7.3 em chrome://extensions.', true);
+        definirAmbFeedback(resp?.error || '⚠️ Extensão não detectada. Atualize para a v1.7.4 em chrome://extensions.', true);
       }
     });
     el('btn-amb-abrir-sisreg')?.addEventListener('click', async () => {
@@ -1136,21 +1136,22 @@
       const resp = await enviarMensagemExtensao('REGULAAI_EXT_ABRIR_AMB_SISREG', {
         cns: dig,
         patient_id: _selecionado?.patient_id || null,
-        nome_ref: _selecionado?.fila_nome || _selecionado?.paciente_nome_ocr || ''
+        nome_ref: _selecionado?.fila_nome || _selecionado?.paciente_nome_ocr || '',
+        auto_pesquisar: true
       });
       if (resp && resp.ok) {
-        atualizarSeloExtensao(true, resp.version || _extVersao || '1.7.3', true);
+        atualizarSeloExtensao(true, resp.version || _extVersao || '1.7.4', true);
         if (!resp.aberto) {
           window.open(urlAmb, '_blank', 'noopener,noreferrer');
         }
         if (resp.modo === 'login_pendente') {
           definirAmbFeedback(`🔐 Faça login no SISREG III — o CNS ${dig} já está pronto na memória.`);
         } else {
-          definirAmbFeedback(`🔎 SISREG AMB aberto com CNS ${dig}. Clique em Pesquisar no painel flutuante.`);
+          definirAmbFeedback(`🔎 SISREG AMB pesquisando CNS ${dig} automaticamente.`);
         }
       } else {
         window.open(urlAmb, '_blank', 'noopener,noreferrer');
-        definirAmbFeedback(resp?.error || `⚠️ SISREG AMB aberto. Atualize a extensão para v1.7.3 para preenchimento automático.`, true);
+        definirAmbFeedback(resp?.error || `⚠️ SISREG AMB aberto. Atualize a extensão para v1.7.4 e dê F5 nesta página.`, true);
       }
     });
     el('btn-abrir-amb-cns')?.addEventListener('click', () => {
@@ -1577,7 +1578,7 @@
         nu_cns: campos.nu_cns || campos.cpf || ''
       });
       if (respExt && respExt.ok) {
-        atualizarSeloExtensao(true, respExt.version || _extVersao || '1.7.3', true);
+        atualizarSeloExtensao(true, respExt.version || _extVersao || '1.7.4', true);
         const temDoc = Boolean(String(campos.nu_cns || '').replace(/\D/g, '') || String(campos.cpf || '').replace(/\D/g, ''));
         if (temDoc) {
           definirFeedback('✅ Dados enviados para a memória da Extensão! Vá na aba do SISREG III e use o painel flutuante.');

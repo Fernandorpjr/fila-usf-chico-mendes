@@ -1,7 +1,7 @@
 // Service Worker da Extensão Mano SISREG III (v1.0.2)
 // Armazena o payload ativo SOMENTE em memória RAM (chrome.storage.session),
 // com expiração automática de 30 minutos e allowlist estrita de campos.
-const EXT_VERSION = '1.7.3';
+const EXT_VERSION = '1.7.4';
 const STORAGE_KEY = 'mano_payload_ativo';
 const AMB_STORAGE_KEY = 'regulaai_amb_cns_ativo';
 const SISREG_AMB_URL = 'https://sisregiii.saude.gov.br/cgi-bin/gerenciador_solicitacao';
@@ -137,12 +137,16 @@ function sanitizarConsultaAmb(raw) {
   const now = Date.now();
   const patientIdNum = Number(raw.patient_id);
   const patient_id = Number.isInteger(patientIdNum) && patientIdNum > 0 ? patientIdNum : null;
+  const autoPesquisar = Boolean(raw.auto_pesquisar);
   return {
     cns: cnsDig,
     nome_ref: limparStr(raw.nome_ref || raw.nome_paciente, 80),
     patient_id,
     enviado_em: now,
-    expira_em: now + PAYLOAD_TTL_MS
+    expira_em: now + PAYLOAD_TTL_MS,
+    auto_pesquisar: autoPesquisar,
+    auto_pesquisar_pendente: autoPesquisar,
+    auto_pesquisar_token: autoPesquisar ? `${cnsDig}_${now}` : ''
   };
 }
 
@@ -160,6 +164,7 @@ async function lerConsultaAmbSessao() {
 }
 
 async function salvarConsultaAmbSessao(raw) {
+  habilitarAcessoSessao();
   const store = getSessionStore();
   if (!store) throw new Error('Armazenamento em sessão indisponível no navegador.');
   const amb = sanitizarConsultaAmb(raw);
@@ -170,13 +175,52 @@ async function salvarConsultaAmbSessao(raw) {
   return amb;
 }
 
+async function consumirAutoPesquisaAmbSessao(token) {
+  const store = getSessionStore();
+  if (!store) return null;
+  const res = await store.get(AMB_STORAGE_KEY);
+  const atual = res ? res[AMB_STORAGE_KEY] : null;
+  if (!atual) return null;
+  if (!token || String(atual.auto_pesquisar_token || '') === String(token)) {
+    const atualizado = { ...atual, auto_pesquisar_pendente: false };
+    await store.set({ [AMB_STORAGE_KEY]: atualizado });
+    return atualizado;
+  }
+  return atual;
+}
+
 async function limparConsultaAmbSessao() {
   const store = getSessionStore();
   if (!store) return;
   await store.remove(AMB_STORAGE_KEY);
 }
 
-async function abrirOuFocarSisregAmb() {
+async function injetarEDispararAmbNaAba(tabId, amb) {
+  if (typeof tabId !== 'number' || !amb) return false;
+  if (typeof chrome === 'undefined' || !chrome.scripting || typeof chrome.scripting.executeScript !== 'function') {
+    return false;
+  }
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      files: ['content.js']
+    });
+  } catch {}
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      func: dados => (typeof window.__regulaAiExecutarBuscaAmb === 'function'
+        ? window.__regulaAiExecutarBuscaAmb(dados)
+        : null),
+      args: [amb]
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function abrirOuFocarSisregAmb(amb) {
   const hasTabs = typeof chrome !== 'undefined' && chrome.tabs &&
     typeof chrome.tabs.query === 'function' &&
     typeof chrome.tabs.create === 'function';
@@ -190,6 +234,24 @@ async function abrirOuFocarSisregAmb() {
   } catch {
     abas = [];
   }
+
+  const agendarFallbackAutoPesquisa = (tabId, ambRef) => {
+    if (!ambRef || !ambRef.auto_pesquisar_pendente || typeof tabId !== 'number' || typeof setTimeout !== 'function') {
+      return;
+    }
+    const tokenEsperado = String(ambRef.auto_pesquisar_token || '');
+    setTimeout(() => {
+      void lerConsultaAmbSessao()
+        .then(atual => {
+          if (atual && atual.auto_pesquisar_pendente &&
+              String(atual.auto_pesquisar_token || '') === tokenEsperado) {
+            return injetarEDispararAmbNaAba(tabId, atual);
+          }
+          return false;
+        })
+        .catch(() => {});
+    }, 1400);
+  };
 
   const tabExistente = Array.isArray(abas) ? abas.find(t => t && typeof t.id === 'number') : null;
   if (tabExistente) {
@@ -237,15 +299,24 @@ async function abrirOuFocarSisregAmb() {
         modo = 'aba_focada';
       }
     }
+    if (modo === 'ja_na_tela_amb' && amb) {
+      await injetarEDispararAmbNaAba(tabExistente.id, amb);
+    } else if (modo === 'iframe_navegado' || modo === 'aba_navegada') {
+      agendarFallbackAutoPesquisa(tabExistente.id, amb);
+    }
     return { aberto: true, modo, tabId: tabExistente.id, url: SISREG_AMB_URL };
   }
 
   try {
     const novaTab = await chrome.tabs.create({ url: SISREG_AMB_URL, active: true });
+    const novoTabId = novaTab && typeof novaTab.id === 'number' ? novaTab.id : null;
+    if (novoTabId !== null) {
+      agendarFallbackAutoPesquisa(novoTabId, amb);
+    }
     return {
       aberto: Boolean(novaTab),
       modo: 'nova_aba',
-      tabId: novaTab && typeof novaTab.id === 'number' ? novaTab.id : null,
+      tabId: novoTabId,
       url: SISREG_AMB_URL
     };
   } catch {
@@ -333,7 +404,7 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
     if (msg.type === 'REGULAAI_BG_ABRIR_AMB_SISREG') {
       salvarConsultaAmbSessao(msg.payload)
         .then(async amb => {
-          const nav = await abrirOuFocarSisregAmb();
+          const nav = await abrirOuFocarSisregAmb(amb);
           sendResponse({
             ok: true,
             version: EXT_VERSION,
@@ -344,6 +415,13 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
           });
         })
         .catch(err => sendResponse({ ok: false, error: err?.message || 'CNS inválido para consulta AMB.' }));
+      return true;
+    }
+
+    if (msg.type === 'REGULAAI_BG_CONSUMIR_AUTO_PESQUISA_AMB') {
+      consumirAutoPesquisaAmbSessao(msg.token)
+        .then(amb => sendResponse({ ok: true, amb }))
+        .catch(err => sendResponse({ ok: false, amb: null, error: err?.message || 'Erro ao consumir flag AMB.' }));
       return true;
     }
 

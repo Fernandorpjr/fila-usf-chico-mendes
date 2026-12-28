@@ -1,11 +1,11 @@
-// Content script do RegulaAí · SISREG III (v1.7.3)
+// Content script do RegulaAí · SISREG III (v1.7.4)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores no diagnóstico.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.7.3';
+  const MANO_EXT_VERSION = '1.7.4';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -2412,6 +2412,45 @@
     }
   }
 
+  function consumirAutoPesquisaAmbSessionDireto(token) {
+    try {
+      const store = typeof chrome !== 'undefined' && chrome.storage ? chrome.storage.session : null;
+      if (!store || typeof store.get !== 'function' || typeof store.set !== 'function') {
+        return Promise.resolve(false);
+      }
+      return Promise.resolve(store.get('regulaai_amb_cns_ativo')).then(res => {
+        const atual = res ? res.regulaai_amb_cns_ativo : null;
+        if (!atual) return false;
+        if (!token || String(atual.auto_pesquisar_token || '') === String(token)) {
+          return Promise.resolve(store.set({
+            regulaai_amb_cns_ativo: { ...atual, auto_pesquisar_pendente: false }
+          })).then(() => true).catch(() => false);
+        }
+        return false;
+      }).catch(() => false);
+    } catch (_) {
+      return Promise.resolve(false);
+    }
+  }
+
+  function consumirAutoPesquisaAmbRamSisreg(token) {
+    return new Promise(resolve => {
+      try {
+        if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {
+          chrome.runtime.sendMessage({ type: 'REGULAAI_BG_CONSUMIR_AUTO_PESQUISA_AMB', token }, () => {
+            if (!chrome.runtime.lastError) {
+              resolve(true);
+              return;
+            }
+            consumirAutoPesquisaAmbSessionDireto(token).then(resolve);
+          });
+          return;
+        }
+      } catch (_) {}
+      consumirAutoPesquisaAmbSessionDireto(token).then(resolve);
+    });
+  }
+
   const REGEX_AMB_DEVOLVIDO = /\b(can|devolvid\w*|negad\w*|cancelad\w*|indeferid\w*|recusad\w*|rejeitad\w*|estornad\w*)\b/;
   const REGEX_AMB_AGENDADO = /\b(agendad|autorizad|confirmad|executad|marcad|realizad)\w*/;
   const REGEX_AMB_PENDENTE = /\b(pendent|aguard|fila|analis|solicitad|reavali)\w*|\bem regulacao\b/;
@@ -3150,6 +3189,7 @@
         ambPayload: null,
         ambFiltroCat: 'todos',
         ultimoAmbAutoKey: '',
+        ultimoAutoPesquisaToken: '',
         ultimoExamesAutoKey: '',
         ultimoAutoPreenchimentoKey: ''
       };
@@ -3869,23 +3909,27 @@
 
     const feedbackNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-feedback') : null;
     if (ehConsultaAmb && cnsAmbAtivo) {
-      const elCnsAmbInput = typeof document.querySelector === 'function'
-        ? document.querySelector('input[name="cns_paciente"]')
-        : null;
-      const jaPreenchido = Boolean(elCnsAmbInput && String(elCnsAmbInput.value || '').trim());
-      const enviadoEmAmb = st.ambPayload && Number(st.ambPayload.enviado_em);
-      const autoKeyAmb = `${cnsAmbAtivo}|${enviadoEmAmb || ''}`;
-      const enviadoRecentemente = Boolean(enviadoEmAmb && (Date.now() - enviadoEmAmb) < 20000);
-      if (st.ultimoAmbAutoKey !== autoKeyAmb && (!jaPreenchido || enviadoRecentemente)) {
-        st.ultimoAmbAutoKey = autoKeyAmb;
-        const resAmbAuto = preencherTelaSisreg({ cns: cnsAmbAtivo });
-        if (elCnsAmbInput && typeof elCnsAmbInput.focus === 'function') {
-          try { elCnsAmbInput.focus(); } catch {}
-        }
-        if (feedbackNode && resAmbAuto && resAmbAuto.ok) {
-          feedbackNode.hidden = false;
-          if (feedbackNode.style) feedbackNode.style.color = '#065f46';
-          feedbackNode.textContent = `⚡ Automático: CNS ${cnsAmbAtivo} preenchido. Clique em Pesquisar.`;
+      if (st.ambPayload && st.ambPayload.auto_pesquisar_pendente) {
+        executarBuscaAmbAutomatica(st.ambPayload);
+      } else {
+        const elCnsAmbInput = typeof document.querySelector === 'function'
+          ? document.querySelector('input[name="cns_paciente"]')
+          : null;
+        const jaPreenchido = Boolean(elCnsAmbInput && String(elCnsAmbInput.value || '').trim());
+        const enviadoEmAmb = st.ambPayload && Number(st.ambPayload.enviado_em);
+        const autoKeyAmb = `${cnsAmbAtivo}|${enviadoEmAmb || ''}`;
+        const enviadoRecentemente = Boolean(enviadoEmAmb && (Date.now() - enviadoEmAmb) < 20000);
+        if (st.ultimoAmbAutoKey !== autoKeyAmb && (!jaPreenchido || enviadoRecentemente)) {
+          st.ultimoAmbAutoKey = autoKeyAmb;
+          const resAmbAuto = preencherTelaSisreg({ cns: cnsAmbAtivo });
+          if (elCnsAmbInput && typeof elCnsAmbInput.focus === 'function') {
+            try { elCnsAmbInput.focus(); } catch {}
+          }
+          if (feedbackNode && resAmbAuto && resAmbAuto.ok) {
+            feedbackNode.hidden = false;
+            if (feedbackNode.style) feedbackNode.style.color = '#065f46';
+            feedbackNode.textContent = `⚡ Automático: CNS ${cnsAmbAtivo} preenchido. Clique em Pesquisar.`;
+          }
         }
       }
     } else if (p && (telaAtual === 'cadweb_busca' || telaAtual === 'marcar_passo1' || telaAtual === 'marcar_procedimentos' || telaAtual === 'marcar_final')) {
@@ -3917,6 +3961,59 @@
     return box;
   }
 
+  function executarBuscaAmbAutomatica(ambForcado) {
+    if (detectarTelaSisreg() !== 'consulta_amb') {
+      return { ok: false, motivo: 'Fora da tela Consulta AMB.' };
+    }
+    const st = obterEstadoPainelFlutuante();
+    if (ambForcado && typeof ambForcado === 'object') {
+      st.ambPayload = ambForcado;
+    }
+    const ambAtivo = st.ambPayload;
+    const cns15 = extrairCnsConsultaAmb(ambAtivo) || extrairCnsConsultaAmb(st.payload);
+    if (!cns15) {
+      return { ok: false, motivo: 'CNS inválido (exige 15 dígitos).' };
+    }
+
+    const resFill = preencherTelaSisreg({ cns: cns15 });
+    const elCnsAmbInput = typeof document.querySelector === 'function'
+      ? document.querySelector('input[name="cns_paciente"]')
+      : null;
+    if (elCnsAmbInput && typeof elCnsAmbInput.focus === 'function') {
+      try { elCnsAmbInput.focus(); } catch {}
+    }
+    const enviadoEmAmb = ambAtivo && Number(ambAtivo.enviado_em);
+    st.ultimoAmbAutoKey = `${cns15}|${enviadoEmAmb || ''}`;
+
+    const feedbackNode = typeof document.getElementById === 'function'
+      ? document.getElementById('mano-float-feedback')
+      : null;
+
+    if (ambAtivo && ambAtivo.auto_pesquisar_pendente) {
+      const token = String(ambAtivo.auto_pesquisar_token || `${cns15}|${enviadoEmAmb || ''}`);
+      if (st.ultimoAutoPesquisaToken !== token) {
+        st.ultimoAutoPesquisaToken = token;
+        ambAtivo.auto_pesquisar_pendente = false;
+        if (feedbackNode) {
+          feedbackNode.hidden = false;
+          if (feedbackNode.style) feedbackNode.style.color = '#065f46';
+          feedbackNode.textContent = `⚡ Automático: CNS ${cns15} preenchido — pesquisando...`;
+        }
+        void consumirAutoPesquisaAmbRamSisreg(token).then(() => {
+          avancarFaseIntermediariaSisreg();
+        });
+        return { ok: Boolean(resFill && resFill.ok), cns: cns15, pesquisando: true };
+      }
+    }
+
+    if (feedbackNode && resFill && resFill.ok) {
+      feedbackNode.hidden = false;
+      if (feedbackNode.style) feedbackNode.style.color = '#065f46';
+      feedbackNode.textContent = `⚡ Automático: CNS ${cns15} preenchido. Clique em Pesquisar.`;
+    }
+    return { ok: Boolean(resFill && resFill.ok), cns: cns15, pesquisando: false };
+  }
+
   window.__manoColetarDiagnosticoSisreg = coletarDiagnosticoSomenteLeitura;
   window.__manoDetectarTelaSisreg = detectarTelaSisreg;
   window.__manoPreencherTelaSisreg = preencherTelaSisreg;
@@ -3925,6 +4022,7 @@
   window.__manoAvancarFaseSisreg = avancarFaseIntermediariaSisreg;
   window.__manoVoltarFaseSisreg = voltarFaseSisreg;
   window.__regulaAiExtrairResultadosAmb = extrairResultadosConsultaAmb;
+  window.__regulaAiExecutarBuscaAmb = executarBuscaAmbAutomatica;
 
   try {
     if (detectarTelaSisreg() === 'cadweb_confirmacao') {

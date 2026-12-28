@@ -542,4 +542,101 @@ test('RegulaAí v1.7.3: auto-preenchimento substitui CNS antigo quando novo CNS 
   const manoJs = fs.readFileSync(path.join(ROOT, 'private', 'mano', 'mano.js'), 'utf8');
   assert.equal(manoHtml.includes('id="btn-amb-abrir-sisreg"'), true);
   assert.equal(manoJs.includes('REGULAAI_EXT_ABRIR_AMB_SISREG'), true);
+  assert.equal(regJs.includes('auto_pesquisar: true'), true);
+  assert.equal(manoJs.includes('auto_pesquisar: true'), true);
+});
+
+test('RegulaAí v1.7.4: auto-pesquisa AMB executa 1 unica vez (sem loop), consome token e injeta em aba ja aberta', async () => {
+  const ctx = criarContextoSisregAmb({ cnsInicial: '700000000000001', comResultados: false });
+  const ambPayload = {
+    cns: '700000000000888',
+    nome_ref: 'PACIENTE AUTO',
+    enviado_em: Date.now(),
+    auto_pesquisar: true,
+    auto_pesquisar_pendente: true,
+    auto_pesquisar_token: '700000000000888_t1'
+  };
+
+  // 1a execução: preenche o novo CNS e clica Pesquisar exatamente 1 vez
+  const r1 = ctx.window.__regulaAiExecutarBuscaAmb(ambPayload);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(r1.ok, true);
+  assert.equal(r1.pesquisando, true);
+  assert.equal(ctx.inpCns.value, '700000000000888');
+  assert.equal(ctx.btnPesq._clicks, 1);
+
+  // 2a execução com o mesmo token (simulando reload/rechamada): NÃO clica novamente!
+  const r2 = ctx.window.__regulaAiExecutarBuscaAmb({
+    ...ambPayload,
+    auto_pesquisar_pendente: true
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(r2.pesquisando, false);
+  assert.equal(ctx.btnPesq._clicks, 1);
+
+  // background.js em modo ja_na_tela_amb injeta content.js + __regulaAiExecutarBuscaAmb e consome token
+  const bgCode = fs.readFileSync(path.join(EXT_DIR, 'background.js'), 'utf8');
+  const bgState = { session: {}, execCalls: [], listener: null };
+  const iframeMock = { src: '', contentWindow: { location: { pathname: '/cgi-bin/gerenciador_solicitacao' } } };
+  const sandbox = {
+    Date, Math, Number, String, Boolean, Array, Object, Set, RegExp, Promise, console, setTimeout,
+    chrome: {
+      storage: {
+        session: {
+          setAccessLevel: async () => {},
+          get: async k => ({ [k]: bgState.session[k] }),
+          set: async obj => Object.assign(bgState.session, obj),
+          remove: async k => { delete bgState.session[k]; }
+        }
+      },
+      tabs: {
+        query: async () => [{ id: 12, windowId: 3 }],
+        update: async () => {},
+        create: async () => ({ id: 99 })
+      },
+      windows: { update: async () => {} },
+      scripting: {
+        executeScript: async opts => {
+          bgState.execCalls.push(opts);
+          if (opts.files) return [{ result: null }];
+          const prevDoc = sandbox.document;
+          const prevWin = sandbox.window;
+          sandbox.document = { querySelector: sel => (sel.includes('f_principal') ? iframeMock : null) };
+          sandbox.window = { location: { pathname: '/cgi-bin/index' } };
+          try {
+            return [{ result: opts.func(...(opts.args || [])) }];
+          } finally {
+            sandbox.document = prevDoc;
+            sandbox.window = prevWin;
+          }
+        }
+      },
+      runtime: {
+        onInstalled: { addListener() {} },
+        onStartup: { addListener() {} },
+        onMessage: { addListener: fn => { bgState.listener = fn; } }
+      }
+    }
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(bgCode, sandbox);
+
+  const sendBg = msg => new Promise(resolve => bgState.listener(msg, {}, resolve));
+  const resOpen = await sendBg({
+    type: 'REGULAAI_BG_ABRIR_AMB_SISREG',
+    payload: { cns: '700000000000777', auto_pesquisar: true }
+  });
+  assert.equal(resOpen.ok, true);
+  assert.equal(resOpen.modo, 'ja_na_tela_amb');
+  assert.equal(bgState.session.regulaai_amb_cns_ativo.auto_pesquisar_pendente, true);
+  assert.ok(bgState.execCalls.some(c => Array.isArray(c.files) && c.files.includes('content.js')));
+  assert.ok(bgState.execCalls.some(c => c.target && c.target.allFrames === true && Array.isArray(c.args) && c.args[0]?.cns === '700000000000777'));
+
+  // Consumir token desativa auto_pesquisar_pendente mas preserva o CNS
+  const token = bgState.session.regulaai_amb_cns_ativo.auto_pesquisar_token;
+  const resCons = await sendBg({ type: 'REGULAAI_BG_CONSUMIR_AUTO_PESQUISA_AMB', token });
+  assert.equal(resCons.ok, true);
+  assert.equal(bgState.session.regulaai_amb_cns_ativo.auto_pesquisar_pendente, false);
+  assert.equal(bgState.session.regulaai_amb_cns_ativo.cns, '700000000000777');
 });

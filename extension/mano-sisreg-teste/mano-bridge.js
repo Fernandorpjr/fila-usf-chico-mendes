@@ -1,7 +1,7 @@
 // Ponte segura entre a página /admin/mano e o Service Worker da extensão (v1.0.2).
 // Aceita mensagens exclusivamente da mesma origem e do próprio projeto FILA.
 (function () {
-  const EXT_VERSION = '1.7.3';
+  const EXT_VERSION = '1.7.4';
   const STORAGE_KEY = 'mano_payload_ativo';
   const AMB_STORAGE_KEY = 'regulaai_amb_cns_ativo';
   const PAYLOAD_TTL_MS = 30 * 60 * 1000;
@@ -167,12 +167,16 @@
         }
         const now = Date.now();
         const patientIdNum = Number(raw.patient_id);
+        const autoPesquisar = Boolean(raw.auto_pesquisar);
         const amb = {
           cns: cnsDig,
           nome_ref: limparStr(raw.nome_ref || raw.nome_paciente, 80),
           patient_id: Number.isInteger(patientIdNum) && patientIdNum > 0 ? patientIdNum : null,
           enviado_em: now,
-          expira_em: now + PAYLOAD_TTL_MS
+          expira_em: now + PAYLOAD_TTL_MS,
+          auto_pesquisar: autoPesquisar,
+          auto_pesquisar_pendente: autoPesquisar,
+          auto_pesquisar_token: autoPesquisar ? `${cnsDig}_${now}` : ''
         };
         await store.set({ [AMB_STORAGE_KEY]: amb });
         return {
