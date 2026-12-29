@@ -1,8 +1,8 @@
-// Extensão PEC → Fila & WhatsApp (v0.2.0)
-// Injeta botões rápidos "➕ Fila" e "📲 WhatsApp" nos cards da agenda do e-SUS PEC
+// Extensão PEC → Fila & WhatsApp (v0.2.1)
+// Injeta botões circulares discretos (Fila e WhatsApp) no estilo do e-SUS PEC
 // e mantém o coletor estrutural somente leitura acessível via popup (zero PII).
 (function () {
-  const PEC_WA_VERSION = '0.2.0';
+  const PEC_WA_VERSION = '0.2.1';
   const POPPER_IGNORAR_TESTIDS = new Set([
     'EventoAgendamentoPopperButton.button',
     'ContainerAgendamentoConsulta.container',
@@ -542,34 +542,76 @@
     };
   }
 
+  const PEC_WA_SVG = {
+    fila: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>',
+    whatsapp: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91S17.5 2 12.04 2zm5.82 14.01c-.24.68-1.42 1.3-1.95 1.38-.5.08-1.13.11-1.82-.11-.42-.13-.96-.31-1.65-.61-2.9-1.25-4.79-4.18-4.94-4.38-.14-.19-1.18-1.57-1.18-3 0-1.43.75-2.13 1.02-2.42.27-.29.59-.36.79-.36.2 0 .4 0 .57.01.18.01.43-.07.67.51.25.6.84 2.05.91 2.2.07.15.12.32.02.52-.1.2-.15.32-.29.49-.15.17-.31.38-.44.51-.15.15-.3.31-.13.6.17.29.76 1.25 1.63 2.03 1.12 1 2.06 1.31 2.35 1.46.29.15.46.12.63-.07.17-.19.72-.84.91-1.13.19-.29.38-.24.65-.14.27.1 1.71.81 2 .95.29.15.49.22.56.34.07.12.07.7-.17 1.38z"/></svg>',
+    check: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
+    alert: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>'
+  };
+
+  function definirSvgEstatico(el, svgMarkup) {
+    if (!el) return;
+    try {
+      el.innerHTML = svgMarkup;
+    } catch (_) {}
+  }
+
   const PEC_WA_CARD_CSS = `
     .pec-wa-card-bar {
       display: inline-flex !important;
       align-items: center !important;
-      gap: 3px !important;
+      gap: 4px !important;
       margin-right: 4px !important;
       flex-shrink: 0 !important;
       z-index: 3 !important;
     }
     .pec-wa-btn {
-      border: none !important;
-      border-radius: 5px !important;
-      padding: 2px 6px !important;
-      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif !important;
-      font-size: 10.5px !important;
-      font-weight: 700 !important;
-      line-height: 1.25 !important;
-      color: #ffffff !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      width: 22px !important;
+      height: 22px !important;
+      padding: 0 !important;
+      border-radius: 999px !important;
       cursor: pointer !important;
-      white-space: nowrap !important;
-      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.22) !important;
-      transition: filter 0.12s ease !important;
+      line-height: 1 !important;
+      transition: transform 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease !important;
     }
-    .pec-wa-btn:hover { filter: brightness(1.08) !important; }
-    .pec-wa-btn-fila { background: #1d4ed8 !important; }
-    .pec-wa-btn-wa { background: #0f766e !important; }
-    .pec-wa-btn.is-ok { background: #15803d !important; }
-    .pec-wa-btn.is-err { background: #b91c1c !important; }
+    .pec-wa-btn svg {
+      pointer-events: none !important;
+      display: block !important;
+    }
+    .pec-wa-btn:hover { transform: scale(1.08) !important; }
+    .pec-wa-btn-fila {
+      background: #ffffff !important;
+      color: #1d4ed8 !important;
+      border: 1.5px solid #93c5fd !important;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12) !important;
+    }
+    .pec-wa-btn-fila:hover {
+      background: #eff6ff !important;
+      border-color: #2563eb !important;
+    }
+    .pec-wa-btn-wa {
+      background: #25D366 !important;
+      color: #ffffff !important;
+      border: 1.5px solid #1ebe5d !important;
+      box-shadow: 0 1px 2px rgba(21, 128, 61, 0.28) !important;
+    }
+    .pec-wa-btn-wa:hover { background: #1ebe5d !important; }
+    .pec-wa-btn.is-sent {
+      box-shadow: 0 0 0 2px rgba(21, 128, 61, 0.35) !important;
+    }
+    .pec-wa-btn.is-ok {
+      background: #15803d !important;
+      color: #ffffff !important;
+      border-color: #166534 !important;
+    }
+    .pec-wa-btn.is-err {
+      background: #b91c1c !important;
+      color: #ffffff !important;
+      border-color: #991b1b !important;
+    }
   `;
 
   const REGEX_TEL_CARD_PEC = /(?:\+?\s*55[\s-]*)?(?:\(\s*(\d{2})\s*\)|\b(\d{2}))?[\s.-]*(9?\d{4})[\s.-]*(\d{4})\b/;
@@ -810,12 +852,16 @@
     };
   }
 
-  function criarBotaoAcaoCardPec(label, classeExtra, titleTxt, destino, container) {
+  function criarBotaoAcaoCardPec(svgPadrao, classeExtra, titleTxt, destino, container) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `pec-wa-btn ${classeExtra}`;
-    btn.textContent = label;
     btn.title = titleTxt;
+    if (typeof btn.setAttribute === 'function') {
+      btn.setAttribute('aria-label', titleTxt);
+    }
+    definirSvgEstatico(btn, svgPadrao);
+    let enviado = false;
     const parar = ev => {
       if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
       if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
@@ -826,31 +872,35 @@
       btn.addEventListener('click', ev => {
         parar(ev);
         const dados = extrairDadosCardAgendamentoPec(container);
-        const mostrarStatus = (txtTemp, clsTemp) => {
-          btn.textContent = txtTemp;
+        const mostrarStatus = (svgTemp, clsTemp, okEnvio) => {
+          definirSvgEstatico(btn, svgTemp);
           btn.className = `pec-wa-btn ${classeExtra} ${clsTemp}`;
+          if (okEnvio) {
+            enviado = true;
+            btn.title = `${titleTxt} (já enviado nesta sessão)`;
+          }
           if (typeof setTimeout === 'function') {
             setTimeout(() => {
-              btn.textContent = label;
-              btn.className = `pec-wa-btn ${classeExtra}`;
-            }, 2200);
+              definirSvgEstatico(btn, svgPadrao);
+              btn.className = `pec-wa-btn ${classeExtra}${enviado ? ' is-sent' : ''}`;
+            }, 2000);
           }
         };
         if (!dados.nome) {
-          mostrarStatus('⚠️ Sem nome', 'is-err');
+          mostrarStatus(PEC_WA_SVG.alert, 'is-err', false);
           return;
         }
         const payload = { destino, ...dados };
         if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {
           chrome.runtime.sendMessage({ type: 'PEC_WA_BG_ENVIAR_FILA', payload }, resp => {
             if (chrome.runtime.lastError || !resp || !resp.ok) {
-              mostrarStatus('⚠️ Erro', 'is-err');
+              mostrarStatus(PEC_WA_SVG.alert, 'is-err', false);
               return;
             }
-            mostrarStatus('✅ Enviado', 'is-ok');
+            mostrarStatus(PEC_WA_SVG.check, 'is-ok', true);
           });
         } else {
-          mostrarStatus('⚠️ Recarregue', 'is-err');
+          mostrarStatus(PEC_WA_SVG.alert, 'is-err', false);
         }
       });
     }
@@ -875,16 +925,16 @@
       bar.className = 'pec-wa-card-bar';
 
       const btnFila = criarBotaoAcaoCardPec(
-        '➕ Fila',
+        PEC_WA_SVG.fila,
         'pec-wa-btn-fila',
-        'Enviar paciente para a Recepção (Fila)',
+        'Adicionar na Fila (Recepção USF Chico Mendes)',
         'fila',
         card
       );
       const btnWa = criarBotaoAcaoCardPec(
-        '📲 WhatsApp',
+        PEC_WA_SVG.whatsapp,
         'pec-wa-btn-wa',
-        'Enviar para Agendamentos / WhatsApp na Fila',
+        'Enviar para Agendamentos / WhatsApp (USF Chico Mendes)',
         'agendamento',
         card
       );

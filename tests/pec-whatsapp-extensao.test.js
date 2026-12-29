@@ -68,6 +68,11 @@ function criarElMock(tag, opts = {}) {
       else this.children.push(newChild);
       return newChild;
     },
+    setAttribute(k, v) {
+      attrs[k] = String(v);
+      if (k === 'id') this.id = String(v);
+      if (k === 'class') this.className = String(v);
+    },
     getAttribute(k) {
       if (k === 'class') return this.className || null;
       return Object.prototype.hasOwnProperty.call(attrs, k) ? String(attrs[k]) : null;
@@ -169,10 +174,10 @@ function criarContextoPec(pathname, montarDom, chromeMock) {
   return { window, document, head, body };
 }
 
-test('Extensão PEC → Fila & WhatsApp v0.2.0: manifesto restrito e trava estática de segurança', () => {
+test('Extensão PEC → Fila & WhatsApp v0.2.1: manifesto restrito e trava estática de segurança', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'manifest.json'), 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '0.2.0');
+  assert.equal(manifest.version, '0.2.1');
   assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage']);
   assert.deepEqual(manifest.host_permissions, [
     'https://esus.recife.pe.gov.br/*',
@@ -189,7 +194,7 @@ test('Extensão PEC → Fila & WhatsApp v0.2.0: manifesto restrito e trava está
     assert.equal(/XMLHttpRequest/.test(src), false, `${nome} não pode usar XMLHttpRequest`);
     assert.equal(/localStorage|storage\.local/.test(src), false, `${nome} não pode usar storage persistente`);
   }
-  assert.equal(POPUP_HTML.includes('v0.2.0'), true);
+  assert.equal(POPUP_HTML.includes('v0.2.1'), true);
   assert.equal(POPUP_HTML.includes('Somente RAM'), true);
 
   // coletarDiagnosticoPecSomenteLeitura continua sem ler .value
@@ -200,7 +205,7 @@ test('Extensão PEC → Fila & WhatsApp v0.2.0: manifesto restrito e trava está
   assert.equal(/\.value\b/.test(trechoDiag), false, 'coletarDiagnosticoPecSomenteLeitura não pode ler .value');
 });
 
-test('Extensão PEC → Fila & WhatsApp v0.2.0: diagnóstico bloqueia login e nunca vaza PII', () => {
+test('Extensão PEC → Fila & WhatsApp v0.2.1: diagnóstico bloqueia login e nunca vaza PII', () => {
   const { window: winLogin } = criarContextoPec('/', body => {
     body.appendChild(criarElMock('input', { name: 'username', type: 'text', value: 'user.pec' }));
     body.appendChild(criarElMock('input', { name: 'password', type: 'text', value: 'SenhaPEC99' }));
@@ -227,7 +232,7 @@ test('Extensão PEC → Fila & WhatsApp v0.2.0: diagnóstico bloqueia login e nu
     body.appendChild(card);
   });
   const diag = winAg.__pecWaColetarDiagnostico();
-  assert.equal(diag.versao, '0.2.0');
+  assert.equal(diag.versao, '0.2.1');
   assert.equal(diag.estruturaAgenda.amostraContainerAgendamento.temPadraoTelefone, true);
   assert.equal(diag.estruturaAgenda.amostraContainerAgendamento.temPadraoHorario, true);
   const json = JSON.stringify(diag);
@@ -237,7 +242,7 @@ test('Extensão PEC → Fila & WhatsApp v0.2.0: diagnóstico bloqueia login e nu
   assert.equal(diag.estruturaBotoes.some(b => String(b.className || '').includes('pec-wa-btn')), false);
 });
 
-test('Extensão PEC → Fila & WhatsApp v0.2.0: injeta botões ➕ Fila e 📲 WhatsApp, extrai dados do card e envia mensagem ao background', () => {
+test('Extensão PEC → Fila & WhatsApp v0.2.1: injeta botões ➕ Fila e 📲 WhatsApp, extrai dados do card e envia mensagem ao background', () => {
   const msgs = [];
   const chromeMock = {
     runtime: {
@@ -278,12 +283,19 @@ test('Extensão PEC → Fila & WhatsApp v0.2.0: injeta botões ➕ Fila e 📲 W
     cardRef = card;
   }, chromeMock);
 
-  // CSS e barra de 2 botões injetados
-  assert.ok(head.children.some(c => c.id === 'pec-wa-styles'));
+  // CSS circular nativo PEC + cor oficial WhatsApp e barra de 2 botões SVG injetados
+  const styleEl = head.children.find(c => c.id === 'pec-wa-styles');
+  assert.ok(styleEl);
+  assert.equal(styleEl.textContent.includes('#25D366'), true);
+  assert.equal(styleEl.textContent.includes('width: 22px'), true);
   const bar = cardRef.querySelector('.pec-wa-card-bar');
   assert.ok(bar);
   assert.equal(cardRef.children.indexOf(bar) < cardRef.children.findIndex(c => c.getAttribute('data-testid') === 'MenuAcoesAgendamento.button'), true);
   assert.equal(bar.children.length, 2);
+  assert.equal(String(bar.children[0].innerHTML || '').includes('<svg'), true);
+  assert.equal(String(bar.children[1].innerHTML || '').includes('<svg'), true);
+  assert.equal(bar.children[0].getAttribute('aria-label').includes('Fila'), true);
+  assert.equal(bar.children[1].getAttribute('aria-label').includes('WhatsApp'), true);
 
   // Extração exata
   const extraido = window.__pecWaExtrairDadosCard(cardRef);
@@ -307,6 +319,8 @@ test('Extensão PEC → Fila & WhatsApp v0.2.0: injeta botões ➕ Fila e 📲 W
   assert.equal(msgs[0].type, 'PEC_WA_BG_ENVIAR_FILA');
   assert.equal(msgs[0].payload.destino, 'fila');
   assert.equal(msgs[0].payload.nome, 'Ana Beatriz Costa');
+  assert.equal(btnFila.className.includes('is-ok'), true);
+  assert.equal(btnFila.title.includes('já enviado nesta sessão'), true);
 
   // Clique em 📲 WhatsApp envia destino 'agendamento'
   const btnWa = bar.children[1];
@@ -319,7 +333,7 @@ test('Extensão PEC → Fila & WhatsApp v0.2.0: injeta botões ➕ Fila e 📲 W
   assert.equal(window.__pecWaInjetarBotoesAgenda(), 0);
 });
 
-test('Extensão PEC → Fila & WhatsApp v0.2.0: background.js sanitiza payload, consome em RAM e foca/abre aba da Fila', async () => {
+test('Extensão PEC → Fila & WhatsApp v0.2.1: background.js sanitiza payload, consome em RAM e foca/abre aba da Fila', async () => {
   const mkBg = ({ tabs = [], sendOk = true } = {}) => {
     const state = { session: {}, created: [], focused: [], sent: [], listener: null };
     const sb = {

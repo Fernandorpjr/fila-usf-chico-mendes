@@ -1,7 +1,7 @@
-// Service Worker da Extensão PEC → Fila & WhatsApp (v0.2.0)
+// Service Worker da Extensão PEC → Fila & WhatsApp (v0.2.1)
 // Armazena os dados transferidos SOMENTE em memória RAM (chrome.storage.session),
 // com TTL de 5 minutos, allowlist estrita e consumo único pela página da Fila.
-const PEC_WA_VERSION = '0.2.0';
+const PEC_WA_VERSION = '0.2.1';
 const STORAGE_KEY = 'pec_wa_payload_ativo';
 const PAYLOAD_TTL_MS = 5 * 60 * 1000;
 const FILA_URL_PADRAO = 'https://fila-usf-chico-mendes.vercel.app/';
