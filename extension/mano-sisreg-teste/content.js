@@ -1,11 +1,11 @@
-// Content script do RegulaAí · SISREG III (v1.7.9)
+// Content script do RegulaAí · SISREG III (v1.8.0)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores no diagnóstico.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.7.9';
+  const MANO_EXT_VERSION = '1.8.0';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -2625,21 +2625,33 @@
     });
   }
 
+  function normalizarPosUiPref(v) {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 && n <= 8000 ? Math.round(n) : null;
+  }
+
   function lerUiPrefsSessionDireto() {
     try {
       const store = typeof chrome !== 'undefined' && chrome.storage ? chrome.storage.session : null;
-      if (!store || typeof store.get !== 'function') return Promise.resolve({ opacidade: 86, compacto: false });
+      if (!store || typeof store.get !== 'function') {
+        return Promise.resolve({ opacidade: 86, compacto: false, posLeft: null, posTop: null });
+      }
       return Promise.resolve(store.get('regulaai_ui_prefs')).then(res => {
         const raw = res ? res.regulaai_ui_prefs : null;
-        if (!raw || typeof raw !== 'object') return { opacidade: 86, compacto: false };
+        if (!raw || typeof raw !== 'object') {
+          return { opacidade: 86, compacto: false, posLeft: null, posTop: null };
+        }
         const op = Number(raw.opacidade);
         return {
           opacidade: Number.isFinite(op) ? Math.max(35, Math.min(100, Math.round(op))) : 86,
-          compacto: Boolean(raw.compacto)
+          compacto: Boolean(raw.compacto),
+          posLeft: normalizarPosUiPref(raw.posLeft),
+          posTop: normalizarPosUiPref(raw.posTop)
         };
-      }).catch(() => ({ opacidade: 86, compacto: false }));
+      }).catch(() => ({ opacidade: 86, compacto: false, posLeft: null, posTop: null }));
     } catch (_) {
-      return Promise.resolve({ opacidade: 86, compacto: false });
+      return Promise.resolve({ opacidade: 86, compacto: false, posLeft: null, posTop: null });
     }
   }
 
@@ -2674,7 +2686,9 @@
   function salvarUiPrefsRamSisreg(prefs) {
     const seguro = {
       opacidade: Math.max(35, Math.min(100, Math.round(Number(prefs && prefs.opacidade) || 86))),
-      compacto: Boolean(prefs && prefs.compacto)
+      compacto: Boolean(prefs && prefs.compacto),
+      posLeft: normalizarPosUiPref(prefs ? prefs.posLeft : null),
+      posTop: normalizarPosUiPref(prefs ? prefs.posTop : null)
     };
     return new Promise(resolve => {
       try {
@@ -2691,6 +2705,230 @@
       } catch (_) {}
       salvarUiPrefsSessionDireto(seguro).then(resolve);
     });
+  }
+
+  function monitorSisregVazio() {
+    return {
+      dataAvisoSisreg: '',
+      docModificado: '',
+      ultimoCheckEm: 0,
+      alterado: false,
+      telaAlterada: '',
+      camposAusentes: [],
+      assinaturas: {}
+    };
+  }
+
+  function lerMonitorSisregSessionDireto() {
+    try {
+      const store = typeof chrome !== 'undefined' && chrome.storage ? chrome.storage.session : null;
+      if (!store || typeof store.get !== 'function') return Promise.resolve(monitorSisregVazio());
+      return Promise.resolve(store.get('regulaai_sisreg_monitor')).then(res => {
+        const raw = res ? res.regulaai_sisreg_monitor : null;
+        return raw && typeof raw === 'object' ? { ...monitorSisregVazio(), ...raw } : monitorSisregVazio();
+      }).catch(() => monitorSisregVazio());
+    } catch (_) {
+      return Promise.resolve(monitorSisregVazio());
+    }
+  }
+
+  function lerMonitorSisregRam() {
+    return new Promise(resolve => {
+      try {
+        if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {
+          chrome.runtime.sendMessage({ type: 'REGULAAI_BG_SISREG_MONITOR_GET' }, resp => {
+            if (!chrome.runtime.lastError && resp && resp.ok && resp.monitor) {
+              resolve({ ...monitorSisregVazio(), ...resp.monitor });
+              return;
+            }
+            lerMonitorSisregSessionDireto().then(resolve);
+          });
+          return;
+        }
+      } catch (_) {}
+      lerMonitorSisregSessionDireto().then(resolve);
+    });
+  }
+
+  function salvarMonitorSisregSessionDireto(monitor) {
+    try {
+      const store = typeof chrome !== 'undefined' && chrome.storage ? chrome.storage.session : null;
+      if (!store || typeof store.set !== 'function') return Promise.resolve(monitor);
+      return lerMonitorSisregSessionDireto().then(prev => {
+        const merged = {
+          ...monitorSisregVazio(),
+          ...prev,
+          ...monitor,
+          dataAvisoSisreg: (monitor && monitor.dataAvisoSisreg) || prev.dataAvisoSisreg || '',
+          docModificado: (monitor && monitor.docModificado) || prev.docModificado || '',
+          assinaturas: { ...(prev.assinaturas || {}), ...((monitor && monitor.assinaturas) || {}) }
+        };
+        return Promise.resolve(store.set({ regulaai_sisreg_monitor: merged })).then(() => merged).catch(() => merged);
+      });
+    } catch (_) {
+      return Promise.resolve(monitor);
+    }
+  }
+
+  function salvarMonitorSisregRam(monitor) {
+    const payload = { ...monitorSisregVazio(), ...(monitor || {}) };
+    return new Promise(resolve => {
+      try {
+        if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {
+          chrome.runtime.sendMessage({ type: 'REGULAAI_BG_SISREG_MONITOR_SET', monitor: payload }, resp => {
+            if (!chrome.runtime.lastError && resp && resp.ok && resp.monitor) {
+              resolve(resp.monitor);
+              return;
+            }
+            salvarMonitorSisregSessionDireto(payload).then(resolve);
+          });
+          return;
+        }
+      } catch (_) {}
+      salvarMonitorSisregSessionDireto(payload).then(resolve);
+    });
+  }
+
+  function formatarDataLastModifiedSisreg(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    const d = new Date(s);
+    if (Number.isNaN(d.getTime()) || d.getFullYear() < 2020 || d.getFullYear() > 2100) return '';
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    return `${dd}/${mm}/${d.getFullYear()}`;
+  }
+
+  function extrairDataRecenteAvisosSisreg() {
+    if (typeof document === 'undefined' || !document.body) return '';
+    const texto = String(document.body.textContent || '');
+    const rx = /\b(\d{2})\/(\d{2})\/(20\d{2})\b/g;
+    let melhorTime = 0;
+    let melhorStr = '';
+    let m;
+    while ((m = rx.exec(texto)) !== null) {
+      const dd = Number(m[1]);
+      const mm = Number(m[2]);
+      const yyyy = Number(m[3]);
+      if (mm < 1 || mm > 12 || dd < 1 || dd > 31) continue;
+      const dt = new Date(yyyy, mm - 1, dd);
+      if (dt.getFullYear() !== yyyy || dt.getMonth() !== (mm - 1) || dt.getDate() !== dd) continue;
+      const t = dt.getTime();
+      if (t > melhorTime) {
+        melhorTime = t;
+        melhorStr = `${m[1]}/${m[2]}/${m[3]}`;
+      }
+    }
+    return melhorStr;
+  }
+
+  function hashEstruturaSimples(str) {
+    let h = 5381;
+    const s = String(str || '');
+    for (let i = 0; i < s.length; i++) {
+      h = ((h << 5) + h) ^ s.charCodeAt(i);
+    }
+    return (h >>> 0).toString(36);
+  }
+
+  function inspecionarMudancaSisregTela(monitorAnterior) {
+    const prev = monitorAnterior && typeof monitorAnterior === 'object' ? monitorAnterior : monitorSisregVazio();
+    const tela = detectarTelaSisreg();
+    const docModificado = formatarDataLastModifiedSisreg(typeof document !== 'undefined' ? document.lastModified : '');
+    const dataAvisoSisreg = tela === 'avisos'
+      ? (extrairDataRecenteAvisosSisreg() || prev.dataAvisoSisreg || '')
+      : (prev.dataAvisoSisreg || '');
+
+    const camposAusentes = [];
+    const temSel = sel => {
+      if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return false;
+      const el = document.querySelector(sel);
+      return Boolean(el && !ehElementoDoMano(el));
+    };
+
+    if (tela === 'cadweb_busca') {
+      if (!temSel('input[name="nu_cns"]') && !temSel('input[name="nome_paciente"]')) {
+        camposAusentes.push('nu_cns');
+      }
+      if (!localizarBotaoAvancoIntermediario('cadweb_busca')) {
+        camposAusentes.push('btn_pesquisar');
+      }
+    } else if (tela === 'cadweb_confirmacao') {
+      if (!temSel('input[name="btn_continuar"]')) camposAusentes.push('btn_continuar');
+    } else if (tela === 'marcar_passo1') {
+      if (!temSel('select[name="pa"]')) camposAusentes.push('pa');
+      if (!temSel('input[name="cid10"]')) camposAusentes.push('cid10');
+      if (!temSel('select[name="cpfprofsol"]') && !temSel('input[name="nomeprofsol"]')) {
+        camposAusentes.push('nomeprofsol');
+      }
+    } else if (tela === 'marcar_procedimentos') {
+      if (!temSel('input[type="checkbox"][name^="pa"]')) camposAusentes.push('pa_checkbox');
+    } else if (tela === 'marcar_final') {
+      if (!temSel('textarea[name="observacao"]')) camposAusentes.push('observacao');
+    } else if (tela === 'consulta_amb') {
+      if (!temSel('input[name="cns_paciente"]')) camposAusentes.push('cns_paciente');
+      if (!temSel('input[name="pesquisar"]')) camposAusentes.push('pesquisar');
+    }
+
+    const elsTec = (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function')
+      ? Array.from(document.querySelectorAll('input, select, textarea') || []).filter(el => {
+          if (!el || ehElementoDoMano(el)) return false;
+          const tp = String(el.getAttribute?.('type') || el.type || '').toLowerCase();
+          return tp !== 'hidden';
+        })
+      : [];
+    const tokensEstr = elsTec
+      .slice(0, 80)
+      .map(el => {
+        const tag = String(el.tagName || '').toLowerCase();
+        const tp = tag === 'input' ? String(el.getAttribute?.('type') || el.type || 'text').toLowerCase() : '';
+        const nm = String(el.getAttribute?.('name') || '').trim();
+        return `${tag}:${tp}:${nm.startsWith('pa') && tp === 'checkbox' ? 'pa_cb' : nm}`;
+      })
+      .sort();
+    const assinatura = tokensEstr.length > 0 ? hashEstruturaSimples(`${tela}|${tokensEstr.join(',')}`) : '';
+
+    const telasMonitoradas = new Set([
+      'cadweb_busca',
+      'cadweb_confirmacao',
+      'marcar_passo1',
+      'marcar_procedimentos',
+      'marcar_final',
+      'consulta_amb'
+    ]);
+    const prevAss = (prev.assinaturas && prev.assinaturas[tela]) || '';
+    const mudouAssinatura = Boolean(
+      telasMonitoradas.has(tela) &&
+      prevAss &&
+      assinatura &&
+      prevAss !== assinatura
+    );
+    const alterado = Boolean(camposAusentes.length > 0 || mudouAssinatura);
+    const assinaturas = { ...(prev.assinaturas || {}) };
+    if (telasMonitoradas.has(tela) && assinatura && !prevAss) {
+      assinaturas[tela] = assinatura;
+    }
+
+    const refData = dataAvisoSisreg || docModificado;
+    let resumoTexto = 'SISREG OK';
+    if (alterado) {
+      resumoTexto = 'SISREG mudou';
+    } else if (refData) {
+      resumoTexto = `SISREG OK · ${refData}`;
+    }
+
+    return {
+      tela,
+      alterado,
+      telaAlterada: alterado ? tela : '',
+      camposAusentes,
+      assinatura,
+      assinaturas,
+      docModificado,
+      dataAvisoSisreg,
+      ultimoCheckEm: Date.now(),
+      resumoTexto
+    };
   }
 
   const REGEX_AMB_NEGADO = /\b(neg|negad\w*|indeferid\w*|recusad\w*|rejeitad\w*)\b/;
@@ -2879,12 +3117,12 @@
     if (!tr || !tr.style) return;
     const estilos = {
       agendado: {
-        border: '4px solid #16a34a',
-        bg: '#f0fdf4',
-        color: '#14532d',
-        badgeBg: '#bbf7d0',
-        badgeColor: '#14532d',
-        badgeWeight: '800'
+        border: '4px solid #64748b',
+        bg: '#f1f5f9',
+        color: '#475569',
+        badgeBg: '#e2e8f0',
+        badgeColor: '#334155',
+        badgeWeight: '700'
       },
       pendente: {
         border: '4px solid #d97706',
@@ -3112,14 +3350,13 @@
             : null) || datasLinha[datasLinha.length - 1];
         }
 
-        const pendenteSemDataAgend = categoria === 'pendente' && mapaCols.dataAgend >= 0 && !temDataAgendCol;
-        const dataHora = dataEscolhida ? dataEscolhida.texto : '';
-        const dataNaoVencida = Boolean(
-          categoria !== 'devolvido' &&
-          !pendenteSemDataAgend &&
+        const ehAgendamentoComDataFutura = Boolean(
           dataEscolhida &&
-          dataEscolhida.naoVencida
+          dataEscolhida.naoVencida &&
+          (categoria === 'agendado' || (categoria === 'outro' && temDataAgendCol))
         );
+        const dataHora = dataEscolhida ? dataEscolhida.texto : '';
+        const dataNaoVencida = ehAgendamentoComDataFutura;
 
         let situacao = '';
         if (mapaCols.situacao >= 0 && celulas[mapaCols.situacao]) {
@@ -3696,6 +3933,12 @@
       gap: 3px !important;
     }
     .mf-amb-item.cat-agendado { border-left-color: #16a34a !important; }
+    .mf-amb-item.cat-agendado-passado {
+      background: #f8fafc !important;
+      border-color: #cbd5e1 !important;
+      border-left: 4px solid #64748b !important;
+    }
+    .mf-amb-item.cat-agendado-passado .mf-amb-item-proc { color: #334155 !important; }
     .mf-amb-item.cat-pendente { border-left-color: #d97706 !important; }
     .mf-amb-item.cat-devolvido { border-left-color: #dc2626 !important; }
     .mf-btn-amb {
@@ -3802,6 +4045,7 @@
       font-weight: 700 !important;
     }
     .mf-amb-pill.cat-agendado { background: #dcfce7 !important; color: #166534 !important; }
+    .mf-amb-pill.cat-agendado-passado { background: #e2e8f0 !important; color: #334155 !important; }
     .mf-amb-pill.cat-pendente { background: #fef3c7 !important; color: #92400e !important; }
     .mf-amb-pill.cat-devolvido { background: #fee2e2 !important; color: #991b1b !important; }
     .mf-amb-pill.cat-outro { background: #e2e8f0 !important; color: #334155 !important; }
@@ -3848,14 +4092,38 @@
     #mano-float-footer {
       display: flex !important;
       align-items: center !important;
-      justify-content: center !important;
+      justify-content: space-between !important;
+      flex-wrap: wrap !important;
       gap: 5px !important;
       font-size: 10.5px !important;
       font-weight: 600 !important;
       color: #64748b !important;
-      border-top: 1px solid #f1f5f9 !important;
+      border-top: 1px solid rgba(148, 163, 184, 0.35) !important;
       padding-top: 6px !important;
     }
+    .mf-footer-left {
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 4px !important;
+      min-width: 0 !important;
+    }
+    .mf-sisreg-status-btn {
+      border: 1px solid #86efac !important;
+      background: #dcfce7 !important;
+      color: #14532d !important;
+      border-radius: 999px !important;
+      padding: 2px 7px !important;
+      font-size: 9.5px !important;
+      font-weight: 800 !important;
+      cursor: pointer !important;
+      white-space: nowrap !important;
+    }
+    .mf-sisreg-status-btn.is-alert {
+      border-color: #f59e0b !important;
+      background: #fef3c7 !important;
+      color: #92400e !important;
+    }
+    .mf-sisreg-status-btn:hover { filter: brightness(0.96) !important; }
     #mano-float-reabrir {
       position: fixed !important;
       right: 16px !important;
@@ -3881,16 +4149,58 @@
     }
   `;
 
-  function injetarEstilosPainelFlutuante() {
+  function obterHostUiSisreg() {
     try {
-      if (typeof document.getElementById === 'function' && document.getElementById('mano-float-styles')) return;
-      const parent = document.head || document.body;
-      if (!parent || typeof parent.appendChild !== 'function' || typeof document.createElement !== 'function') return;
-      const styleEl = document.createElement('style');
+      if (
+        typeof window !== 'undefined' &&
+        window.top &&
+        window.top !== window &&
+        window.top.document &&
+        window.top.document.body &&
+        typeof window.top.document.createElement === 'function' &&
+        typeof window.top.document.getElementById === 'function'
+      ) {
+        const topHost = String((window.top.location && window.top.location.host) || '');
+        if (!topHost || topHost === 'sisregiii.saude.gov.br') {
+          return { uiWin: window.top, uiDoc: window.top.document, externo: true };
+        }
+      }
+    } catch (_) {}
+    return { uiWin: window, uiDoc: document, externo: false };
+  }
+
+  function injetarEstilosPainelFlutuante(targetDoc) {
+    const doc = targetDoc || document;
+    try {
+      if (typeof doc.getElementById === 'function' && doc.getElementById('mano-float-styles')) return;
+      const parent = doc.head || doc.body;
+      if (!parent || typeof parent.appendChild !== 'function' || typeof doc.createElement !== 'function') return;
+      const styleEl = doc.createElement('style');
       styleEl.id = 'mano-float-styles';
       styleEl.textContent = MANO_FLOAT_CSS;
       parent.appendChild(styleEl);
     } catch (_) {}
+  }
+
+  function atualizarSeloMonitorSisreg(uiDoc, monitor) {
+    const btn = uiDoc && typeof uiDoc.getElementById === 'function'
+      ? uiDoc.getElementById('mano-float-sisreg-status')
+      : null;
+    if (!btn) return;
+    const m = monitor && typeof monitor === 'object' ? monitor : monitorSisregVazio();
+    const alterado = Boolean(m.alterado);
+    btn.className = `mf-sisreg-status-btn${alterado ? ' is-alert' : ''}`;
+    const dataRef = m.dataAvisoSisreg || m.docModificado || '';
+    if (alterado) {
+      btn.textContent = '⚠️ SISREG mudou';
+      btn.title = `Possível atualização do SISREG III${m.camposAusentes && m.camposAusentes.length ? ` (ausentes: ${m.camposAusentes.join(', ')})` : ''}. Clique para copiar diagnóstico sem PII.`;
+    } else if (dataRef) {
+      btn.textContent = `🟢 SISREG · ${dataRef}`;
+      btn.title = `SISREG III compatível · Última ref.: ${dataRef}${m.docModificado && m.docModificado !== dataRef ? ` · Página: ${m.docModificado}` : ''}.`;
+    } else {
+      btn.textContent = '🟢 SISREG OK';
+      btn.title = 'SISREG III compatível com a versão atual da extensão.';
+    }
   }
 
   function obterEstadoPainelFlutuante() {
@@ -3903,6 +4213,7 @@
         opacidade: 86,
         payload: null,
         ambPayload: null,
+        monitor: null,
         ambFiltroCat: 'todos',
         turbo: null,
         turboTimerId: null,
@@ -4097,7 +4408,8 @@
     st.ultimoMotivoTurboSucesso = Boolean(opcoes && opcoes.sucesso);
     void pararTurboRamSisreg(st.ultimoMotivoTurbo);
     try {
-      const fb = typeof document.getElementById === 'function' ? document.getElementById('mano-float-feedback') : null;
+      const { uiDoc } = obterHostUiSisreg();
+      const fb = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-feedback') : null;
       if (fb) {
         fb.hidden = false;
         if (fb.style) fb.style.color = st.ultimoMotivoTurboSucesso ? '#065f46' : '#b45309';
@@ -4144,7 +4456,8 @@
       const vb = aplicarSinalizacaoBairroCadweb();
       statusBairro = vb ? vb.status : null;
     } else if (telaAtual === 'marcar_procedimentos') {
-      const elEx = typeof document.getElementById === 'function' ? document.getElementById('mano-float-exames') : null;
+      const { uiDoc } = obterHostUiSisreg();
+      const elEx = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-exames') : null;
       const txtEx = elEx ? String(elEx.value || '').trim() : '';
       payloadPasso = txtEx
         ? { ...(st.payload || {}), procedimento_nome: txtEx }
@@ -4185,7 +4498,8 @@
     };
 
     try {
-      const fb = typeof document.getElementById === 'function' ? document.getElementById('mano-float-feedback') : null;
+      const { uiDoc } = obterHostUiSisreg();
+      const fb = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-feedback') : null;
       if (fb) {
         fb.hidden = false;
         if (fb.style) fb.style.color = '#1d4ed8';
@@ -4263,8 +4577,9 @@
         const atualizar = () => {
           timerId = null;
           if (detectarTelaSisreg() !== 'consulta_amb') return;
-          const node = typeof document.getElementById === 'function'
-            ? document.getElementById('mano-float-amb-resumo')
+          const { uiDoc } = obterHostUiSisreg();
+          const node = typeof uiDoc.getElementById === 'function'
+            ? uiDoc.getElementById('mano-float-amb-resumo')
             : null;
           if (node) renderizarResumoAmbPainel(node, obterEstadoPainelFlutuante());
         };
@@ -4294,13 +4609,14 @@
     while (container.firstChild) container.removeChild(container.firstChild);
     const res = extrairResultadosConsultaAmb();
 
-    const headRow = document.createElement('div');
+    const containerDoc = (container && container.ownerDocument) || obterHostUiSisreg().uiDoc || document;
+    const headRow = containerDoc.createElement('div');
     headRow.className = 'mf-amb-head';
-    const headTxt = document.createElement('span');
+    const headTxt = containerDoc.createElement('span');
     headTxt.textContent = res && res.total > 0
       ? `${res.total} solicitação(ões)`
       : 'Consulta AMB';
-    const btnRefresh = document.createElement('button');
+    const btnRefresh = containerDoc.createElement('button');
     btnRefresh.type = 'button';
     btnRefresh.className = 'mf-amb-refresh-btn';
     btnRefresh.textContent = '🔄 Atualizar';
@@ -4314,7 +4630,7 @@
     container.appendChild(headRow);
 
     if (!res || res.total === 0) {
-      const vazioEl = document.createElement('div');
+      const vazioEl = containerDoc.createElement('div');
       vazioEl.className = 'mf-amb-empty';
       vazioEl.textContent = 'Informe ou preencha o CNS e clique em Pesquisar para ver o resumo colorido aqui.';
       container.appendChild(vazioEl);
@@ -4322,7 +4638,7 @@
     }
 
     const filtroAtual = st.ambFiltroCat || 'todos';
-    const chipsRow = document.createElement('div');
+    const chipsRow = containerDoc.createElement('div');
     chipsRow.className = 'mf-amb-chips';
     const defs = [
       { key: 'todos', label: `Todos (${res.total})`, cls: '' },
@@ -4331,7 +4647,7 @@
       { key: 'devolvido', label: `Devolvidos (${res.contadores.devolvido || 0})`, cls: 'cat-devolvido' }
     ];
     for (const def of defs) {
-      const chip = document.createElement('button');
+      const chip = containerDoc.createElement('button');
       chip.type = 'button';
       chip.className = `mf-amb-chip${def.cls ? ` ${def.cls}` : ''}${filtroAtual === def.key ? ' active' : ''}`;
       chip.textContent = def.label;
@@ -4353,51 +4669,55 @@
 
     const ordenados = filtrados.slice().sort((a, b) => rankPrioridadeItemAmb(a) - rankPrioridadeItemAmb(b));
 
-    const listEl = document.createElement('div');
+    const listEl = containerDoc.createElement('div');
     listEl.className = 'mf-amb-list';
     if (ordenados.length === 0) {
-      const semEl = document.createElement('div');
+      const semEl = containerDoc.createElement('div');
       semEl.className = 'mf-amb-empty';
       semEl.textContent = 'Nenhum item nesta categoria.';
       listEl.appendChild(semEl);
     } else {
       for (const item of ordenados) {
-        const card = document.createElement('div');
-        const catCardVisual = (item.categoria === 'outro' && item.dataNaoVencida) ? 'agendado' : item.categoria;
+        const card = containerDoc.createElement('div');
+        const ehAgPassado = item.categoria === 'agendado' && !item.dataNaoVencida;
+        const catCardVisual = item.dataNaoVencida
+          ? 'agendado'
+          : (ehAgPassado ? 'agendado-passado' : item.categoria);
         const extraCardCls = item.negado
           ? ' is-negado'
           : (item.devolvidaLaranja ? ' is-devolvida-laranja' : (item.dataNaoVencida ? ' is-futuro' : ''));
         card.className = `mf-amb-item cat-${catCardVisual}${extraCardCls}`;
-        const procEl = document.createElement('div');
+        const procEl = containerDoc.createElement('div');
         procEl.className = 'mf-amb-item-proc';
         procEl.textContent = item.procedimento;
         card.appendChild(procEl);
 
         if (item.unidade) {
-          const uniEl = document.createElement('div');
+          const uniEl = containerDoc.createElement('div');
           uniEl.className = 'mf-amb-item-unidade';
           uniEl.textContent = item.unidade;
           card.appendChild(uniEl);
         }
 
-        const metaEl = document.createElement('div');
+        const metaEl = containerDoc.createElement('div');
         metaEl.className = 'mf-amb-item-meta';
 
-        const pill = document.createElement('span');
+        const pill = containerDoc.createElement('span');
+        const catPillVisual = ehAgPassado ? 'agendado-passado' : item.categoria;
         const extraPillCls = item.negado ? ' is-negado' : (item.devolvidaLaranja ? ' is-devolvida-laranja' : '');
-        pill.className = `mf-amb-pill cat-${item.categoria}${extraPillCls}`;
+        pill.className = `mf-amb-pill cat-${catPillVisual}${extraPillCls}`;
         pill.textContent = item.situacao || rotuloCategoriaAmb(item.categoria);
         metaEl.appendChild(pill);
 
         if (item.dataHora) {
-          const dtEl = document.createElement('span');
+          const dtEl = containerDoc.createElement('span');
           dtEl.className = item.dataNaoVencida ? 'mf-amb-date-ok' : 'mf-amb-date-vencida';
           dtEl.textContent = item.dataHora;
           metaEl.appendChild(dtEl);
         }
 
         if (item.codigo) {
-          const btnCod = document.createElement('button');
+          const btnCod = containerDoc.createElement('button');
           btnCod.type = 'button';
           btnCod.className = 'mf-amb-copy-btn';
           btnCod.textContent = `Copiar ${item.codigo}`;
@@ -4422,11 +4742,12 @@
 
   function montarOuAtualizarPainelFlutuanteSisreg(payloadForcado, ambPayloadForcado) {
     const telaAtual = detectarTelaSisreg();
-    const existente = typeof document.getElementById === 'function'
-      ? document.getElementById('mano-float-widget')
+    const { uiWin, uiDoc } = obterHostUiSisreg();
+    let existente = typeof uiDoc.getElementById === 'function'
+      ? uiDoc.getElementById('mano-float-widget')
       : null;
-    const reabrirExistente = typeof document.getElementById === 'function'
-      ? document.getElementById('mano-float-reabrir')
+    let reabrirExistente = typeof uiDoc.getElementById === 'function'
+      ? uiDoc.getElementById('mano-float-reabrir')
       : null;
 
     if (!TELAS_PAINEL_FLUTUANTE.has(telaAtual)) {
@@ -4434,11 +4755,20 @@
       if (reabrirExistente && typeof reabrirExistente.remove === 'function') reabrirExistente.remove();
       return null;
     }
-    if (!document.body || typeof document.body.appendChild !== 'function' || typeof document.createElement !== 'function') {
+    if (!uiDoc.body || typeof uiDoc.body.appendChild !== 'function' || typeof uiDoc.createElement !== 'function') {
       return null;
     }
 
-    injetarEstilosPainelFlutuante();
+    if (existente && existente.__manoOwnerWin && existente.__manoOwnerWin !== window) {
+      if (typeof existente.remove === 'function') existente.remove();
+      existente = null;
+    }
+    if (reabrirExistente && reabrirExistente.__manoOwnerWin && reabrirExistente.__manoOwnerWin !== window) {
+      if (typeof reabrirExistente.remove === 'function') reabrirExistente.remove();
+      reabrirExistente = null;
+    }
+
+    injetarEstilosPainelFlutuante(uiDoc);
 
     const st = obterEstadoPainelFlutuante();
     if (payloadForcado !== undefined) {
@@ -4450,13 +4780,14 @@
 
     let reabrirBtn = reabrirExistente;
     if (!reabrirBtn) {
-      reabrirBtn = document.createElement('button');
+      reabrirBtn = uiDoc.createElement('button');
       reabrirBtn.id = 'mano-float-reabrir';
+      reabrirBtn.__manoOwnerWin = window;
       reabrirBtn.type = 'button';
       reabrirBtn.hidden = true;
-      const reabrirIco = document.createElement('span');
+      const reabrirIco = uiDoc.createElement('span');
       definirConteudoEstaticoSvg(reabrirIco, MANO_SVG.clipboard);
-      const reabrirLbl = document.createElement('span');
+      const reabrirLbl = uiDoc.createElement('span');
       reabrirLbl.id = 'mano-float-reabrir-lbl';
       reabrirLbl.textContent = 'RegulaAí · 1/5 ›';
       reabrirBtn.appendChild(reabrirIco);
@@ -4467,44 +4798,45 @@
           montarOuAtualizarPainelFlutuanteSisreg(st.payload);
         });
       }
-      document.body.appendChild(reabrirBtn);
+      uiDoc.body.appendChild(reabrirBtn);
     }
 
     let box = existente;
     if (!box) {
-      box = document.createElement('div');
+      box = uiDoc.createElement('div');
       box.id = 'mano-float-widget';
+      box.__manoOwnerWin = window;
       box.setAttribute?.('data-mano-tela', telaAtual);
 
-      const hdr = document.createElement('div');
+      const hdr = uiDoc.createElement('div');
       hdr.id = 'mano-float-hdr';
-      const hdrTitle = document.createElement('div');
+      const hdrTitle = uiDoc.createElement('div');
       hdrTitle.className = 'mf-hdr-brand';
-      const hdrGrip = document.createElement('span');
+      const hdrGrip = uiDoc.createElement('span');
       hdrGrip.className = 'mf-hdr-grip';
       hdrGrip.title = 'Arraste para mover o painel';
       definirConteudoEstaticoSvg(hdrGrip, MANO_SVG.grip);
-      const hdrIco = document.createElement('span');
+      const hdrIco = uiDoc.createElement('span');
       definirConteudoEstaticoSvg(hdrIco, MANO_SVG.clipboard);
-      const hdrName = document.createElement('span');
+      const hdrName = uiDoc.createElement('span');
       hdrName.className = 'mf-hdr-brand-name';
       hdrName.textContent = 'RegulaAí SISREG';
-      const hdrBadge = document.createElement('span');
+      const hdrBadge = uiDoc.createElement('span');
       hdrBadge.className = 'mf-hdr-badge';
       hdrBadge.textContent = `v${MANO_EXT_VERSION}`;
-      const hdrMiniSteps = document.createElement('div');
+      const hdrMiniSteps = uiDoc.createElement('div');
       hdrMiniSteps.id = 'mano-float-hdr-mini-steps';
       hdrMiniSteps.hidden = true;
-      const miniDots = document.createElement('div');
+      const miniDots = uiDoc.createElement('div');
       miniDots.className = 'mf-mini-dots';
       for (let i = 1; i <= 5; i++) {
-        const ms = document.createElement('span');
+        const ms = uiDoc.createElement('span');
         ms.id = `mano-float-mini-step-${i}`;
         ms.className = 'mf-mini-step';
         ms.textContent = String(i);
         miniDots.appendChild(ms);
       }
-      const miniLabel = document.createElement('span');
+      const miniLabel = uiDoc.createElement('span');
       miniLabel.id = 'mano-float-mini-label';
       miniLabel.textContent = 'Etapa 1/5';
       hdrMiniSteps.appendChild(miniDots);
@@ -4514,10 +4846,10 @@
       hdrTitle.appendChild(hdrName);
       hdrTitle.appendChild(hdrBadge);
 
-      const hdrBtns = document.createElement('div');
+      const hdrBtns = uiDoc.createElement('div');
       hdrBtns.className = 'mf-hdr-btns';
 
-      const btnMin = document.createElement('button');
+      const btnMin = uiDoc.createElement('button');
       btnMin.id = 'mano-float-min';
       btnMin.type = 'button';
       btnMin.className = 'mf-icon-btn';
@@ -4525,7 +4857,7 @@
       btnMin.setAttribute?.('aria-label', 'Minimizar painel');
       definirConteudoEstaticoSvg(btnMin, MANO_SVG.minus);
 
-      const btnClose = document.createElement('button');
+      const btnClose = uiDoc.createElement('button');
       btnClose.id = 'mano-float-close';
       btnClose.type = 'button';
       btnClose.className = 'mf-icon-btn mf-icon-btn-close';
@@ -4538,23 +4870,23 @@
       hdr.appendChild(hdrTitle);
       hdr.appendChild(hdrBtns);
 
-      const corpo = document.createElement('div');
+      const corpo = uiDoc.createElement('div');
       corpo.id = 'mano-float-body';
 
-      const opacityBar = document.createElement('div');
+      const opacityBar = uiDoc.createElement('div');
       opacityBar.id = 'mano-float-opacity-bar';
-      const opacityIco = document.createElement('span');
+      const opacityIco = uiDoc.createElement('span');
       definirConteudoEstaticoSvg(opacityIco, MANO_SVG.drop);
-      const opacityLbl = document.createElement('span');
+      const opacityLbl = uiDoc.createElement('span');
       opacityLbl.textContent = 'Transparência';
-      const opacitySlider = document.createElement('input');
+      const opacitySlider = uiDoc.createElement('input');
       opacitySlider.id = 'mano-float-opacity-slider';
       opacitySlider.type = 'range';
       opacitySlider.min = '35';
       opacitySlider.max = '100';
       opacitySlider.value = String(st.opacidade || 86);
       opacitySlider.setAttribute?.('aria-label', 'Ajustar transparência do painel');
-      const opacityVal = document.createElement('span');
+      const opacityVal = uiDoc.createElement('span');
       opacityVal.id = 'mano-float-opacity-val';
       opacityVal.textContent = `${st.opacidade || 86}%`;
       opacityBar.appendChild(opacityIco);
@@ -4562,38 +4894,38 @@
       opacityBar.appendChild(opacitySlider);
       opacityBar.appendChild(opacityVal);
 
-      const stepperEl = document.createElement('div');
+      const stepperEl = uiDoc.createElement('div');
       stepperEl.id = 'mano-float-stepper';
-      const stepperDots = document.createElement('div');
+      const stepperDots = uiDoc.createElement('div');
       stepperDots.className = 'mf-stepper-dots';
       for (let i = 1; i <= 5; i++) {
-        const bar = document.createElement('span');
+        const bar = uiDoc.createElement('span');
         bar.id = `mano-float-step-bar-${i}`;
         bar.className = 'mf-step-bar';
         bar.textContent = String(i);
         stepperDots.appendChild(bar);
         if (i < 5) {
-          const ln = document.createElement('span');
+          const ln = uiDoc.createElement('span');
           ln.id = `mano-float-step-line-${i}`;
           ln.className = 'mf-step-line';
           stepperDots.appendChild(ln);
         }
       }
-      const stepperLabel = document.createElement('div');
+      const stepperLabel = uiDoc.createElement('div');
       stepperLabel.id = 'mano-float-stepper-label';
       stepperEl.appendChild(stepperDots);
       stepperEl.appendChild(stepperLabel);
 
-      const resumoEl = document.createElement('div');
+      const resumoEl = uiDoc.createElement('div');
       resumoEl.id = 'mano-float-resumo';
-      const resumoIco = document.createElement('span');
+      const resumoIco = uiDoc.createElement('span');
       resumoIco.className = 'mf-resumo-ico';
       definirConteudoEstaticoSvg(resumoIco, MANO_SVG.user);
-      const resumoStack = document.createElement('div');
+      const resumoStack = uiDoc.createElement('div');
       resumoStack.className = 'mf-resumo-stack';
-      const resumoText = document.createElement('span');
+      const resumoText = uiDoc.createElement('span');
       resumoText.id = 'mano-float-resumo-text';
-      const resumoDoc = document.createElement('span');
+      const resumoDoc = uiDoc.createElement('span');
       resumoDoc.id = 'mano-float-resumo-doc';
       resumoDoc.hidden = true;
       resumoStack.appendChild(resumoText);
@@ -4601,39 +4933,39 @@
       resumoEl.appendChild(resumoIco);
       resumoEl.appendChild(resumoStack);
 
-      const bairroStatusEl = document.createElement('div');
+      const bairroStatusEl = uiDoc.createElement('div');
       bairroStatusEl.id = 'mano-float-bairro-status';
       bairroStatusEl.hidden = true;
 
-      const examesEl = document.createElement('textarea');
+      const examesEl = uiDoc.createElement('textarea');
       examesEl.id = 'mano-float-exames';
       examesEl.rows = 2;
       examesEl.placeholder = 'Exames (1 por linha ou vírgula)';
       examesEl.hidden = true;
 
-      const acoesRow = document.createElement('div');
+      const acoesRow = uiDoc.createElement('div');
       acoesRow.id = 'mano-float-actions';
 
-      const btnPreencher = document.createElement('button');
+      const btnPreencher = uiDoc.createElement('button');
       btnPreencher.id = 'mano-float-btn-preencher';
       btnPreencher.type = 'button';
       btnPreencher.className = 'mf-btn mf-btn-sm mf-btn-fill';
-      const btnPreencherIco = document.createElement('span');
+      const btnPreencherIco = uiDoc.createElement('span');
       definirConteudoEstaticoSvg(btnPreencherIco, MANO_SVG.fill);
-      const btnPreencherLbl = document.createElement('span');
+      const btnPreencherLbl = uiDoc.createElement('span');
       btnPreencherLbl.id = 'mano-float-preencher-lbl';
       btnPreencher.appendChild(btnPreencherIco);
       btnPreencher.appendChild(btnPreencherLbl);
 
-      const btnLimpar = document.createElement('button');
+      const btnLimpar = uiDoc.createElement('button');
       btnLimpar.id = 'mano-float-btn-limpar';
       btnLimpar.type = 'button';
       btnLimpar.className = 'mf-btn mf-btn-sm mf-btn-clear';
       btnLimpar.title = 'Descartar paciente da memória RAM';
       btnLimpar.setAttribute?.('aria-label', 'Descartar paciente da memória RAM');
-      const btnLimparIco = document.createElement('span');
+      const btnLimparIco = uiDoc.createElement('span');
       definirConteudoEstaticoSvg(btnLimparIco, MANO_SVG.trash);
-      const btnLimparLbl = document.createElement('span');
+      const btnLimparLbl = uiDoc.createElement('span');
       btnLimparLbl.textContent = 'Descartar';
       btnLimpar.appendChild(btnLimparIco);
       btnLimpar.appendChild(btnLimparLbl);
@@ -4641,29 +4973,29 @@
       acoesRow.appendChild(btnPreencher);
       acoesRow.appendChild(btnLimpar);
 
-      const navRow = document.createElement('div');
+      const navRow = uiDoc.createElement('div');
       navRow.id = 'mano-float-nav-row';
 
-      const btnVoltar = document.createElement('button');
+      const btnVoltar = uiDoc.createElement('button');
       btnVoltar.id = 'mano-float-btn-voltar';
       btnVoltar.type = 'button';
       btnVoltar.className = 'mf-btn mf-btn-back';
       btnVoltar.hidden = true;
-      const btnVoltarIco = document.createElement('span');
+      const btnVoltarIco = uiDoc.createElement('span');
       definirConteudoEstaticoSvg(btnVoltarIco, MANO_SVG.arrowLeft);
-      const btnVoltarLbl = document.createElement('span');
+      const btnVoltarLbl = uiDoc.createElement('span');
       btnVoltarLbl.textContent = 'Voltar';
       btnVoltar.appendChild(btnVoltarIco);
       btnVoltar.appendChild(btnVoltarLbl);
 
-      const btnAvancar = document.createElement('button');
+      const btnAvancar = uiDoc.createElement('button');
       btnAvancar.id = 'mano-float-btn-avancar';
       btnAvancar.type = 'button';
       btnAvancar.className = 'mf-btn mf-btn-next';
       btnAvancar.hidden = true;
-      const btnAvancarLbl = document.createElement('span');
+      const btnAvancarLbl = uiDoc.createElement('span');
       btnAvancarLbl.id = 'mano-float-avancar-lbl';
-      const btnAvancarIco = document.createElement('span');
+      const btnAvancarIco = uiDoc.createElement('span');
       definirConteudoEstaticoSvg(btnAvancarIco, MANO_SVG.arrowRight);
       btnAvancar.appendChild(btnAvancarLbl);
       btnAvancar.appendChild(btnAvancarIco);
@@ -4671,81 +5003,90 @@
       navRow.appendChild(btnVoltar);
       navRow.appendChild(btnAvancar);
 
-      const ambResumoEl = document.createElement('div');
+      const ambResumoEl = uiDoc.createElement('div');
       ambResumoEl.id = 'mano-float-amb-resumo';
       ambResumoEl.hidden = true;
 
-      const travaFinalEl = document.createElement('div');
+      const travaFinalEl = uiDoc.createElement('div');
       travaFinalEl.id = 'mano-float-trava-final';
       travaFinalEl.hidden = true;
-      const travaIco = document.createElement('span');
+      const travaIco = uiDoc.createElement('span');
       travaIco.className = 'mf-trava-ico';
       definirConteudoEstaticoSvg(travaIco, MANO_SVG.lock);
-      const travaTxt = document.createElement('span');
+      const travaTxt = uiDoc.createElement('span');
       travaTxt.textContent = 'Última fase: botão Passar proibido — confira e clique manualmente em Enviar no SISREG.';
       travaFinalEl.appendChild(travaIco);
       travaFinalEl.appendChild(travaTxt);
 
-      const feedbackEl = document.createElement('div');
+      const feedbackEl = uiDoc.createElement('div');
       feedbackEl.id = 'mano-float-feedback';
       feedbackEl.hidden = true;
 
-      const rodapeEl = document.createElement('div');
+      const rodapeEl = uiDoc.createElement('div');
       rodapeEl.id = 'mano-float-footer';
-      const rodapeIco = document.createElement('span');
+      const rodapeLeft = uiDoc.createElement('span');
+      rodapeLeft.className = 'mf-footer-left';
+      const rodapeIco = uiDoc.createElement('span');
       definirConteudoEstaticoSvg(rodapeIco, MANO_SVG.lock);
-      const rodapeTxt = document.createElement('span');
+      const rodapeTxt = uiDoc.createElement('span');
       rodapeTxt.id = 'mano-float-footer-txt';
       rodapeTxt.textContent = 'Nunca clica em Enviar/Confirmar final';
-      rodapeEl.appendChild(rodapeIco);
-      rodapeEl.appendChild(rodapeTxt);
+      rodapeLeft.appendChild(rodapeIco);
+      rodapeLeft.appendChild(rodapeTxt);
+      const btnSisregStatus = uiDoc.createElement('button');
+      btnSisregStatus.id = 'mano-float-sisreg-status';
+      btnSisregStatus.type = 'button';
+      btnSisregStatus.className = 'mf-sisreg-status-btn';
+      btnSisregStatus.textContent = '🟢 SISREG OK';
+      rodapeEl.appendChild(rodapeLeft);
+      rodapeEl.appendChild(btnSisregStatus);
 
-      const btnAmbEtapa2 = document.createElement('button');
+      const btnAmbEtapa2 = uiDoc.createElement('button');
       btnAmbEtapa2.id = 'mano-float-btn-amb-etapa2';
       btnAmbEtapa2.type = 'button';
       btnAmbEtapa2.className = 'mf-btn mf-btn-amb';
       btnAmbEtapa2.hidden = true;
-      const btnAmbEtapa2Lbl = document.createElement('span');
+      const btnAmbEtapa2Lbl = uiDoc.createElement('span');
       btnAmbEtapa2Lbl.id = 'mano-float-amb-etapa2-lbl';
       btnAmbEtapa2Lbl.textContent = '🔎 Pesquisar AMB';
       btnAmbEtapa2.appendChild(btnAmbEtapa2Lbl);
 
-      const btnTurbo = document.createElement('button');
+      const btnTurbo = uiDoc.createElement('button');
       btnTurbo.id = 'mano-float-btn-turbo';
       btnTurbo.type = 'button';
       btnTurbo.className = 'mf-btn mf-btn-turbo';
       btnTurbo.hidden = true;
-      const btnTurboIco = document.createElement('span');
+      const btnTurboIco = uiDoc.createElement('span');
       btnTurboIco.id = 'mano-float-turbo-ico';
       definirConteudoEstaticoSvg(btnTurboIco, MANO_SVG.bolt);
-      const btnTurboLbl = document.createElement('span');
+      const btnTurboLbl = uiDoc.createElement('span');
       btnTurboLbl.id = 'mano-float-turbo-lbl';
       btnTurboLbl.textContent = 'Turbo · Ir até a Etapa 5';
       btnTurbo.appendChild(btnTurboIco);
       btnTurbo.appendChild(btnTurboLbl);
 
-      const compactBar = document.createElement('div');
+      const compactBar = uiDoc.createElement('div');
       compactBar.id = 'mano-float-compact-bar';
       compactBar.hidden = true;
-      const cmpVoltar = document.createElement('button');
+      const cmpVoltar = uiDoc.createElement('button');
       cmpVoltar.id = 'mano-float-cmp-voltar';
       cmpVoltar.type = 'button';
       cmpVoltar.className = 'mf-btn mf-btn-back mf-btn-cmp-back';
       cmpVoltar.title = 'Voltar etapa';
       definirConteudoEstaticoSvg(cmpVoltar, MANO_SVG.arrowLeft);
-      const cmpAvancar = document.createElement('button');
+      const cmpAvancar = uiDoc.createElement('button');
       cmpAvancar.id = 'mano-float-cmp-avancar';
       cmpAvancar.type = 'button';
       cmpAvancar.className = 'mf-btn mf-btn-next mf-btn-cmp-next';
-      const cmpAvLbl = document.createElement('span');
+      const cmpAvLbl = uiDoc.createElement('span');
       cmpAvLbl.id = 'mano-float-cmp-avancar-lbl';
       cmpAvLbl.textContent = 'Pesquisar →';
       cmpAvancar.appendChild(cmpAvLbl);
-      const cmpTurbo = document.createElement('button');
+      const cmpTurbo = uiDoc.createElement('button');
       cmpTurbo.id = 'mano-float-cmp-turbo';
       cmpTurbo.type = 'button';
       cmpTurbo.className = 'mf-btn mf-btn-turbo mf-btn-cmp-turbo';
-      const cmpTurboLbl = document.createElement('span');
+      const cmpTurboLbl = uiDoc.createElement('span');
       cmpTurboLbl.id = 'mano-float-cmp-turbo-lbl';
       cmpTurboLbl.textContent = '⚡ Turbo';
       cmpTurbo.appendChild(cmpTurboLbl);
@@ -4766,6 +5107,32 @@
       corpo.appendChild(travaFinalEl);
       corpo.appendChild(rodapeEl);
 
+      if (typeof btnSisregStatus.addEventListener === 'function') {
+        btnSisregStatus.addEventListener('click', () => {
+          const mAtual = inspecionarMudancaSisregTela(st.monitor);
+          st.monitor = mAtual;
+          void salvarMonitorSisregRam(mAtual);
+          atualizarSeloMonitorSisreg(uiDoc, mAtual);
+          feedbackEl.hidden = false;
+          if (mAtual.alterado) {
+            if (feedbackEl.style) feedbackEl.style.color = '#92400e';
+            const det = mAtual.camposAusentes.length > 0
+              ? `campos ausentes: ${mAtual.camposAusentes.join(', ')}`
+              : 'estrutura da tela alterada';
+            feedbackEl.textContent = `⚠️ Possível atualização do SISREG (${det}).`;
+            try {
+              if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                void navigator.clipboard.writeText(JSON.stringify(coletarDiagnosticoSomenteLeitura(), null, 2)).catch(() => {});
+              }
+            } catch {}
+          } else {
+            if (feedbackEl.style) feedbackEl.style.color = '#065f46';
+            const ref = mAtual.dataAvisoSisreg || mAtual.docModificado || 'não informada pelo site';
+            feedbackEl.textContent = `🟢 SISREG III compatível · Última ref.: ${ref}.`;
+          }
+        });
+      }
+
       if (typeof opacitySlider.addEventListener === 'function') {
         const marcarAjustando = ativo => {
           if (!box || !box.classList) return;
@@ -4782,7 +5149,12 @@
           const val = aplicarVariaveisOpacidadePainel(box, opacitySlider.value);
           st.opacidade = val;
           opacityVal.textContent = `${val}%`;
-          void salvarUiPrefsRamSisreg({ opacidade: val, compacto: Boolean(st.minimizado) });
+          void salvarUiPrefsRamSisreg({
+            opacidade: val,
+            compacto: Boolean(st.minimizado),
+            posLeft: st.posLeft,
+            posTop: st.posTop
+          });
         });
       }
 
@@ -4855,12 +5227,17 @@
       box.appendChild(compactBar);
       box.appendChild(corpo);
       box.appendChild(feedbackEl);
-      document.body.appendChild(box);
+      uiDoc.body.appendChild(box);
 
       if (typeof btnMin.addEventListener === 'function') {
         btnMin.addEventListener('click', () => {
           st.minimizado = !st.minimizado;
-          void salvarUiPrefsRamSisreg({ opacidade: st.opacidade || 86, compacto: Boolean(st.minimizado) });
+          void salvarUiPrefsRamSisreg({
+            opacidade: st.opacidade || 86,
+            compacto: Boolean(st.minimizado),
+            posLeft: st.posLeft,
+            posTop: st.posTop
+          });
           montarOuAtualizarPainelFlutuanteSisreg(st.payload);
         });
       }
@@ -4961,7 +5338,7 @@
         });
       }
 
-      if (typeof hdr.addEventListener === 'function' && typeof document.addEventListener === 'function') {
+      if (typeof hdr.addEventListener === 'function' && typeof uiDoc.addEventListener === 'function') {
         const setEstiloImp = (prop, val) => {
           if (!box.style) return;
           if (typeof box.style.setProperty === 'function') {
@@ -4971,6 +5348,7 @@
           }
         };
         let arrastando = false;
+        let moveu = false;
         let offX = 0;
         let offY = 0;
         hdr.addEventListener('mousedown', ev => {
@@ -4978,33 +5356,61 @@
           if (typeof box.getBoundingClientRect !== 'function') return;
           const rect = box.getBoundingClientRect();
           arrastando = true;
+          moveu = false;
           offX = ev.clientX - rect.left;
           offY = ev.clientY - rect.top;
         });
-        document.addEventListener('mousemove', ev => {
+        const onMouseMove = ev => {
           if (!arrastando || !box.style) return;
-          const maxL = typeof window.innerWidth === 'number' && window.innerWidth > 120
-            ? Math.max(8, window.innerWidth - (box.offsetWidth || 320) - 8)
+          const maxL = typeof uiWin.innerWidth === 'number' && uiWin.innerWidth > 120
+            ? Math.max(8, uiWin.innerWidth - (box.offsetWidth || 336) - 8)
             : 4000;
-          const maxT = typeof window.innerHeight === 'number' && window.innerHeight > 120
-            ? Math.max(8, window.innerHeight - 60)
+          const maxT = typeof uiWin.innerHeight === 'number' && uiWin.innerHeight > 120
+            ? Math.max(8, uiWin.innerHeight - 60)
             : 4000;
           const x = Math.max(8, Math.min(ev.clientX - offX, maxL));
           const y = Math.max(8, Math.min(ev.clientY - offY, maxT));
+          moveu = true;
           st.posLeft = x;
           st.posTop = y;
           setEstiloImp('left', `${x}px`);
           setEstiloImp('top', `${y}px`);
           setEstiloImp('right', 'auto');
           setEstiloImp('bottom', 'auto');
-        });
-        document.addEventListener('mouseup', () => {
+        };
+        const onMouseUp = () => {
+          if (arrastando && moveu) {
+            void salvarUiPrefsRamSisreg({
+              opacidade: st.opacidade || 86,
+              compacto: Boolean(st.minimizado),
+              posLeft: st.posLeft,
+              posTop: st.posTop
+            });
+          }
           arrastando = false;
-        });
+          moveu = false;
+        };
+        const onWinBlur = () => {
+          arrastando = false;
+          moveu = false;
+        };
+        uiDoc.addEventListener('mousemove', onMouseMove);
+        uiDoc.addEventListener('mouseup', onMouseUp);
+        if (typeof uiWin.addEventListener === 'function') {
+          uiWin.addEventListener('blur', onWinBlur);
+        }
+        const limparListenersDrag = () => {
+          if (typeof uiDoc.removeEventListener === 'function') {
+            uiDoc.removeEventListener('mousemove', onMouseMove);
+            uiDoc.removeEventListener('mouseup', onMouseUp);
+          }
+          if (typeof uiWin.removeEventListener === 'function') {
+            uiWin.removeEventListener('blur', onWinBlur);
+          }
+        };
         if (typeof window.addEventListener === 'function') {
-          window.addEventListener('blur', () => {
-            arrastando = false;
-          });
+          window.addEventListener('pagehide', limparListenersDrag, { once: true });
+          window.addEventListener('unload', limparListenersDrag, { once: true });
         }
       }
     }
@@ -5019,43 +5425,53 @@
     };
     box.setAttribute?.('data-mano-tela', telaAtual);
     if (st.posLeft !== null && st.posTop !== null && box.style) {
-      setEstiloBox('left', `${st.posLeft}px`);
-      setEstiloBox('top', `${st.posTop}px`);
+      const maxL = typeof uiWin.innerWidth === 'number' && uiWin.innerWidth > 120
+        ? Math.max(8, uiWin.innerWidth - (box.offsetWidth || 336) - 8)
+        : 4000;
+      const maxT = typeof uiWin.innerHeight === 'number' && uiWin.innerHeight > 120
+        ? Math.max(8, uiWin.innerHeight - 60)
+        : 4000;
+      const clampL = Math.max(8, Math.min(Number(st.posLeft) || 8, maxL));
+      const clampT = Math.max(8, Math.min(Number(st.posTop) || 8, maxT));
+      st.posLeft = clampL;
+      st.posTop = clampT;
+      setEstiloBox('left', `${clampL}px`);
+      setEstiloBox('top', `${clampT}px`);
       setEstiloBox('right', 'auto');
       setEstiloBox('bottom', 'auto');
     }
 
-    const corpoEl = typeof document.getElementById === 'function' ? document.getElementById('mano-float-body') : null;
-    const compactBarNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-compact-bar') : null;
-    const hdrMiniStepsNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-hdr-mini-steps') : null;
-    const opacitySliderNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-opacity-slider') : null;
-    const opacityValNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-opacity-val') : null;
-    const minEl = typeof document.getElementById === 'function' ? document.getElementById('mano-float-min') : null;
-    const reabrirLblNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-reabrir-lbl') : null;
+    const corpoEl = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-body') : null;
+    const compactBarNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-compact-bar') : null;
+    const hdrMiniStepsNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-hdr-mini-steps') : null;
+    const opacitySliderNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-opacity-slider') : null;
+    const opacityValNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-opacity-val') : null;
+    const minEl = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-min') : null;
+    const reabrirLblNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-reabrir-lbl') : null;
     const stepperDotsNode = typeof box.querySelector === 'function' ? box.querySelector('.mf-stepper-dots') : null;
-    const stepperLblNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-stepper-label') : null;
-    const resumoTextNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-resumo-text') : null;
-    const resumoDocNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-resumo-doc') : null;
-    const bairroNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-bairro-status') : null;
-    const examesNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-exames') : null;
-    const btnFillNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-btn-preencher') : null;
-    const btnFillLblNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-preencher-lbl') : null;
-    const btnClrNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-btn-limpar') : null;
-    const navRowNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-nav-row') : null;
-    const btnVoltarNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-btn-voltar') : null;
-    const btnAvNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-btn-avancar') : null;
-    const btnAvLblNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-avancar-lbl') : null;
-    const btnTurboNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-btn-turbo') : null;
-    const btnTurboIcoNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-turbo-ico') : null;
-    const btnTurboLblNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-turbo-lbl') : null;
-    const cmpVoltarNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-cmp-voltar') : null;
-    const cmpAvNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-cmp-avancar') : null;
-    const cmpAvLblNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-cmp-avancar-lbl') : null;
-    const cmpTurboNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-cmp-turbo') : null;
-    const cmpTurboLblNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-cmp-turbo-lbl') : null;
-    const ambResumoNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-amb-resumo') : null;
-    const travaFinalNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-trava-final') : null;
-    const rodapeTxtNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-footer-txt') : null;
+    const stepperLblNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-stepper-label') : null;
+    const resumoTextNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-resumo-text') : null;
+    const resumoDocNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-resumo-doc') : null;
+    const bairroNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-bairro-status') : null;
+    const examesNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-exames') : null;
+    const btnFillNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-btn-preencher') : null;
+    const btnFillLblNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-preencher-lbl') : null;
+    const btnClrNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-btn-limpar') : null;
+    const navRowNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-nav-row') : null;
+    const btnVoltarNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-btn-voltar') : null;
+    const btnAvNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-btn-avancar') : null;
+    const btnAvLblNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-avancar-lbl') : null;
+    const btnTurboNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-btn-turbo') : null;
+    const btnTurboIcoNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-turbo-ico') : null;
+    const btnTurboLblNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-turbo-lbl') : null;
+    const cmpVoltarNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-cmp-voltar') : null;
+    const cmpAvNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-cmp-avancar') : null;
+    const cmpAvLblNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-cmp-avancar-lbl') : null;
+    const cmpTurboNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-cmp-turbo') : null;
+    const cmpTurboLblNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-cmp-turbo-lbl') : null;
+    const ambResumoNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-amb-resumo') : null;
+    const travaFinalNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-trava-final') : null;
+    const rodapeTxtNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-footer-txt') : null;
     const ehConsultaAmb = telaAtual === 'consulta_amb';
 
     const opAtual = aplicarVariaveisOpacidadePainel(box, st.opacidade || 86);
@@ -5074,25 +5490,29 @@
 
     if (!ehConsultaAmb) {
       for (let i = 1; i <= 5; i++) {
-        const bar = typeof document.getElementById === 'function' ? document.getElementById(`mano-float-step-bar-${i}`) : null;
+        const bar = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById(`mano-float-step-bar-${i}`) : null;
         if (bar) {
           bar.className = `mf-step-bar${i < indiceEtapa ? ' done' : (i === indiceEtapa ? ' active' : '')}`;
           bar.textContent = i < indiceEtapa ? '✓' : String(i);
         }
-        const ln = typeof document.getElementById === 'function' ? document.getElementById(`mano-float-step-line-${i}`) : null;
+        const ln = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById(`mano-float-step-line-${i}`) : null;
         if (ln) {
           ln.className = `mf-step-line${i < indiceEtapa ? ' done' : ''}`;
         }
-        const ms = typeof document.getElementById === 'function' ? document.getElementById(`mano-float-mini-step-${i}`) : null;
+        const ms = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById(`mano-float-mini-step-${i}`) : null;
         if (ms) {
           ms.className = `mf-mini-step${i < indiceEtapa ? ' done' : (i === indiceEtapa ? ' active' : '')}`;
           ms.textContent = i < indiceEtapa ? '✓' : String(i);
         }
       }
-      const miniLabelNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-mini-label') : null;
+      const miniLabelNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-mini-label') : null;
       if (miniLabelNode) {
         miniLabelNode.textContent = `Etapa ${indiceEtapa}/5`;
       }
+    }
+
+    if (st.monitor) {
+      atualizarSeloMonitorSisreg(uiDoc, st.monitor);
     }
 
     if (stepperLblNode) {
@@ -5224,11 +5644,11 @@
       }
     }
 
-    const btnAmbEtapa2Node = typeof document.getElementById === 'function'
-      ? document.getElementById('mano-float-btn-amb-etapa2')
+    const btnAmbEtapa2Node = typeof uiDoc.getElementById === 'function'
+      ? uiDoc.getElementById('mano-float-btn-amb-etapa2')
       : null;
-    const btnAmbEtapa2LblNode = typeof document.getElementById === 'function'
-      ? document.getElementById('mano-float-amb-etapa2-lbl')
+    const btnAmbEtapa2LblNode = typeof uiDoc.getElementById === 'function'
+      ? uiDoc.getElementById('mano-float-amb-etapa2-lbl')
       : null;
     if (btnAmbEtapa2Node) {
       if (telaAtual === 'cadweb_confirmacao') {
@@ -5356,7 +5776,7 @@
       travaFinalNode.hidden = telaAtual !== 'marcar_final';
     }
 
-    const feedbackNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-feedback') : null;
+    const feedbackNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-feedback') : null;
     if (ehConsultaAmb && cnsAmbAtivo) {
       if (st.ambPayload && st.ambPayload.auto_pesquisar_pendente) {
         executarBuscaAmbAutomatica(st.ambPayload);
@@ -5434,8 +5854,9 @@
     const enviadoEmAmb = ambAtivo && Number(ambAtivo.enviado_em);
     st.ultimoAmbAutoKey = `${cns15}|${enviadoEmAmb || ''}`;
 
-    const feedbackNode = typeof document.getElementById === 'function'
-      ? document.getElementById('mano-float-feedback')
+    const { uiDoc: ambUiDoc } = obterHostUiSisreg();
+    const feedbackNode = typeof ambUiDoc.getElementById === 'function'
+      ? ambUiDoc.getElementById('mano-float-feedback')
       : null;
 
     if (ambAtivo && ambAtivo.auto_pesquisar_pendente) {
@@ -5477,6 +5898,9 @@
   window.__regulaAiIniciarTurbo = iniciarTurboSisreg;
   window.__regulaAiPararTurbo = pararTurboSisreg;
   window.__regulaAiExecutarPassoTurbo = executarPassoTurboAtual;
+  window.__regulaAiObterHostUi = obterHostUiSisreg;
+  window.__regulaAiExtrairDataAvisos = extrairDataRecenteAvisosSisreg;
+  window.__regulaAiVerificarSisregMonitor = inspecionarMudancaSisregTela;
 
   try {
     const telaInit = detectarTelaSisreg();
@@ -5487,21 +5911,34 @@
       (chrome.runtime && typeof chrome.runtime.sendMessage === 'function') ||
       (chrome.storage && chrome.storage.session && typeof chrome.storage.session.get === 'function')
     );
+    if (telaInit === 'avisos' && temChromePayload) {
+      const dataAviso = extrairDataRecenteAvisosSisreg();
+      const docMod = formatarDataLastModifiedSisreg(typeof document !== 'undefined' ? document.lastModified : '');
+      if (dataAviso || docMod) {
+        void salvarMonitorSisregRam({ dataAvisoSisreg: dataAviso, docModificado: docMod, ultimoCheckEm: Date.now() });
+      }
+    }
     if (TELAS_PAINEL_FLUTUANTE.has(telaInit)) {
       if (temChromePayload) {
         void Promise.all([
           lerPayloadRamSisreg(),
           lerConsultaAmbRamSisreg(),
           lerTurboRamSisreg(),
-          lerUiPrefsRamSisreg()
+          lerUiPrefsRamSisreg(),
+          lerMonitorSisregRam()
         ])
-          .then(([payload, amb, turbo, prefs]) => {
+          .then(([payload, amb, turbo, prefs, monitor]) => {
             try {
               const stInit = obterEstadoPainelFlutuante();
               if (prefs && typeof prefs === 'object') {
                 stInit.opacidade = Math.max(35, Math.min(100, Math.round(Number(prefs.opacidade) || 86)));
                 stInit.minimizado = Boolean(prefs.compacto);
+                stInit.posLeft = normalizarPosUiPref(prefs.posLeft);
+                stInit.posTop = normalizarPosUiPref(prefs.posTop);
               }
+              const monAtual = inspecionarMudancaSisregTela(monitor);
+              stInit.monitor = monAtual;
+              void salvarMonitorSisregRam(monAtual);
               stInit.turbo = turbo && turbo.ativo ? turbo : null;
               montarOuAtualizarPainelFlutuanteSisreg(payload, amb);
               if (stInit.turbo && stInit.turbo.ativo && detectarTelaSisreg() !== 'consulta_amb') {
@@ -5511,6 +5948,8 @@
           })
           .catch(() => {});
       } else {
+        const stInit = obterEstadoPainelFlutuante();
+        stInit.monitor = inspecionarMudancaSisregTela(null);
         montarOuAtualizarPainelFlutuanteSisreg(null, null);
       }
     } else if (temChromePayload && (telaInit === 'marcar_outro' || telaInit === 'cadweb_outro' || telaInit === 'login')) {

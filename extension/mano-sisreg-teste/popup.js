@@ -1,4 +1,4 @@
-// Popup do RegulaAí · SISREG III (v1.7.9)
+// Popup do RegulaAí · SISREG III (v1.8.0)
 // Lê o payload temporário em RAM (chrome.storage.session), detecta a tela atual
 // do SISREG III e preenche visivelmente apenas os campos da tela aberta.
 const SISREG_ORIGIN_PREFIX = 'https://sisregiii.saude.gov.br/';
@@ -359,7 +359,7 @@ async function inspecionarTabSisreg() {
     _telaPrincipal = escolherTelaPrincipal(frames);
     _ultimoDiagnostico = {
       extensao: 'regulaai-sisreg',
-      versao: '1.7.9',
+      versao: '1.8.0',
       coletadoEm: new Date().toISOString(),
       telaPrincipal: _telaPrincipal,
       totalFrames: frames.length,
@@ -563,6 +563,45 @@ async function copiarDiagnostico() {
   }
 }
 
+function renderizarMonitorSisregPopup(monitor) {
+  const el = document.getElementById('popup-sisreg-monitor');
+  if (!el) return;
+  const m = monitor && typeof monitor === 'object' ? monitor : null;
+  if (m && m.alterado) {
+    el.style.color = '#92400e';
+    const det = Array.isArray(m.camposAusentes) && m.camposAusentes.length > 0
+      ? ` (${m.camposAusentes.join(', ')})`
+      : '';
+    el.textContent = `⚠️ Possível atualização detectada no SISREG${det}`;
+    return;
+  }
+  el.style.color = '#14532d';
+  const ref = (m && (m.dataAvisoSisreg || m.docModificado)) || '';
+  el.textContent = ref
+    ? `🟢 SISREG III: Compatível · Último aviso/ref.: ${ref}`
+    : '🟢 SISREG III: Compatível';
+}
+
+function carregarMonitorSisregPopup() {
+  return new Promise(resolve => {
+    try {
+      if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {
+        chrome.runtime.sendMessage({ type: 'REGULAAI_BG_SISREG_MONITOR_GET' }, resp => {
+          if (!chrome.runtime.lastError && resp && resp.ok) {
+            renderizarMonitorSisregPopup(resp.monitor);
+          } else {
+            renderizarMonitorSisregPopup(null);
+          }
+          resolve();
+        });
+        return;
+      }
+    } catch {}
+    renderizarMonitorSisregPopup(null);
+    resolve();
+  });
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('btn-preencher')?.addEventListener('click', executarPreenchimentoTela);
   document.getElementById('btn-voltar')?.addEventListener('click', executarVoltarFase);
@@ -570,6 +609,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('btn-testar')?.addEventListener('click', async () => {
     await carregarPayloadMemoria();
     await carregarConsultaAmbMemoria();
+    await carregarMonitorSisregPopup();
     await inspecionarTabSisreg();
   });
   document.getElementById('btn-limpar-memoria')?.addEventListener('click', limparMemoriaExtensao);
@@ -578,5 +618,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   await carregarPayloadMemoria();
   await carregarConsultaAmbMemoria();
+  await carregarMonitorSisregPopup();
   await inspecionarTabSisreg();
 });

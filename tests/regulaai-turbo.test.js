@@ -197,7 +197,7 @@ function criarTelaSisreg(pathname, bodyElements = [], chromeMock = undefined) {
   return { window, document, body };
 }
 
-test('RegulaAí v1.7.9: layout translúcido com slider, CNS em blocos, modo compacto, recolhido e botão Turbo', () => {
+test('RegulaAí v1.8.0: layout translúcido com slider, CNS em blocos, modo compacto, recolhido e botão Turbo', () => {
   const inpCns = criarEl('input', { name: 'nu_cns', type: 'text' });
   const btnPesq = criarEl('input', { name: 'btn_pesquisar', type: 'button', value: 'Pesquisar' });
   const ctx = criarTelaSisreg('/cgi-bin/cadweb50', [inpCns, btnPesq]);
@@ -247,7 +247,7 @@ test('RegulaAí v1.7.9: layout translúcido com slider, CNS em blocos, modo comp
   assert.equal(ctx.document.getElementById('mano-float-reabrir-lbl').textContent, 'RegulaAí · 1/5 ›');
 });
 
-test('RegulaAí v1.7.9 Turbo: avança Etapas 1→2→3→4 e para na Etapa 5 sem clicar em Enviar', () => {
+test('RegulaAí v1.8.0 Turbo: avança Etapas 1→2→3→4 e para na Etapa 5 sem clicar em Enviar', () => {
   const payload = {
     patient_id: 42,
     enviado_em: 5000,
@@ -341,7 +341,7 @@ test('RegulaAí v1.7.9 Turbo: avança Etapas 1→2→3→4 e para na Etapa 5 sem
   assert.equal(r5.motivo.includes('Etapa 5/5'), true);
 });
 
-test('RegulaAí v1.7.9 Turbo: para imediatamente em bairro fora da área, unidade pendente, exame não encontrado e anti-loop', () => {
+test('RegulaAí v1.8.0 Turbo: para imediatamente em bairro fora da área, unidade pendente, exame não encontrado e anti-loop', () => {
   // 1) Bairro fora da área (BOA VIAGEM)
   const tblB = criarEl('table');
   const trB = criarEl('tr');
@@ -416,7 +416,7 @@ test('RegulaAí v1.7.9 Turbo: para imediatamente em bairro fora da área, unidad
   assert.equal(rLoop.motivo.includes('mesma tela'), true);
 });
 
-test('RegulaAí v1.7.9 background.js: sanitizarEstadoTurbo nunca grava dados de paciente', () => {
+test('RegulaAí v1.8.0 background.js: sanitizarEstadoTurbo nunca grava dados de paciente', () => {
   const sandbox = {
     Date, Math, Number, String, Boolean, Array, Object, Set, RegExp, Promise, console,
     chrome: undefined
@@ -442,7 +442,7 @@ test('RegulaAí v1.7.9 background.js: sanitizarEstadoTurbo nunca grava dados de 
   assert.equal('cpf' in out, false);
 });
 
-test('RegulaAí v1.7.9 regressão: cabeçalho compacto sem sobreposição, transparência real em todas as partes e feedback visível no compacto', () => {
+test('RegulaAí v1.8.0 regressão: cabeçalho compacto sem sobreposição, transparência real em todas as partes e feedback visível no compacto', () => {
   const inpCns = criarEl('input', { name: 'nu_cns', type: 'text' });
   const btnPesq = criarEl('input', { name: 'btn_pesquisar', type: 'button', value: 'Pesquisar' });
   const ctx = criarTelaSisreg('/cgi-bin/cadweb50', [inpCns, btnPesq]);
@@ -492,7 +492,7 @@ test('RegulaAí v1.7.9 regressão: cabeçalho compacto sem sobreposição, trans
   assert.equal(CONTENT_JS.includes('#mano-float-widget:hover:not(.is-adjusting-opacity)'), true);
 });
 
-test('RegulaAí v1.7.9 regressão Turbo: Etapa 4 com max_count=1 após auto-preenchimento avança sem falso limite', () => {
+test('RegulaAí v1.8.0 regressão Turbo: Etapa 4 com max_count=1 após auto-preenchimento avança sem falso limite', () => {
   const payload = {
     patient_id: 99,
     enviado_em: 9900,
@@ -523,7 +523,7 @@ test('RegulaAí v1.7.9 regressão Turbo: Etapa 4 com max_count=1 após auto-pree
   assert.equal(btnAv4._clicks, 1);
 });
 
-test('RegulaAí v1.7.9 regressão Turbo: Etapa 3 com "TODAS" em upsexec/centralexec avança, mas "Selecione" bloqueia', () => {
+test('RegulaAí v1.8.0 regressão Turbo: Etapa 3 com "TODAS" em upsexec/centralexec avança, mas "Selecione" bloqueia', () => {
   const payload = {
     patient_id: 100,
     enviado_em: 10000,
@@ -608,4 +608,161 @@ test('RegulaAí v1.7.9 regressão Turbo: feedback de parada aparece no modo comp
   assert.equal(fb.hidden, false);
   assert.equal(fb.textContent.includes('bairro'), true);
   assert.equal(btnCont._clicks, 0);
+});
+
+test('RegulaAí v1.8.0: painel na margem externa (window.top.document) substitui widget antigo e preserva posLeft/posTop', () => {
+  const mkDoc = () => {
+    const head = criarEl('head');
+    const body = criarEl('body');
+    const root = criarEl('html');
+    root.appendChild(head);
+    root.appendChild(body);
+    return {
+      head,
+      body,
+      createElement: tag => criarEl(tag),
+      getElementById(id) {
+        const find = n => {
+          for (const ch of n.children || []) {
+            if (ch.id === id) return ch;
+            const r = find(ch);
+            if (r) return r;
+          }
+          return null;
+        };
+        return find(root);
+      },
+      querySelector: sel => root.querySelector(sel),
+      querySelectorAll: sel => root.querySelectorAll(sel),
+      addEventListener() {},
+      removeEventListener() {}
+    };
+  };
+
+  const topDoc = mkDoc();
+  const topWin = {
+    location: { host: 'sisregiii.saude.gov.br', pathname: '/cgi-bin/index' },
+    document: topDoc,
+    innerWidth: 1600,
+    innerHeight: 900,
+    addEventListener() {},
+    removeEventListener() {}
+  };
+
+  const montarIframe = (pathname, els) => {
+    const iframeDoc = mkDoc();
+    for (const e of els) iframeDoc.body.appendChild(e);
+    const iframeWin = {
+      location: { host: 'sisregiii.saude.gov.br', pathname },
+      name: 'f_principal',
+      top: topWin,
+      innerWidth: 980,
+      innerHeight: 700,
+      addEventListener() {},
+      removeEventListener() {}
+    };
+    const sb = {
+      window: iframeWin,
+      document: iframeDoc,
+      Date, Math, Number, String, Boolean, Array, Object, Set, RegExp, Promise,
+      parseInt,
+      Event: function Event(t) { this.type = t; },
+      console,
+      chrome: undefined
+    };
+    sb.globalThis = sb;
+    vm.createContext(sb);
+    vm.runInContext(CONTENT_JS, sb);
+    return { iframeWin, iframeDoc };
+  };
+
+  // Widget antigo pertencente a outro iframe
+  const oldWidget = criarEl('div', { id: 'mano-float-widget' });
+  oldWidget.__manoOwnerWin = { outro: true };
+  topDoc.body.appendChild(oldWidget);
+
+  const inpCns = criarEl('input', { name: 'nu_cns', type: 'text' });
+  const btnPesq = criarEl('input', { name: 'btn_pesquisar', type: 'button', value: 'Pesquisar' });
+  const f1 = montarIframe('/cgi-bin/cadweb50', [inpCns, btnPesq]);
+  assert.equal(f1.iframeWin.__regulaAiObterHostUi().externo, true);
+  f1.iframeWin.__manoMontarPainelFlutuante({ patient_id: 1, enviado_em: 1, nu_cns: '700501575645750' });
+
+  // Widget deve estar no topDoc.body (margem externa), não no iframeDoc.body, e ter substituído o antigo
+  assert.equal(f1.iframeDoc.getElementById('mano-float-widget'), null);
+  const wTop = topDoc.getElementById('mano-float-widget');
+  assert.ok(wTop);
+  assert.notEqual(wTop, oldWidget);
+  assert.equal(wTop.__manoOwnerWin, f1.iframeWin);
+
+  // background.js sanitizarUiPrefs preserva posLeft/posTop válidos e rejeita lixo
+  const bgSb = {
+    Date, Math, Number, String, Boolean, Array, Object, Set, RegExp, Promise, console, chrome: undefined
+  };
+  bgSb.globalThis = bgSb;
+  vm.createContext(bgSb);
+  vm.runInContext(BG_JS, bgSb);
+  const prefsOk = bgSb.__regulaAiSanitizarUiPrefs({ opacidade: 70, compacto: true, posLeft: 1210, posTop: 140 });
+  assert.deepEqual(JSON.parse(JSON.stringify(prefsOk)), { opacidade: 70, compacto: true, posLeft: 1210, posTop: 140 });
+  const prefsBad = bgSb.__regulaAiSanitizarUiPrefs({ opacidade: 10, compacto: false, posLeft: -5, posTop: 99999 });
+  assert.equal(prefsBad.opacidade, 35);
+  assert.equal(prefsBad.posLeft, null);
+  assert.equal(prefsBad.posTop, null);
+});
+
+test('RegulaAí v1.8.0 Monitor SISREG (Opção A): detecta compatibilidade, ausência de campo, data de avisos e sanitiza sem PII', () => {
+  // 1) Tela íntegra (Etapa 1) -> alterado: false e selo SISREG OK
+  const inpCns = criarEl('input', { name: 'nu_cns', type: 'text' });
+  const btnPesq = criarEl('input', { name: 'btn_pesquisar', type: 'button', value: 'Pesquisar' });
+  const ctxOk = criarTelaSisreg('/cgi-bin/cadweb50', [inpCns, btnPesq]);
+  const monOk = ctxOk.window.__regulaAiVerificarSisregMonitor(null);
+  assert.equal(monOk.alterado, false);
+  assert.equal(monOk.camposAusentes.length, 0);
+  ctxOk.window.__manoMontarPainelFlutuante(null, null);
+  const btnStOk = ctxOk.document.getElementById('mano-float-sisreg-status');
+  assert.ok(btnStOk);
+  assert.equal(btnStOk.textContent.includes('SISREG'), true);
+  assert.equal(String(btnStOk.className).includes('is-alert'), false);
+
+  // 2) Tela com campo esperado ausente (Etapa 3 sem select[name="pa"]) -> alterado: true e selo alerta
+  const inpCid = criarEl('input', { name: 'cid10', type: 'text' });
+  const inpProf = criarEl('input', { name: 'nomeprofsol', type: 'text' });
+  const ctxAlt = criarTelaSisreg('/cgi-bin/marcar', [inpCid, inpProf]);
+  const monAlt = ctxAlt.window.__regulaAiVerificarSisregMonitor(null);
+  assert.equal(monAlt.alterado, true);
+  assert.equal(monAlt.camposAusentes.includes('pa'), true);
+  ctxAlt.window.__manoFloatUiState.monitor = monAlt;
+  ctxAlt.window.__manoMontarPainelFlutuante(null, null);
+  const btnStAlt = ctxAlt.document.getElementById('mano-float-sisreg-status');
+  assert.equal(btnStAlt.textContent.includes('SISREG mudou'), true);
+  assert.equal(String(btnStAlt.className).includes('is-alert'), true);
+
+  // 3) Tela /cgi-bin/avisos extrai data mais recente
+  const pAviso = criarEl('p', { textContent: 'Aviso de 10/11/2026 e nova nota em 28/12/2026.' });
+  const ctxAv = criarTelaSisreg('/cgi-bin/avisos', [pAviso]);
+  assert.equal(ctxAv.window.__regulaAiExtrairDataAvisos(), '28/12/2026');
+
+  // 4) background.js sanitizarMonitorSisreg bloqueia PII e campos inválidos
+  const bgSb = {
+    Date, Math, Number, String, Boolean, Array, Object, Set, RegExp, Promise, console, chrome: undefined
+  };
+  bgSb.globalThis = bgSb;
+  vm.createContext(bgSb);
+  vm.runInContext(BG_JS, bgSb);
+  const mSan = bgSb.__regulaAiSanitizarMonitor({
+    dataAvisoSisreg: '28/12/2026',
+    docModificado: 'invalido',
+    alterado: true,
+    telaAlterada: 'marcar_passo1',
+    camposAusentes: ['pa', 'campo com espaco'],
+    assinaturas: { marcar_passo1: 'abc123', tela_falsa: 'xyz' },
+    nome_paciente: 'SEGREDO',
+    nu_cns: '700000000000001'
+  });
+  assert.equal(mSan.dataAvisoSisreg, '28/12/2026');
+  assert.equal(mSan.docModificado, '');
+  assert.equal(JSON.stringify(mSan.camposAusentes), JSON.stringify(['pa']));
+  assert.equal(mSan.assinaturas.marcar_passo1, 'abc123');
+  assert.equal(mSan.assinaturas.tela_falsa, undefined);
+  assert.equal('nome_paciente' in mSan, false);
+  assert.equal('nu_cns' in mSan, false);
 });

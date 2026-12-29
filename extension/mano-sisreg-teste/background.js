@@ -1,11 +1,12 @@
 // Service Worker da Extensão Mano SISREG III (v1.0.2)
 // Armazena o payload ativo SOMENTE em memória RAM (chrome.storage.session),
 // com expiração automática de 30 minutos e allowlist estrita de campos.
-const EXT_VERSION = '1.7.9';
+const EXT_VERSION = '1.8.0';
 const STORAGE_KEY = 'mano_payload_ativo';
 const AMB_STORAGE_KEY = 'regulaai_amb_cns_ativo';
 const TURBO_STORAGE_KEY = 'regulaai_turbo_ativo';
 const UI_PREFS_STORAGE_KEY = 'regulaai_ui_prefs';
+const MONITOR_STORAGE_KEY = 'regulaai_sisreg_monitor';
 const SISREG_AMB_URL = 'https://sisregiii.saude.gov.br/cgi-bin/gerenciador_solicitacao';
 const PAYLOAD_TTL_MS = 30 * 60 * 1000;
 const TURBO_TTL_MS = 2 * 60 * 1000;
@@ -198,18 +199,22 @@ async function pararEstadoTurboSessao() {
 }
 
 function sanitizarUiPrefs(raw) {
-  if (!raw || typeof raw !== 'object') return { opacidade: 86, compacto: false };
+  if (!raw || typeof raw !== 'object') return { opacidade: 86, compacto: false, posLeft: null, posTop: null };
   const opRaw = Number(raw.opacidade);
   const opacidade = Number.isFinite(opRaw) ? Math.max(35, Math.min(100, Math.round(opRaw))) : 86;
+  const posL = raw.posLeft !== null && raw.posLeft !== undefined && raw.posLeft !== '' ? Number(raw.posLeft) : NaN;
+  const posT = raw.posTop !== null && raw.posTop !== undefined && raw.posTop !== '' ? Number(raw.posTop) : NaN;
   return {
     opacidade,
-    compacto: Boolean(raw.compacto)
+    compacto: Boolean(raw.compacto),
+    posLeft: Number.isFinite(posL) && posL >= 0 && posL <= 8000 ? Math.round(posL) : null,
+    posTop: Number.isFinite(posT) && posT >= 0 && posT <= 8000 ? Math.round(posT) : null
   };
 }
 
 async function lerUiPrefsSessao() {
   const store = getSessionStore();
-  if (!store) return { opacidade: 86, compacto: false };
+  if (!store) return { opacidade: 86, compacto: false, posLeft: null, posTop: null };
   const res = await store.get(UI_PREFS_STORAGE_KEY);
   return sanitizarUiPrefs(res ? res[UI_PREFS_STORAGE_KEY] : null);
 }
@@ -221,6 +226,94 @@ async function salvarUiPrefsSessao(raw) {
   if (!store) return prefs;
   await store.set({ [UI_PREFS_STORAGE_KEY]: prefs });
   return prefs;
+}
+
+function sanitizarDataBrCurta(raw) {
+  const s = limparStr(raw, 12);
+  return /^\d{2}\/\d{2}\/\d{4}$/.test(s) ? s : '';
+}
+
+function sanitizarMonitorSisreg(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      dataAvisoSisreg: '',
+      docModificado: '',
+      ultimoCheckEm: 0,
+      alterado: false,
+      telaAlterada: '',
+      camposAusentes: [],
+      assinaturas: {}
+    };
+  }
+  const camposRaw = Array.isArray(raw.camposAusentes) ? raw.camposAusentes : [];
+  const camposAusentes = [];
+  for (const c of camposRaw) {
+    const s = limparStr(c, 30);
+    if (s && /^[a-zA-Z0-9_-]+$/.test(s) && !camposAusentes.includes(s)) {
+      camposAusentes.push(s);
+    }
+    if (camposAusentes.length >= 10) break;
+  }
+  const telasPermitidas = new Set([
+    'cadweb_busca',
+    'cadweb_confirmacao',
+    'marcar_passo1',
+    'marcar_procedimentos',
+    'marcar_final',
+    'consulta_amb',
+    'avisos',
+    'index'
+  ]);
+  const assinaturas = {};
+  if (raw.assinaturas && typeof raw.assinaturas === 'object') {
+    let cnt = 0;
+    for (const k of Object.keys(raw.assinaturas)) {
+      if (cnt >= 8) break;
+      if (!telasPermitidas.has(k)) continue;
+      const val = limparStr(raw.assinaturas[k], 24);
+      if (val && /^[a-zA-Z0-9_-]+$/.test(val)) {
+        assinaturas[k] = val;
+        cnt += 1;
+      }
+    }
+  }
+  const checkRaw = Number(raw.ultimoCheckEm);
+  const telaAlt = limparStr(raw.telaAlterada, 30);
+  return {
+    dataAvisoSisreg: sanitizarDataBrCurta(raw.dataAvisoSisreg),
+    docModificado: sanitizarDataBrCurta(raw.docModificado),
+    ultimoCheckEm: Number.isFinite(checkRaw) && checkRaw > 0 ? Math.round(checkRaw) : 0,
+    alterado: Boolean(raw.alterado),
+    telaAlterada: telasPermitidas.has(telaAlt) ? telaAlt : '',
+    camposAusentes,
+    assinaturas
+  };
+}
+
+async function lerMonitorSisregSessao() {
+  const store = getSessionStore();
+  if (!store) return sanitizarMonitorSisreg(null);
+  const res = await store.get(MONITOR_STORAGE_KEY);
+  return sanitizarMonitorSisreg(res ? res[MONITOR_STORAGE_KEY] : null);
+}
+
+async function salvarMonitorSisregSessao(raw) {
+  habilitarAcessoSessao();
+  const store = getSessionStore();
+  const prev = await lerMonitorSisregSessao().catch(() => sanitizarMonitorSisreg(null));
+  const incoming = sanitizarMonitorSisreg(raw);
+  const merged = sanitizarMonitorSisreg({
+    dataAvisoSisreg: incoming.dataAvisoSisreg || prev.dataAvisoSisreg,
+    docModificado: incoming.docModificado || prev.docModificado,
+    ultimoCheckEm: incoming.ultimoCheckEm || Date.now(),
+    alterado: incoming.alterado,
+    telaAlterada: incoming.telaAlterada,
+    camposAusentes: incoming.camposAusentes,
+    assinaturas: { ...(prev.assinaturas || {}), ...(incoming.assinaturas || {}) }
+  });
+  if (!store) return merged;
+  await store.set({ [MONITOR_STORAGE_KEY]: merged });
+  return merged;
 }
 
 function sanitizarConsultaAmb(raw) {
@@ -426,6 +519,8 @@ globalThis.__manoSanitizarPayload = sanitizarPayloadMano;
 globalThis.__manoCriarResumoPayload = criarResumoPayload;
 globalThis.__regulaAiSanitizarAmb = sanitizarConsultaAmb;
 globalThis.__regulaAiSanitizarTurbo = sanitizarEstadoTurbo;
+globalThis.__regulaAiSanitizarUiPrefs = sanitizarUiPrefs;
+globalThis.__regulaAiSanitizarMonitor = sanitizarMonitorSisreg;
 globalThis.__regulaAiAbrirOuFocarSisregAmb = abrirOuFocarSisregAmb;
 
 if (typeof chrome !== 'undefined' && chrome.runtime) {
@@ -549,14 +644,28 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
     if (msg.type === 'REGULAAI_BG_UI_PREFS_GET') {
       lerUiPrefsSessao()
         .then(prefs => sendResponse({ ok: true, prefs }))
-        .catch(() => sendResponse({ ok: true, prefs: { opacidade: 86, compacto: false } }));
+        .catch(() => sendResponse({ ok: true, prefs: { opacidade: 86, compacto: false, posLeft: null, posTop: null } }));
       return true;
     }
 
     if (msg.type === 'REGULAAI_BG_UI_PREFS_SET') {
       salvarUiPrefsSessao(msg.prefs)
         .then(prefs => sendResponse({ ok: true, prefs }))
-        .catch(() => sendResponse({ ok: false, prefs: { opacidade: 86, compacto: false } }));
+        .catch(() => sendResponse({ ok: false, prefs: { opacidade: 86, compacto: false, posLeft: null, posTop: null } }));
+      return true;
+    }
+
+    if (msg.type === 'REGULAAI_BG_SISREG_MONITOR_GET') {
+      lerMonitorSisregSessao()
+        .then(monitor => sendResponse({ ok: true, monitor }))
+        .catch(() => sendResponse({ ok: true, monitor: sanitizarMonitorSisreg(null) }));
+      return true;
+    }
+
+    if (msg.type === 'REGULAAI_BG_SISREG_MONITOR_SET') {
+      salvarMonitorSisregSessao(msg.monitor)
+        .then(monitor => sendResponse({ ok: true, monitor }))
+        .catch(() => sendResponse({ ok: false, monitor: sanitizarMonitorSisreg(null) }));
       return true;
     }
 

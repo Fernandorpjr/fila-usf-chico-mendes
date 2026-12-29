@@ -289,8 +289,9 @@ test('RegulaAí Fase 2B: parser local le tabela CGI sem <th>, ignora filtro, cla
   assert.equal(res.itens[4].codigo, '333222111');
   assert.equal(res.itens[4].categoria, 'devolvido');
 
-  // Destaque colorido aplicado diretamente na <tr> (NEGADA -> bem vermelho escuro)
-  assert.equal(ctx.linhasResultado[0].style.borderLeft, '4px solid #16a34a');
+  // Destaque colorido aplicado diretamente na <tr> (agendamento passado -> cinza neutro; PENDENTE -> âmbar; NEGADA -> vermelho escuro)
+  assert.equal(ctx.linhasResultado[0].style.borderLeft, '4px solid #64748b');
+  assert.equal(ctx.linhasResultado[0].style.backgroundColor, '#f1f5f9');
   assert.equal(ctx.linhasResultado[1].style.borderLeft, '4px solid #d97706');
   assert.equal(ctx.linhasResultado[2].style.borderLeft, '5px solid #7f1d1d');
   assert.equal(ctx.linhasResultado[2].style.backgroundColor, '#991b1b');
@@ -958,4 +959,56 @@ test('RegulaAí v1.7.9 AMB: reconhece siglas de agendamento/pendência, tabela s
   assert.equal(String(cards[0].className).includes('cat-agendado'), true);
   assert.equal(coletar(ambResumo, 'mf-amb-refresh-btn').length, 1);
   assert.ok(coletar(ambResumo, 'mf-amb-item-unidade').length >= 1);
+});
+
+test('RegulaAí v1.8.0 AMB: verde somente para agendamento futuro (agendamento passado cinza neutro, pendente futuro âmbar)', () => {
+  const ctx = criarContextoSisregAmb({ cnsInicial: '700000000000001', comResultados: false });
+  const refHoje = new Date(2026, 11, 29); // 29/12/2026
+  const tblRes = criarElementoMock('table', { className: 'table_listagem' });
+  const mkRow = (cels, cls = '') => {
+    const tr = criarElementoMock('tr', { className: cls });
+    const tds = cels.map(txt => {
+      const td = criarElementoMock('td', { textContent: txt });
+      tr.appendChild(td);
+      return td;
+    });
+    tblRes.appendChild(tr);
+    return { tr, tds };
+  };
+  mkRow(['Solicitação', 'Paciente', 'Procedimento', 'Dt. Solic.', 'Dt. Agend.', 'Situação'], 'cabecalho');
+  const rowAgPassado = mkRow(['900001', 'SARA TESTE', 'CONSULTA PASSADA', '01/11/2026', '10/12/2026', 'AGENDADO']);
+  const rowAgFuturo = mkRow(['900002', 'SARA TESTE', 'EXAME FUTURO', '01/12/2026', '15/01/2027', 'AGENDADO']);
+  const rowPenFuturo = mkRow(['900003', 'SARA TESTE', 'PENDENTE COM DATA', '01/12/2026', '20/01/2027', 'PENDENTE']);
+  ctx.document.body.appendChild(tblRes);
+
+  const res = ctx.window.__regulaAiExtrairResultadosAmb(refHoje);
+  assert.equal(res.total, 3);
+
+  // Agendamento passado -> cinza neutro (NUNCA verde)
+  assert.equal(res.itens[0].categoria, 'agendado');
+  assert.equal(res.itens[0].dataNaoVencida, false);
+  assert.equal(rowAgPassado.tr.style.borderLeft, '4px solid #64748b');
+  assert.equal(rowAgPassado.tr.style.backgroundColor, '#f1f5f9');
+
+  // Agendamento futuro -> TODO VERDE
+  assert.equal(res.itens[1].categoria, 'agendado');
+  assert.equal(res.itens[1].dataNaoVencida, true);
+  assert.equal(rowAgFuturo.tr.style.backgroundColor, '#dcfce7');
+  assert.equal(rowAgFuturo.tds[4].style.backgroundColor, '#86efac');
+
+  // Pendente mesmo com data futura -> continua ÂMBAR (NUNCA verde)
+  assert.equal(res.itens[2].categoria, 'pendente');
+  assert.equal(res.itens[2].dataNaoVencida, false);
+  assert.equal(rowPenFuturo.tr.style.borderLeft, '4px solid #d97706');
+  assert.equal(rowPenFuturo.tr.style.backgroundColor, '#fef3c7');
+
+  // Painel flutuante renderiza agendamento passado com classe cat-agendado-passado
+  ctx.window.__manoMontarPainelFlutuante(null, { cns: '700000000000001' });
+  const ambResumo = ctx.document.getElementById('mano-float-amb-resumo');
+  const buscarCls = (node, cls, acc = []) => {
+    if (String(node.className || '').split(/\s+/).includes(cls)) acc.push(node);
+    for (const ch of node.children || []) buscarCls(ch, cls, acc);
+    return acc;
+  };
+  assert.ok(buscarCls(ambResumo, 'cat-agendado-passado').length >= 1);
 });
