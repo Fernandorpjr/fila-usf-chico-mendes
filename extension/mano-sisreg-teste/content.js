@@ -1,11 +1,11 @@
-// Content script do RegulaAí · SISREG III (v1.7.7)
+// Content script do RegulaAí · SISREG III (v1.7.8)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores no diagnóstico.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.7.7';
+  const MANO_EXT_VERSION = '1.7.8';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -2066,10 +2066,6 @@
       const cbProcessados = [];
 
       for (const item of solicitados) {
-        if (maxCount !== null && totalMarcados >= maxCount) {
-          avisos.push(`Limite máximo (${maxCount}) do SISREG atingido; não foi possível marcar "${item}".`);
-          continue;
-        }
         const { entry: match, motivoAmbiguidade } = selecionarCheckboxProcedimentoSeguro(itensCb, item);
         if (motivoAmbiguidade) {
           avisos.push(motivoAmbiguidade);
@@ -2085,6 +2081,10 @@
         }
         cbProcessados.push(cb);
         if (!cb.checked) {
+          if (maxCount !== null && totalMarcados >= maxCount) {
+            avisos.push(`Limite máximo (${maxCount}) do SISREG atingido; não foi possível marcar "${item}".`);
+            continue;
+          }
           cb.checked = true;
           if (typeof Event === 'function') {
             cb.dispatchEvent(new Event('input', { bubbles: true }));
@@ -2244,7 +2244,10 @@
 
     if (telaAtual === 'cadweb_busca') {
       const btnPesq = document.querySelector('input[name="btn_pesquisar"]');
-      return (btnPesq && !botaoEhProibidoParaAvanco(btnPesq)) ? btnPesq : null;
+      if (btnPesq && !botaoEhProibidoParaAvanco(btnPesq)) return btnPesq;
+      const candsBusca = Array.from(document.querySelectorAll('input[type="button"], button, input[type="submit"]') || [])
+        .filter(el => !botaoEhProibidoParaAvanco(el));
+      return candsBusca.find(el => /\b(pesquisar|procurar)\b/i.test(obterDescricaoBotao(el))) || null;
     }
     if (telaAtual === 'cadweb_confirmacao') {
       const btnCont = document.querySelector('input[name="btn_continuar"]');
@@ -3104,7 +3107,7 @@
       bottom: 16px;
       top: auto;
       left: auto;
-      width: 334px;
+      width: 336px;
       height: auto !important;
       max-height: calc(100vh - 20px) !important;
       z-index: 2147483000 !important;
@@ -3122,8 +3125,9 @@
       padding: 0 !important;
       transition: background-color 180ms ease !important;
     }
-    #mano-float-widget:hover {
-      background: rgba(255, 255, 255, 0.98) !important;
+    #mano-float-widget:hover:not(.is-adjusting-opacity) {
+      background: rgba(255, 255, 255, var(--mf-hover-alpha, 0.96)) !important;
+      --mf-card-alpha: var(--mf-hover-card-alpha, 0.90);
     }
     #mano-float-widget[hidden], #mano-float-reabrir[hidden], #mano-float-body[hidden],
     #mano-float-compact-bar[hidden], #mano-float-hdr-mini-steps[hidden],
@@ -3138,7 +3142,7 @@
       display: none !important;
     }
     #mano-float-hdr {
-      background: linear-gradient(135deg, #0a2540 0%, #0f4c81 65%, #1d4ed8 100%) !important;
+      background: linear-gradient(135deg, rgba(10, 37, 64, var(--mf-hdr-alpha, 0.94)) 0%, rgba(15, 76, 129, var(--mf-hdr-alpha, 0.94)) 65%, rgba(29, 78, 216, var(--mf-hdr-alpha, 0.94)) 100%) !important;
       color: #ffffff !important;
       padding: 9px 11px !important;
       display: flex !important;
@@ -3156,6 +3160,8 @@
       font-weight: 800 !important;
       color: #ffffff !important;
       min-width: 0 !important;
+      flex: 1 !important;
+      overflow: hidden !important;
     }
     .mf-hdr-brand-name {
       white-space: nowrap !important;
@@ -3171,25 +3177,45 @@
       flex-shrink: 0 !important;
     }
     #mano-float-hdr-mini-steps {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      gap: 6px !important;
+      padding: 6px 10px !important;
+      background: rgba(15, 23, 42, var(--mf-mini-alpha, 0.10)) !important;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.35) !important;
+      margin-left: 0 !important;
+    }
+    .mf-mini-dots {
       display: inline-flex !important;
       align-items: center !important;
-      gap: 3px !important;
-      margin-left: 4px !important;
+      gap: 4px !important;
     }
     .mf-mini-step {
-      width: 17px !important;
-      height: 17px !important;
+      width: 19px !important;
+      height: 19px !important;
       border-radius: 999px !important;
-      background: rgba(255, 255, 255, 0.2) !important;
-      color: #dbeafe !important;
-      font-size: 9.5px !important;
+      background: #cbd5e1 !important;
+      color: #334155 !important;
+      font-size: 10px !important;
       font-weight: 800 !important;
       display: inline-flex !important;
       align-items: center !important;
       justify-content: center !important;
+      flex-shrink: 0 !important;
     }
     .mf-mini-step.done { background: #10b981 !important; color: #ffffff !important; }
-    .mf-mini-step.active { background: #facc15 !important; color: #0a2540 !important; }
+    .mf-mini-step.active {
+      background: #1d4ed8 !important;
+      color: #ffffff !important;
+      box-shadow: 0 0 0 2px rgba(29, 78, 216, 0.25) !important;
+    }
+    #mano-float-mini-label {
+      font-size: 11px !important;
+      font-weight: 800 !important;
+      color: #0f4c81 !important;
+      white-space: nowrap !important;
+    }
     .mf-hdr-btns {
       display: flex !important;
       align-items: center !important;
@@ -3230,7 +3256,7 @@
       gap: 6px !important;
       padding: 3px 6px !important;
       border-radius: 8px !important;
-      background: rgba(241, 245, 249, 0.85) !important;
+      background: rgba(241, 245, 249, var(--mf-card-alpha, 0.72)) !important;
       border: 1px solid rgba(203, 213, 225, 0.8) !important;
       color: #334155 !important;
       font-size: 10.5px !important;
@@ -3251,7 +3277,7 @@
       font-variant-numeric: tabular-nums !important;
     }
     #mano-float-stepper {
-      background: rgba(248, 250, 252, 0.9) !important;
+      background: rgba(248, 250, 252, var(--mf-card-alpha, 0.72)) !important;
       border: 1px solid #bfdbfe !important;
       border-radius: 10px !important;
       padding: 7px 8px !important;
@@ -3307,7 +3333,7 @@
       display: flex !important;
       align-items: center !important;
       gap: 8px !important;
-      background: rgba(255, 255, 255, 0.94) !important;
+      background: rgba(255, 255, 255, var(--mf-card-alpha, 0.76)) !important;
       border: 1px solid #cbd5e1 !important;
       border-radius: 10px !important;
       padding: 8px 10px !important;
@@ -3359,7 +3385,7 @@
       border-radius: 9px !important;
       font-size: 11.5px !important;
       color: #0f172a !important;
-      background: #ffffff !important;
+      background: rgba(255, 255, 255, var(--mf-card-alpha, 0.78)) !important;
       resize: vertical !important;
     }
     #mano-float-actions {
@@ -3476,7 +3502,7 @@
       font-size: 11px !important;
       font-weight: 700 !important;
       color: #78350f !important;
-      background: #fffbeb !important;
+      background: rgba(255, 251, 235, var(--mf-card-alpha, 0.80)) !important;
       border: 1px solid #f59e0b !important;
       border-radius: 9px !important;
       padding: 7px 9px !important;
@@ -3485,7 +3511,7 @@
       display: flex !important;
       flex-direction: column !important;
       gap: 6px !important;
-      background: #f8fafc !important;
+      background: rgba(248, 250, 252, var(--mf-card-alpha, 0.76)) !important;
       border: 1px solid #cbd5e1 !important;
       border-radius: 9px !important;
       padding: 7px !important;
@@ -3645,7 +3671,9 @@
     #mano-float-feedback {
       font-size: 11px !important;
       font-weight: 700 !important;
-      padding: 4px 2px 0 !important;
+      padding: 6px 11px 8px !important;
+      background: rgba(255, 255, 255, var(--mf-card-alpha, 0.72)) !important;
+      border-top: 1px solid rgba(148, 163, 184, 0.28) !important;
     }
     #mano-float-footer {
       display: flex !important;
@@ -3724,12 +3752,38 @@
     return `${p.patient_id || 0}|${p.enviado_em || 0}`;
   }
 
+  function aplicarVariaveisOpacidadePainel(box, opacidade) {
+    if (!box || !box.style || typeof box.style.setProperty !== 'function') return 86;
+    const op = Math.max(35, Math.min(100, Math.round(Number(opacidade) || 86)));
+    const bg = Number((op / 100).toFixed(2));
+    const card = Math.max(0.20, Number((bg * 0.80).toFixed(2)));
+    const hdr = Math.min(1, Math.max(0.52, Number((bg + 0.14).toFixed(2))));
+    const hoverBg = Math.min(0.98, Number((bg + 0.14).toFixed(2)));
+    const hoverCard = Math.min(0.96, Number((card + 0.16).toFixed(2)));
+    const mini = Math.max(0.06, Number((bg * 0.14).toFixed(2)));
+    box.style.setProperty('--mf-bg-alpha', String(bg));
+    box.style.setProperty('--mf-card-alpha', String(card));
+    box.style.setProperty('--mf-hdr-alpha', String(hdr));
+    box.style.setProperty('--mf-hover-alpha', String(hoverBg));
+    box.style.setProperty('--mf-hover-card-alpha', String(hoverCard));
+    box.style.setProperty('--mf-mini-alpha', String(mini));
+    return op;
+  }
+
   function selectObrigatorioSemEscolha(selName) {
     if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return false;
     const sel = document.querySelector(`select[name="${selName}"]`);
     if (!sel || sel.disabled || ehElementoDoMano(sel)) return false;
     if (sel.style && sel.style.display === 'none') return false;
-    const opts = Array.from(sel.options || []).filter(o => {
+    const todasOpts = Array.from(sel.options || []);
+    const optSelecionada = (typeof sel.selectedIndex === 'number' && sel.selectedIndex >= 0 && todasOpts[sel.selectedIndex])
+      ? todasOpts[sel.selectedIndex]
+      : todasOpts.find(o => String((o && o.value) || '').trim() === '');
+    const txtSelNorm = normTexto((optSelecionada && optSelecionada.textContent) || (optSelecionada && optSelecionada.text) || '');
+    if (optSelecionada && String(optSelecionada.value || '').trim() === '' && /\b(tod[ao]s?|qualquer|indiferente)\b/.test(txtSelNorm)) {
+      return false;
+    }
+    const opts = todasOpts.filter(o => {
       const v = String((o && o.value) || '').trim();
       const t = normTexto((o && o.textContent) || (o && o.text) || '');
       return v !== '' && !/^(selecione|escolha|--)/.test(t);
@@ -3754,7 +3808,15 @@
       };
     }
     if (telaAtual === 'cadweb_busca') {
-      const ok = Boolean(payload && resFill && resFill.ok && Array.isArray(resFill.preenchidos) && resFill.preenchidos.length > 0);
+      const temCampoBuscaPreenchido = ['nu_cns', 'nu_cpf', 'cpf', 'nome_paciente'].some(nm => {
+        const inp = typeof document !== 'undefined' && typeof document.querySelector === 'function'
+          ? document.querySelector(`input[name="${nm}"]`)
+          : null;
+        if (!inp || ehElementoDoMano(inp)) return false;
+        const tipo = String(inp.getAttribute?.('type') || inp.type || '').toLowerCase();
+        return tipo !== 'hidden' && Boolean(String(inp.value || '').trim());
+      });
+      const ok = Boolean((payload && resFill && resFill.ok && Array.isArray(resFill.preenchidos) && resFill.preenchidos.length > 0) || temCampoBuscaPreenchido);
       if (!ok) {
         return {
           podeAvancar: false,
@@ -3777,25 +3839,46 @@
     if (telaAtual === 'marcar_passo1') {
       const preench = Array.isArray(resFill && resFill.preenchidos) ? resFill.preenchidos : [];
       const avisos = Array.isArray(resFill && resFill.avisos) ? resFill.avisos : [];
-      if (!preench.includes('pa')) {
+      const selPaDom = typeof document !== 'undefined' && typeof document.querySelector === 'function'
+        ? document.querySelector('select[name="pa"]')
+        : null;
+      const paOk = preench.includes('pa') || Boolean(selPaDom && !ehElementoDoMano(selPaDom) && String(selPaDom.value || '').trim() !== '');
+      const selProfDom = typeof document !== 'undefined' && typeof document.querySelector === 'function'
+        ? document.querySelector('select[name="cpfprofsol"]')
+        : null;
+      const inpProfDom = typeof document !== 'undefined' && typeof document.querySelector === 'function'
+        ? document.querySelector('input[name="nomeprofsol"]')
+        : null;
+      const profDomOk = Boolean(
+        (selProfDom && !ehElementoDoMano(selProfDom) && String(selProfDom.value || '').trim() !== '') ||
+        (inpProfDom && !ehElementoDoMano(inpProfDom) && !(inpProfDom.style && inpProfDom.style.display === 'none') && String(inpProfDom.value || '').trim() !== '')
+      );
+      const profOk = preench.includes('cpfprofsol') || preench.includes('nomeprofsol') || profDomOk;
+      if (!paOk) {
         return {
           podeAvancar: false,
           concluir: false,
           motivo: 'Turbo parado na Etapa 3/5: selecione o procedimento (PA) manualmente.'
         };
       }
-      if (!preench.includes('cpfprofsol') && !preench.includes('nomeprofsol')) {
+      if (!profOk) {
         return {
           podeAvancar: false,
           concluir: false,
           motivo: 'Turbo parado na Etapa 3/5: selecione ou digite o profissional solicitante.'
         };
       }
-      if (avisos.length > 0) {
+      const avisosReais = avisos.filter(av => {
+        const avNorm = normTexto(av);
+        if (paOk && avNorm.includes('procedimento ambulatorial')) return false;
+        if (profOk && (avNorm.includes('profissional') || avNorm.includes('cpfprofsol') || avNorm.includes('nomeprofsol'))) return false;
+        return true;
+      });
+      if (avisosReais.length > 0) {
         return {
           podeAvancar: false,
           concluir: false,
-          motivo: `Turbo parado na Etapa 3/5: ${avisos[0]}`
+          motivo: `Turbo parado na Etapa 3/5: ${avisosReais[0]}`
         };
       }
       if (selectObrigatorioSemEscolha('upsexec') || selectObrigatorioSemEscolha('centralexec')) {
@@ -3886,14 +3969,22 @@
 
     let resFill = null;
     let statusBairro = null;
+    let payloadPasso = st.payload;
     if (telaAtual === 'cadweb_confirmacao') {
       const vb = aplicarSinalizacaoBairroCadweb();
       statusBairro = vb ? vb.status : null;
-    } else if (telaAtual === 'cadweb_busca' || telaAtual === 'marcar_passo1' || telaAtual === 'marcar_procedimentos') {
+    } else if (telaAtual === 'marcar_procedimentos') {
+      const elEx = typeof document.getElementById === 'function' ? document.getElementById('mano-float-exames') : null;
+      const txtEx = elEx ? String(elEx.value || '').trim() : '';
+      payloadPasso = txtEx
+        ? { ...(st.payload || {}), procedimento_nome: txtEx }
+        : st.payload;
+      resFill = payloadPasso ? preencherTelaSisreg(payloadPasso) : { ok: false, preenchidos: [], avisos: ['Sem paciente na memória.'] };
+    } else if (telaAtual === 'cadweb_busca' || telaAtual === 'marcar_passo1') {
       resFill = st.payload ? preencherTelaSisreg(st.payload) : { ok: false, preenchidos: [], avisos: ['Sem paciente na memória.'] };
     }
 
-    const avaliacao = avaliarProntidaoTurboEtapa(telaAtual, st.payload, resFill, statusBairro);
+    const avaliacao = avaliarProntidaoTurboEtapa(telaAtual, payloadPasso, resFill, statusBairro);
     if (!avaliacao.podeAvancar) {
       return pararTurboSisreg(avaliacao.motivo, { sucesso: Boolean(avaliacao.concluir) });
     }
@@ -3906,7 +3997,6 @@
       etapas_avancadas: novasEtapas
     };
     st.turbo = novoTurbo;
-    void salvarTurboRamSisreg(novoTurbo);
 
     const dispararAvanco = () => {
       st.turboTimerId = null;
@@ -3917,24 +4007,39 @@
       }
     };
 
+    const nomesEtapaCurto = {
+      cadweb_busca: 'Etapa 1/5',
+      cadweb_confirmacao: 'Etapa 2/5',
+      marcar_passo1: 'Etapa 3/5',
+      marcar_procedimentos: 'Etapa 4/5'
+    };
+
     try {
       const fb = typeof document.getElementById === 'function' ? document.getElementById('mano-float-feedback') : null;
       if (fb) {
         fb.hidden = false;
         if (fb.style) fb.style.color = '#1d4ed8';
-        fb.textContent = `⚡ Turbo avançando (${telaAtual})... para na Etapa 5/5.`;
+        fb.textContent = `⚡ Turbo avançando (${nomesEtapaCurto[telaAtual] || telaAtual})... para na Etapa 5/5.`;
       }
     } catch {}
 
-    if (opcoes && opcoes.imediato === true) {
-      dispararAvanco();
-    } else if (typeof setTimeout === 'function') {
-      if (st.turboTimerId !== null && typeof clearTimeout === 'function') {
-        clearTimeout(st.turboTimerId);
+    const agendarDisparo = () => {
+      if (!st.turbo || !st.turbo.ativo) return;
+      if (typeof setTimeout === 'function') {
+        if (st.turboTimerId !== null && typeof clearTimeout === 'function') {
+          clearTimeout(st.turboTimerId);
+        }
+        st.turboTimerId = setTimeout(dispararAvanco, 350);
+      } else {
+        dispararAvanco();
       }
-      st.turboTimerId = setTimeout(dispararAvanco, 450);
-    } else {
+    };
+
+    if (opcoes && opcoes.imediato === true) {
+      void salvarTurboRamSisreg(novoTurbo);
       dispararAvanco();
+    } else {
+      void salvarTurboRamSisreg(novoTurbo).then(agendarDisparo, agendarDisparo);
     }
     return { ok: true, ativo: true, tela: telaAtual };
   }
@@ -3967,7 +4072,6 @@
       etapas_avancadas: [],
       ultimo_motivo: ''
     };
-    void salvarTurboRamSisreg(st.turbo);
     try { montarOuAtualizarPainelFlutuanteSisreg(st.payload, st.ambPayload); } catch {}
     return executarPassoTurboAtual(opcoes);
   }
@@ -4146,18 +4250,24 @@
       const hdrMiniSteps = document.createElement('div');
       hdrMiniSteps.id = 'mano-float-hdr-mini-steps';
       hdrMiniSteps.hidden = true;
+      const miniDots = document.createElement('div');
+      miniDots.className = 'mf-mini-dots';
       for (let i = 1; i <= 5; i++) {
         const ms = document.createElement('span');
         ms.id = `mano-float-mini-step-${i}`;
         ms.className = 'mf-mini-step';
         ms.textContent = String(i);
-        hdrMiniSteps.appendChild(ms);
+        miniDots.appendChild(ms);
       }
+      const miniLabel = document.createElement('span');
+      miniLabel.id = 'mano-float-mini-label';
+      miniLabel.textContent = 'Etapa 1/5';
+      hdrMiniSteps.appendChild(miniDots);
+      hdrMiniSteps.appendChild(miniLabel);
       hdrTitle.appendChild(hdrGrip);
       hdrTitle.appendChild(hdrIco);
       hdrTitle.appendChild(hdrName);
       hdrTitle.appendChild(hdrBadge);
-      hdrTitle.appendChild(hdrMiniSteps);
 
       const hdrBtns = document.createElement('div');
       hdrBtns.className = 'mf-hdr-btns';
@@ -4409,17 +4519,24 @@
       corpo.appendChild(btnTurbo);
       corpo.appendChild(ambResumoEl);
       corpo.appendChild(travaFinalEl);
-      corpo.appendChild(feedbackEl);
       corpo.appendChild(rodapeEl);
 
       if (typeof opacitySlider.addEventListener === 'function') {
+        const marcarAjustando = ativo => {
+          if (!box || !box.classList) return;
+          if (ativo) box.classList.add('is-adjusting-opacity');
+          else box.classList.remove('is-adjusting-opacity');
+        };
+        opacitySlider.addEventListener('mousedown', () => marcarAjustando(true));
+        opacitySlider.addEventListener('pointerdown', () => marcarAjustando(true));
+        opacitySlider.addEventListener('mouseup', () => marcarAjustando(false));
+        opacitySlider.addEventListener('pointerup', () => marcarAjustando(false));
+        opacitySlider.addEventListener('change', () => marcarAjustando(false));
+        opacitySlider.addEventListener('blur', () => marcarAjustando(false));
         opacitySlider.addEventListener('input', () => {
-          const val = Math.max(35, Math.min(100, Math.round(Number(opacitySlider.value) || 86)));
+          const val = aplicarVariaveisOpacidadePainel(box, opacitySlider.value);
           st.opacidade = val;
           opacityVal.textContent = `${val}%`;
-          if (box.style && typeof box.style.setProperty === 'function') {
-            box.style.setProperty('--mf-bg-alpha', String((val / 100).toFixed(2)));
-          }
           void salvarUiPrefsRamSisreg({ opacidade: val, compacto: Boolean(st.minimizado) });
         });
       }
@@ -4489,8 +4606,10 @@
       }
 
       box.appendChild(hdr);
+      box.appendChild(hdrMiniSteps);
       box.appendChild(compactBar);
       box.appendChild(corpo);
+      box.appendChild(feedbackEl);
       document.body.appendChild(box);
 
       if (typeof btnMin.addEventListener === 'function') {
@@ -4610,7 +4729,7 @@
         let offX = 0;
         let offY = 0;
         hdr.addEventListener('mousedown', ev => {
-          if (ev.target === btnMin || ev.target === btnClose) return;
+          if (ev.target === btnMin || ev.target === btnClose || (typeof ev.target?.closest === 'function' && ev.target.closest('.mf-hdr-btns'))) return;
           if (typeof box.getBoundingClientRect !== 'function') return;
           const rect = box.getBoundingClientRect();
           arrastando = true;
@@ -4694,10 +4813,7 @@
     const rodapeTxtNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-footer-txt') : null;
     const ehConsultaAmb = telaAtual === 'consulta_amb';
 
-    const opAtual = Math.max(35, Math.min(100, Math.round(Number(st.opacidade) || 86)));
-    if (box.style && typeof box.style.setProperty === 'function') {
-      box.style.setProperty('--mf-bg-alpha', String((opAtual / 100).toFixed(2)));
-    }
+    const opAtual = aplicarVariaveisOpacidadePainel(box, st.opacidade || 86);
     if (opacitySliderNode) opacitySliderNode.value = String(opAtual);
     if (opacityValNode) opacityValNode.textContent = `${opAtual}%`;
 
@@ -4725,7 +4841,12 @@
         const ms = typeof document.getElementById === 'function' ? document.getElementById(`mano-float-mini-step-${i}`) : null;
         if (ms) {
           ms.className = `mf-mini-step${i < indiceEtapa ? ' done' : (i === indiceEtapa ? ' active' : '')}`;
+          ms.textContent = i < indiceEtapa ? '✓' : String(i);
         }
+      }
+      const miniLabelNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-mini-label') : null;
+      if (miniLabelNode) {
+        miniLabelNode.textContent = `Etapa ${indiceEtapa}/5`;
       }
     }
 
@@ -4761,7 +4882,7 @@
     }
     box.hidden = Boolean(st.fechado);
     if (reabrirBtn) reabrirBtn.hidden = !st.fechado;
-    setEstiloBox('width', modoCompacto ? '316px' : '334px');
+    setEstiloBox('width', '336px');
 
     const p = st.payload;
     const cnsAmbAtivo = extrairCnsConsultaAmb(st.ambPayload) || extrairCnsConsultaAmb(p);
@@ -4819,25 +4940,25 @@
         if (vb && vb.status === 'permitido') {
           bairroNode.textContent = `Bairro correto (${vb.bairroPermitido}) — Área da USF`;
           if (bairroNode.style) {
-            bairroNode.style.backgroundColor = '#dcfce7';
+            bairroNode.style.backgroundColor = 'rgba(220, 252, 231, var(--mf-card-alpha, 0.85))';
             bairroNode.style.color = '#14532d';
           }
         } else if (vb && vb.status === 'fora_area') {
           bairroNode.textContent = 'BAIRRO FORA DA ÁREA (Regulação volta!)';
           if (bairroNode.style) {
-            bairroNode.style.backgroundColor = '#fee2e2';
+            bairroNode.style.backgroundColor = 'rgba(254, 226, 226, var(--mf-card-alpha, 0.85))';
             bairroNode.style.color = '#991b1b';
           }
         } else if (vb && vb.status === 'vazio') {
           bairroNode.textContent = 'BAIRRO EM BRANCO no cadastro!';
           if (bairroNode.style) {
-            bairroNode.style.backgroundColor = '#fee2e2';
+            bairroNode.style.backgroundColor = 'rgba(254, 226, 226, var(--mf-card-alpha, 0.85))';
             bairroNode.style.color = '#991b1b';
           }
         } else {
           bairroNode.textContent = 'Confira se o bairro é Areias, Estância ou Caçote.';
           if (bairroNode.style) {
-            bairroNode.style.backgroundColor = '#fef3c7';
+            bairroNode.style.backgroundColor = 'rgba(254, 243, 199, var(--mf-card-alpha, 0.85))';
             bairroNode.style.color = '#78350f';
           }
         }
@@ -5112,14 +5233,15 @@
   window.__regulaAiExecutarPassoTurbo = executarPassoTurboAtual;
 
   try {
-    if (detectarTelaSisreg() === 'cadweb_confirmacao') {
+    const telaInit = detectarTelaSisreg();
+    if (telaInit === 'cadweb_confirmacao') {
       aplicarSinalizacaoBairroCadweb();
     }
-    if (TELAS_PAINEL_FLUTUANTE.has(detectarTelaSisreg())) {
-      const temChromePayload = typeof chrome !== 'undefined' && (
-        (chrome.runtime && typeof chrome.runtime.sendMessage === 'function') ||
-        (chrome.storage && chrome.storage.session && typeof chrome.storage.session.get === 'function')
-      );
+    const temChromePayload = typeof chrome !== 'undefined' && (
+      (chrome.runtime && typeof chrome.runtime.sendMessage === 'function') ||
+      (chrome.storage && chrome.storage.session && typeof chrome.storage.session.get === 'function')
+    );
+    if (TELAS_PAINEL_FLUTUANTE.has(telaInit)) {
       if (temChromePayload) {
         void Promise.all([
           lerPayloadRamSisreg(),
@@ -5145,6 +5267,15 @@
       } else {
         montarOuAtualizarPainelFlutuanteSisreg(null, null);
       }
+    } else if (temChromePayload && (telaInit === 'marcar_outro' || telaInit === 'cadweb_outro' || telaInit === 'login')) {
+      void lerTurboRamSisreg()
+        .then(turbo => {
+          if (turbo && turbo.ativo) {
+            return pararTurboRamSisreg('Tela requer escolha manual.');
+          }
+          return false;
+        })
+        .catch(() => {});
     }
   } catch {}
 

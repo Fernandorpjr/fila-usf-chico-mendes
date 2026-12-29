@@ -36,6 +36,21 @@ function criarEl(tag, opts = {}) {
     style: {
       setProperty(k, v) { this[k] = v; }
     },
+    classList: {
+      add(c) {
+        const set = new Set(String(el.className || '').split(/\s+/).filter(Boolean));
+        set.add(c);
+        el.className = Array.from(set).join(' ');
+      },
+      remove(c) {
+        const set = new Set(String(el.className || '').split(/\s+/).filter(Boolean));
+        set.delete(c);
+        el.className = Array.from(set).join(' ');
+      },
+      contains(c) {
+        return String(el.className || '').split(/\s+/).filter(Boolean).includes(c);
+      }
+    },
     children: [],
     parentElement: null,
     parentNode: null,
@@ -182,7 +197,7 @@ function criarTelaSisreg(pathname, bodyElements = [], chromeMock = undefined) {
   return { window, document, body };
 }
 
-test('RegulaAí v1.7.7: layout translúcido com slider, CNS em blocos, modo compacto, recolhido e botão Turbo', () => {
+test('RegulaAí v1.7.8: layout translúcido com slider, CNS em blocos, modo compacto, recolhido e botão Turbo', () => {
   const inpCns = criarEl('input', { name: 'nu_cns', type: 'text' });
   const btnPesq = criarEl('input', { name: 'btn_pesquisar', type: 'button', value: 'Pesquisar' });
   const ctx = criarTelaSisreg('/cgi-bin/cadweb50', [inpCns, btnPesq]);
@@ -232,7 +247,7 @@ test('RegulaAí v1.7.7: layout translúcido com slider, CNS em blocos, modo comp
   assert.equal(ctx.document.getElementById('mano-float-reabrir-lbl').textContent, 'RegulaAí · 1/5 ›');
 });
 
-test('RegulaAí v1.7.7 Turbo: avança Etapas 1→2→3→4 e para na Etapa 5 sem clicar em Enviar', () => {
+test('RegulaAí v1.7.8 Turbo: avança Etapas 1→2→3→4 e para na Etapa 5 sem clicar em Enviar', () => {
   const payload = {
     patient_id: 42,
     enviado_em: 5000,
@@ -326,7 +341,7 @@ test('RegulaAí v1.7.7 Turbo: avança Etapas 1→2→3→4 e para na Etapa 5 sem
   assert.equal(r5.motivo.includes('Etapa 5/5'), true);
 });
 
-test('RegulaAí v1.7.7 Turbo: para imediatamente em bairro fora da área, unidade pendente, exame não encontrado e anti-loop', () => {
+test('RegulaAí v1.7.8 Turbo: para imediatamente em bairro fora da área, unidade pendente, exame não encontrado e anti-loop', () => {
   // 1) Bairro fora da área (BOA VIAGEM)
   const tblB = criarEl('table');
   const trB = criarEl('tr');
@@ -401,7 +416,7 @@ test('RegulaAí v1.7.7 Turbo: para imediatamente em bairro fora da área, unidad
   assert.equal(rLoop.motivo.includes('mesma tela'), true);
 });
 
-test('RegulaAí v1.7.7 background.js: sanitizarEstadoTurbo nunca grava dados de paciente', () => {
+test('RegulaAí v1.7.8 background.js: sanitizarEstadoTurbo nunca grava dados de paciente', () => {
   const sandbox = {
     Date, Math, Number, String, Boolean, Array, Object, Set, RegExp, Promise, console,
     chrome: undefined
@@ -425,4 +440,172 @@ test('RegulaAí v1.7.7 background.js: sanitizarEstadoTurbo nunca grava dados de 
   assert.equal('nome_paciente' in out, false);
   assert.equal('nu_cns' in out, false);
   assert.equal('cpf' in out, false);
+});
+
+test('RegulaAí v1.7.8 regressão: cabeçalho compacto sem sobreposição, transparência real em todas as partes e feedback visível no compacto', () => {
+  const inpCns = criarEl('input', { name: 'nu_cns', type: 'text' });
+  const btnPesq = criarEl('input', { name: 'btn_pesquisar', type: 'button', value: 'Pesquisar' });
+  const ctx = criarTelaSisreg('/cgi-bin/cadweb50', [inpCns, btnPesq]);
+
+  ctx.window.__manoMontarPainelFlutuante({
+    patient_id: 7,
+    enviado_em: 7000,
+    nome_paciente: 'PACIENTE COMPACTO TESTE',
+    nu_cns: '700501575645750'
+  });
+
+  const box = ctx.document.getElementById('mano-float-widget');
+  const miniSteps = ctx.document.getElementById('mano-float-hdr-mini-steps');
+  const fb = ctx.document.getElementById('mano-float-feedback');
+  const corpo = ctx.document.getElementById('mano-float-body');
+
+  // Mini-etapas e feedback devem ser filhos diretos do widget (nunca dentro de .mf-hdr-brand ou #mano-float-body)
+  assert.equal(miniSteps.parentElement, box);
+  assert.equal(fb.parentElement, box);
+  assert.equal(box.style.width, '336px');
+
+  // Minimiza para modo compacto: largura continua 336px e feedback continua visível fora do corpo oculto
+  const btnMin = ctx.document.getElementById('mano-float-min');
+  (btnMin._events.click || []).forEach(fn => fn());
+  assert.equal(corpo.hidden, true);
+  assert.equal(miniSteps.hidden, false);
+  assert.equal(box.style.width, '336px');
+
+  // Ajusta slider para 50%: todas as variáveis de transparência são atualizadas
+  const slider = ctx.document.getElementById('mano-float-opacity-slider');
+  (slider._events.mousedown || []).forEach(fn => fn());
+  assert.equal(box.classList.contains('is-adjusting-opacity'), true);
+  slider.value = '50';
+  (slider._events.input || []).forEach(fn => fn());
+  (slider._events.mouseup || []).forEach(fn => fn());
+  assert.equal(box.classList.contains('is-adjusting-opacity'), false);
+  assert.equal(box.style['--mf-bg-alpha'], '0.5');
+  assert.equal(box.style['--mf-card-alpha'], '0.4');
+  assert.equal(box.style['--mf-hdr-alpha'], '0.64');
+  assert.equal(box.style['--mf-hover-alpha'], '0.64');
+  assert.equal(box.style['--mf-hover-card-alpha'], '0.56');
+  assert.equal(box.style['--mf-mini-alpha'], '0.07');
+
+  // CSS usa as variáveis em cards e cabeçalho, e evita hover forçado durante ajuste do slider
+  assert.equal(CONTENT_JS.includes('var(--mf-card-alpha'), true);
+  assert.equal(CONTENT_JS.includes('var(--mf-hdr-alpha'), true);
+  assert.equal(CONTENT_JS.includes('#mano-float-widget:hover:not(.is-adjusting-opacity)'), true);
+});
+
+test('RegulaAí v1.7.8 regressão Turbo: Etapa 4 com max_count=1 após auto-preenchimento avança sem falso limite', () => {
+  const payload = {
+    patient_id: 99,
+    enviado_em: 9900,
+    nome_paciente: 'PACIENTE MAX COUNT',
+    procedimento_nome: 'ULTRA-SONOGRAFIA DE ABDOMEN TOTAL'
+  };
+  const trCb = criarEl('tr');
+  const tdCb = criarEl('td');
+  const cb1 = criarEl('input', { name: 'pa1401998', type: 'checkbox' });
+  tdCb.appendChild(cb1);
+  trCb.appendChild(tdCb);
+  trCb.appendChild(criarEl('td', { textContent: 'ULTRA-SONOGRAFIA DE ABDOMEN TOTAL' }));
+  const tblCb = criarEl('table');
+  tblCb.appendChild(trCb);
+  const maxEl = criarEl('input', { name: 'max_count', type: 'text', value: '1' });
+  const countEl = criarEl('input', { name: 'count', type: 'text', value: '0' });
+  const btnAv4 = criarEl('input', { type: 'button', value: 'Continuar' });
+
+  const c4 = criarTelaSisreg('/cgi-bin/marcar', [tblCb, maxEl, countEl, btnAv4]);
+  // Auto-preenchimento inicial marca o único exame (totalMarcados === max_count === 1)
+  c4.window.__manoMontarPainelFlutuante(payload);
+  assert.equal(cb1.checked, true);
+  assert.equal(countEl.value, '1');
+
+  // Acionar Turbo na sequência NÃO pode acusar falso "Limite máximo (1)"
+  const r4 = c4.window.__regulaAiIniciarTurbo({ imediato: true });
+  assert.equal(r4.ok, true);
+  assert.equal(btnAv4._clicks, 1);
+});
+
+test('RegulaAí v1.7.8 regressão Turbo: Etapa 3 com "TODAS" em upsexec/centralexec avança, mas "Selecione" bloqueia', () => {
+  const payload = {
+    patient_id: 100,
+    enviado_em: 10000,
+    pa: 'CARDIOLOGIA',
+    nomeprofsol: 'DRA TESTE'
+  };
+
+  // Caso 1: padrão "TODAS" (filtro opcional do SISREG) -> DEVE avançar
+  const selPa1 = criarEl('select', { name: 'pa', options: [{ value: '1', textContent: 'CARDIOLOGIA' }] });
+  const selUps1 = criarEl('select', {
+    name: 'upsexec',
+    value: '',
+    selectedIndex: 0,
+    options: [
+      { value: '', textContent: 'TODAS' },
+      { value: 'u1', textContent: 'UNIDADE A' },
+      { value: 'u2', textContent: 'UNIDADE B' }
+    ]
+  });
+  const selCentral1 = criarEl('select', {
+    name: 'centralexec',
+    value: '',
+    selectedIndex: 0,
+    options: [
+      { value: '', textContent: 'TODAS AS CENTRAIS' },
+      { value: 'c1', textContent: 'CENTRAL 1' },
+      { value: 'c2', textContent: 'CENTRAL 2' }
+    ]
+  });
+  const inpProf1 = criarEl('input', { name: 'nomeprofsol', type: 'text' });
+  const btnOk1 = criarEl('input', { type: 'button', value: 'OK' });
+  const cTodas = criarTelaSisreg('/cgi-bin/marcar', [selPa1, selUps1, selCentral1, inpProf1, btnOk1]);
+  cTodas.window.__manoMontarPainelFlutuante(payload);
+  const rTodas = cTodas.window.__regulaAiIniciarTurbo({ imediato: true });
+  assert.equal(rTodas.ok, true);
+  assert.equal(btnOk1._clicks, 1);
+
+  // Caso 2: padrão "Selecione" -> DEVE bloquear
+  const selPa2 = criarEl('select', { name: 'pa', options: [{ value: '1', textContent: 'CARDIOLOGIA' }] });
+  const selUps2 = criarEl('select', {
+    name: 'upsexec',
+    value: '',
+    selectedIndex: 0,
+    options: [
+      { value: '', textContent: 'Selecione' },
+      { value: 'u1', textContent: 'UNIDADE A' },
+      { value: 'u2', textContent: 'UNIDADE B' }
+    ]
+  });
+  const inpProf2 = criarEl('input', { name: 'nomeprofsol', type: 'text' });
+  const btnOk2 = criarEl('input', { type: 'button', value: 'OK' });
+  const cSel = criarTelaSisreg('/cgi-bin/marcar', [selPa2, selUps2, inpProf2, btnOk2]);
+  cSel.window.__manoMontarPainelFlutuante(payload);
+  const rSel = cSel.window.__regulaAiIniciarTurbo({ imediato: true });
+  assert.equal(rSel.ativo, false);
+  assert.equal(btnOk2._clicks, 0);
+});
+
+test('RegulaAí v1.7.8 regressão Turbo: feedback de parada aparece no modo compacto fora do corpo oculto', () => {
+  const tblB = criarEl('table');
+  const trB = criarEl('tr');
+  const tdBLbl = criarEl('td', { textContent: 'Bairro:' });
+  const tdBVal = criarEl('td', { textContent: 'BOA VIAGEM' });
+  tdBLbl.nextElementSibling = tdBVal;
+  trB.appendChild(tdBLbl);
+  trB.appendChild(tdBVal);
+  tblB.appendChild(trB);
+  const btnCont = criarEl('input', { name: 'btn_continuar', type: 'button', value: 'Continuar' });
+  const cB = criarTelaSisreg('/cgi-bin/cadweb50', [tblB, btnCont]);
+  cB.window.__manoMontarPainelFlutuante({ patient_id: 1, enviado_em: 1 });
+
+  // Minimiza para modo compacto antes de acionar Turbo
+  const btnMin = cB.document.getElementById('mano-float-min');
+  (btnMin._events.click || []).forEach(fn => fn());
+  assert.equal(cB.document.getElementById('mano-float-body').hidden, true);
+
+  const cmpTurbo = cB.document.getElementById('mano-float-cmp-turbo');
+  (cmpTurbo._events.click || []).forEach(fn => fn());
+
+  const fb = cB.document.getElementById('mano-float-feedback');
+  assert.equal(fb.parentElement, cB.document.getElementById('mano-float-widget'));
+  assert.equal(fb.hidden, false);
+  assert.equal(fb.textContent.includes('bairro'), true);
+  assert.equal(btnCont._clicks, 0);
 });
