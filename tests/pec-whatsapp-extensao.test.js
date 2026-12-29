@@ -7,6 +7,8 @@ const vm = require('node:vm');
 const ROOT = path.resolve(__dirname, '..');
 const EXT_DIR = path.join(ROOT, 'extension', 'pec-whatsapp');
 const CONTENT_JS = fs.readFileSync(path.join(EXT_DIR, 'content.js'), 'utf8');
+const BG_JS = fs.readFileSync(path.join(EXT_DIR, 'background.js'), 'utf8');
+const BRIDGE_JS = fs.readFileSync(path.join(EXT_DIR, 'fila-bridge.js'), 'utf8');
 const POPUP_JS = fs.readFileSync(path.join(EXT_DIR, 'popup.js'), 'utf8');
 const POPUP_HTML = fs.readFileSync(path.join(EXT_DIR, 'popup.html'), 'utf8');
 
@@ -57,6 +59,15 @@ function criarElMock(tag, opts = {}) {
       this.children.push(child);
       return child;
     },
+    insertBefore(newChild, refChild) {
+      if (!newChild) return newChild;
+      newChild.parentElement = this;
+      newChild.parentNode = this;
+      const idx = this.children.indexOf(refChild);
+      if (idx >= 0) this.children.splice(idx, 0, newChild);
+      else this.children.push(newChild);
+      return newChild;
+    },
     getAttribute(k) {
       if (k === 'class') return this.className || null;
       return Object.prototype.hasOwnProperty.call(attrs, k) ? String(attrs[k]) : null;
@@ -98,14 +109,16 @@ function casaSeletor(node, rawSel) {
   if (s === 'tbody tr') return node.tagName === 'TR' && node.parentElement && node.parentElement.tagName === 'TBODY';
   if (s === 'dialog[open]') return node.tagName === 'DIALOG' && node.getAttribute('open') !== null;
 
-  const mAttr = s.match(/^([a-z0-9]+)?\[([a-z-]+)(?:(\*)?="([^"]+)")?\]$/i);
+  const mAttr = s.match(/^([a-z0-9]+)?\[([a-z-]+)(?:([*^])?="([^"]+)")?\]$/i);
   if (mAttr) {
-    const [, tag, attr, isContains, val] = mAttr;
+    const [, tag, attr, op, val] = mAttr;
     if (tag && node.tagName !== tag.toUpperCase()) return false;
     const got = node.getAttribute(attr);
     if (got === null) return false;
     if (val === undefined) return true;
-    return isContains ? String(got).toLowerCase().includes(val.toLowerCase()) : String(got) === val;
+    if (op === '*') return String(got).toLowerCase().includes(val.toLowerCase());
+    if (op === '^') return String(got).startsWith(val);
+    return String(got) === val;
   }
   if (s.startsWith('.')) {
     return String(node.className || '').split(/\s+/).includes(s.slice(1));
@@ -113,10 +126,12 @@ function casaSeletor(node, rawSel) {
   return node.tagName === s.toUpperCase();
 }
 
-function criarContextoPec(pathname, montarDom) {
+function criarContextoPec(pathname, montarDom, chromeMock) {
+  const head = criarElMock('head');
   const body = criarElMock('body');
   montarDom(body);
   const document = {
+    head,
     body,
     readyState: 'complete',
     createElement: tag => criarElMock(tag),
@@ -129,7 +144,7 @@ function criarContextoPec(pathname, montarDom) {
         }
         return null;
       };
-      return find(body);
+      return find(head) || find(body);
     },
     querySelector: sel => body.querySelector(sel),
     querySelectorAll: sel => body.querySelectorAll(sel)
@@ -144,27 +159,29 @@ function criarContextoPec(pathname, montarDom) {
   const sandbox = {
     window,
     document,
-    Array, Object, String, Number, Boolean, RegExp, Set, Date, JSON,
+    Array, Object, String, Number, Boolean, RegExp, Set, Date, JSON, Promise, Infinity, Math,
     console,
-    chrome: undefined
+    chrome: chromeMock
   };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(CONTENT_JS, sandbox);
-  return window;
+  return { window, document, head, body };
 }
 
-test('Extensão PEC → Fila & WhatsApp v0.1.2: permissões mínimas e trava estática de privacidade', () => {
+test('Extensão PEC → Fila & WhatsApp v0.2.0: manifesto restrito e trava estática de segurança', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'manifest.json'), 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '0.1.2');
-  assert.deepEqual(manifest.permissions, ['activeTab', 'scripting']);
-  assert.deepEqual(manifest.host_permissions, ['https://esus.recife.pe.gov.br/*']);
-  assert.equal(manifest.content_scripts.length, 1);
-  assert.deepEqual(manifest.content_scripts[0].matches, ['https://esus.recife.pe.gov.br/*']);
-  assert.equal(manifest.content_scripts[0].all_frames, true);
+  assert.equal(manifest.version, '0.2.0');
+  assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage']);
+  assert.deepEqual(manifest.host_permissions, [
+    'https://esus.recife.pe.gov.br/*',
+    'https://fila-usf-chico-mendes.vercel.app/*'
+  ]);
+  assert.equal(manifest.background.service_worker, 'background.js');
+  assert.equal(manifest.content_scripts.length, 2);
 
-  for (const [nome, src] of [['content.js', CONTENT_JS], ['popup.js', POPUP_JS]]) {
+  for (const [nome, src] of [['content.js', CONTENT_JS], ['background.js', BG_JS], ['fila-bridge.js', BRIDGE_JS], ['popup.js', POPUP_JS]]) {
     assert.equal(/\.click\s*\(/.test(src), false, `${nome} não pode ter .click(`);
     assert.equal(/\.submit\s*\(/.test(src), false, `${nome} não pode ter .submit(`);
     assert.equal(/\.innerText\b/.test(src), false, `${nome} não pode usar .innerText`);
@@ -172,131 +189,19 @@ test('Extensão PEC → Fila & WhatsApp v0.1.2: permissões mínimas e trava est
     assert.equal(/XMLHttpRequest/.test(src), false, `${nome} não pode usar XMLHttpRequest`);
     assert.equal(/localStorage|storage\.local/.test(src), false, `${nome} não pode usar storage persistente`);
   }
-  assert.equal(POPUP_HTML.includes('v0.1.2'), true);
-  assert.equal(POPUP_HTML.includes('Zero dados de pacientes'), true);
-  const contentSemComentarios = CONTENT_JS.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
-  assert.equal(/\.value\b/.test(contentSemComentarios), false, 'content.js não pode ler .value');
+  assert.equal(POPUP_HTML.includes('v0.2.0'), true);
+  assert.equal(POPUP_HTML.includes('Somente RAM'), true);
+
+  // coletarDiagnosticoPecSomenteLeitura continua sem ler .value
+  const idxDiag = CONTENT_JS.indexOf('function coletarDiagnosticoPecSomenteLeitura()');
+  const idxFimDiag = CONTENT_JS.indexOf('const PEC_WA_CARD_CSS');
+  assert.ok(idxDiag > 0 && idxFimDiag > idxDiag);
+  const trechoDiag = CONTENT_JS.slice(idxDiag, idxFimDiag);
+  assert.equal(/\.value\b/.test(trechoDiag), false, 'coletarDiagnosticoPecSomenteLeitura não pode ler .value');
 });
 
-test('Extensão PEC → Fila & WhatsApp v0.1.0: coleta estrutura de /agenda/:num/:num com modal sem vazar PII', () => {
-  const PII_NOME = 'MARIA APARECIDA DA SILVA';
-  const PII_TEL = '(81) 98765-4321';
-  const PII_CNS = '700501575645750';
-  const PII_CPF = '123.456.789-01';
-  const PII_OBS = 'Paciente com dor torácica há 3 dias';
-
-  const win = criarContextoPec('/agenda/733631/29122026', body => {
-    const tbl = criarElMock('table', { className: 'agenda-table', attrs: { 'data-testid': 'agenda-listagem' } });
-    const thead = criarElMock('thead');
-    const trH = criarElMock('tr');
-    trH.appendChild(criarElMock('th', { textContent: 'Horário' }));
-    trH.appendChild(criarElMock('th', { textContent: 'Cidadão' }));
-    trH.appendChild(criarElMock('th', { textContent: 'Telefone' }));
-    thead.appendChild(trH);
-    const tbody = criarElMock('tbody');
-    const trD = criarElMock('tr', { className: 'agenda-slot-row', attrs: { 'data-testid': 'agenda-item-1234' } });
-    trD.appendChild(criarElMock('td', { textContent: '08:30' }));
-    trD.appendChild(criarElMock('td', { textContent: PII_NOME }));
-    trD.appendChild(criarElMock('td', { textContent: PII_TEL }));
-    tbody.appendChild(trD);
-    tbl.appendChild(thead);
-    tbl.appendChild(tbody);
-    body.appendChild(tbl);
-
-    const dlg = criarElMock('div', {
-      className: 'MuiDialog-root modal-agendamento',
-      attrs: { role: 'dialog', 'aria-modal': 'true', 'data-testid': 'modal-agendamento' }
-    });
-    dlg.appendChild(criarElMock('h2', { textContent: `Agendamento ${PII_TEL}` }));
-    const lblTel = criarElMock('label', { textContent: 'Telefone', attrs: { for: 'campo-tel' } });
-    const inpTel = criarElMock('input', {
-      id: 'campo-tel',
-      name: 'telefone',
-      type: 'text',
-      value: PII_TEL,
-      attrs: { placeholder: '(81) 99999-0000', 'data-testid': 'input-telefone' }
-    });
-    const inpCns = criarElMock('input', {
-      id: 'campo-cns',
-      name: 'cns',
-      type: 'text',
-      value: PII_CNS,
-      attrs: { 'aria-label': 'Cartão SUS' }
-    });
-    const inpCpf = criarElMock('input', {
-      id: 'campo-cpf',
-      name: 'cpf',
-      type: 'text',
-      value: PII_CPF
-    });
-    const taObs = criarElMock('textarea', {
-      id: 'campo-obs',
-      name: 'observacao',
-      value: PII_OBS,
-      attrs: { placeholder: 'Observações' }
-    });
-    const btnSalvar = criarElMock('button', {
-      textContent: 'Agendar',
-      attrs: { 'data-testid': 'btn-confirmar-agendamento' }
-    });
-    const btnNomeLongo = criarElMock('button', {
-      textContent: `${PII_NOME} ${PII_CPF}`,
-      attrs: { 'aria-label': 'Detalhes do agendamento' }
-    });
-    dlg.appendChild(lblTel);
-    dlg.appendChild(inpTel);
-    dlg.appendChild(inpCns);
-    dlg.appendChild(inpCpf);
-    dlg.appendChild(taObs);
-    dlg.appendChild(btnSalvar);
-    dlg.appendChild(btnNomeLongo);
-    body.appendChild(dlg);
-  });
-
-  const diag = win.__pecWaColetarDiagnostico();
-  assert.equal(diag.ok, true);
-  assert.equal(diag.telaDetectada, 'agenda');
-  assert.equal(diag.rotaPadrao, '/agenda/:num/:num');
-  assert.equal(diag.counts.dialogs, 1);
-  assert.equal(diag.estruturaModais.length, 1);
-  assert.equal(diag.estruturaModais[0].dataTestId, 'modal-agendamento');
-  assert.ok(diag.estruturaCampos.some(c => c.dataTestId === 'input-telefone' && c.inDialog === true && c.labelTexto === 'Telefone'));
-  assert.ok(diag.estruturaAgenda.testIdsAgenda.includes('agenda-listagem'));
-  assert.ok(diag.estruturaAgenda.headersTabela.includes('Horário'));
-  assert.equal(diag.estruturaAgenda.amostraEstruturaItem.dataTestId, 'agenda-item-1234');
-  assert.ok(diag.estruturaBotoes.some(b => b.textoCurto === 'Agendar' && b.inDialog === true));
-
-  const json = JSON.stringify(diag);
-  assert.equal(json.includes(PII_NOME), false);
-  assert.equal(json.includes(PII_TEL), false);
-  assert.equal(json.includes(PII_CNS), false);
-  assert.equal(json.includes(PII_CPF), false);
-  assert.equal(json.includes(PII_OBS), false);
-  assert.equal(json.includes('733631'), false);
-  assert.equal(json.includes('29122026'), false);
-});
-
-test('Extensão PEC → Fila & WhatsApp v0.1.0: tela /login retorna listas vazias e nunca expõe senha', () => {
-  const win = criarContextoPec('/login', body => {
-    body.appendChild(criarElMock('input', { id: 'usuario', name: 'usuario', type: 'text', value: 'operador.teste' }));
-    body.appendChild(criarElMock('input', { id: 'senha', name: 'senha', type: 'password', value: 'Segredo@123' }));
-    body.appendChild(criarElMock('button', { textContent: 'Entrar' }));
-  });
-  const diag = win.__pecWaColetarDiagnostico();
-  assert.equal(diag.ok, true);
-  assert.equal(diag.telaDetectada, 'login');
-  assert.equal(diag.estruturaCampos.length, 0);
-  assert.equal(diag.estruturaBotoes.length, 0);
-  assert.equal(diag.estruturaModais.length, 0);
-  assert.equal(diag.estruturaAgenda, null);
-  const json = JSON.stringify(diag);
-  assert.equal(json.includes('operador.teste'), false);
-  assert.equal(json.includes('Segredo@123'), false);
-});
-
-test('Extensão PEC → Fila & WhatsApp v0.1.1: login real com type=text/name=password é bloqueado e popper detecta flags booleanas sem PII', () => {
-  // 1) Login real do e-SUS PEC Recife usa type="text" em name="password" + LoginForm.access-button
-  const winLogin = criarContextoPec('/', body => {
+test('Extensão PEC → Fila & WhatsApp v0.2.0: diagnóstico bloqueia login e nunca vaza PII', () => {
+  const { window: winLogin } = criarContextoPec('/', body => {
     body.appendChild(criarElMock('input', { name: 'username', type: 'text', value: 'user.pec' }));
     body.appendChild(criarElMock('input', { name: 'password', type: 'text', value: 'SenhaPEC99' }));
     body.appendChild(criarElMock('button', { type: 'submit', attrs: { 'data-testid': 'LoginForm.access-button' } }));
@@ -306,96 +211,228 @@ test('Extensão PEC → Fila & WhatsApp v0.1.1: login real com type=text/name=pa
   assert.equal(dLogin.estruturaCampos.length, 0);
   assert.equal(JSON.stringify(dLogin).includes('SenhaPEC99'), false);
 
-  // 2) Agenda com Barra Brasil + ContainerAgendamentoConsulta.container + popper aberto
-  const PII_TEL = '(81) 98888-7777';
-  const PII_NOME = 'JOAO PEDRO TESTE';
-  const winAg = criarContextoPec('/agenda/733631/29122026', body => {
-    const bb = criarElMock('ul', { className: 'lista-barra-brasil' });
-    bb.appendChild(criarElMock('li', { className: 'list-item', textContent: 'Barra Brasil' }));
-    body.appendChild(bb);
-
+  const PII_NOME = 'MARIA APARECIDA DA SILVA';
+  const PII_TEL = '(81) 98765-4321';
+  const { window: winAg } = criarContextoPec('/agenda/733631/29122026', body => {
     const card = criarElMock('div', {
-      className: 'rbc-event-content',
+      className: 'css-1cfojmp',
       attrs: { 'data-testid': 'ContainerAgendamentoConsulta.container' }
     });
-    card.appendChild(criarElMock('span', { textContent: `09:15 ${PII_NOME}` }));
-    body.appendChild(card);
-
-    const popper = criarElMock('div', {
-      className: 'popper-detalhes',
-      attrs: { 'data-popper-placement': 'bottom' }
+    const btn = criarElMock('button', {
+      className: 'css-1unji93',
+      attrs: { 'data-testid': 'EventoAgendamentoPopperButton.button' }
     });
-    popper.appendChild(criarElMock('div', { textContent: `${PII_NOME} · ${PII_TEL} · 29/12/2026 09:15` }));
-    body.appendChild(popper);
-
-    const toolbarData = criarElMock('div', { attrs: { 'data-testid': 'AgendaToolbar.data' } });
-    toolbarData.appendChild(criarElMock('span', { textContent: '29/12/2026' }));
-    body.appendChild(toolbarData);
-
-    const lotPai = criarElMock('div', { attrs: { 'data-testid': 'Lotacao.Wrapper' } });
-    lotPai.appendChild(criarElMock('input', { attrs: { 'data-testid': 'Combobox.LotacaoAgendaSelect' } }));
-    body.appendChild(lotPai);
+    btn.appendChild(criarElMock('div', { textContent: `${PII_NOME} ${PII_TEL} 08:30` }));
+    card.appendChild(btn);
+    body.appendChild(card);
   });
-
-  const dAg = winAg.__pecWaColetarDiagnostico();
-  assert.equal(dAg.versao, '0.1.2');
-  assert.equal(dAg.telaDetectada, 'agenda');
-  assert.equal(dAg.estruturaAgenda.amostraContainerAgendamento.dataTestId, 'ContainerAgendamentoConsulta.container');
-  assert.equal(dAg.estruturaAgenda.amostraContainerAgendamento.temPadraoHorario, true);
-  assert.equal(dAg.estruturaAgenda.amostrasPopperOuForm.length, 1);
-  assert.equal(dAg.estruturaAgenda.amostrasPopperOuForm[0].temPadraoTelefone, true);
-  assert.equal(dAg.estruturaAgenda.amostrasPopperOuForm[0].temPadraoHorario, true);
-  assert.equal(dAg.estruturaAgenda.amostrasPopperOuForm[0].temPadraoData, true);
-  assert.equal(dAg.estruturaAgenda.amostraToolbarData.temPadraoData, true);
-  assert.equal(dAg.estruturaAgenda.amostraLotacaoSelect.paiDataTestId, 'Lotacao.Wrapper');
-  assert.equal(dAg.estruturaAgenda.classesContainerAgenda.includes('lista-barra-brasil'), false);
-
-  const jsonAg = JSON.stringify(dAg);
-  assert.equal(jsonAg.includes(PII_TEL), false);
-  assert.equal(jsonAg.includes(PII_NOME), false);
-  assert.equal(jsonAg.includes('09:15'), false);
-  assert.equal(jsonAg.includes('29/12/2026'), false);
+  const diag = winAg.__pecWaColetarDiagnostico();
+  assert.equal(diag.versao, '0.2.0');
+  assert.equal(diag.estruturaAgenda.amostraContainerAgendamento.temPadraoTelefone, true);
+  assert.equal(diag.estruturaAgenda.amostraContainerAgendamento.temPadraoHorario, true);
+  const json = JSON.stringify(diag);
+  assert.equal(json.includes(PII_NOME), false);
+  assert.equal(json.includes(PII_TEL), false);
+  assert.equal(json.includes('08:30'), false);
+  assert.equal(diag.estruturaBotoes.some(b => String(b.className || '').includes('pec-wa-btn')), false);
 });
 
-test('Extensão PEC → Fila & WhatsApp v0.1.2: botão flutuante não fecha popper, captura portal body>div z-index>=100 e some no login', () => {
-  // Login NÃO monta FAB
-  const winLogin = criarContextoPec('/', body => {
-    body.appendChild(criarElMock('input', { name: 'password', type: 'text' }));
-    body.appendChild(criarElMock('button', { attrs: { 'data-testid': 'LoginForm.access-button' } }));
-  });
-  assert.equal(winLogin.__pecWaMontarFabColeta(), null);
+test('Extensão PEC → Fila & WhatsApp v0.2.0: injeta botões ➕ Fila e 📲 WhatsApp, extrai dados do card e envia mensagem ao background', () => {
+  const msgs = [];
+  const chromeMock = {
+    runtime: {
+      lastError: null,
+      sendMessage(msg, cb) {
+        msgs.push(msg);
+        if (cb) cb({ ok: true, modo: 'aba_existente' });
+      }
+    }
+  };
 
-  // Agenda monta FAB, ignora o próprio FAB na coleta e captura portal body > div sem role/data-testid
-  const PII_TEL = '(81) 97777-6666';
-  const PII_NOME = 'CARLA MENDES TESTE';
-  let bodyRef = null;
-  const winAg = criarContextoPec('/agenda/733631/29122026', body => {
-    bodyRef = body;
-    const portalSemAttr = criarElMock('div', {
-      className: 'overlay-sem-testid',
-      style: { position: 'absolute', zIndex: '1300' }
+  let cardRef = null;
+  const { window, head } = criarContextoPec('/agenda/733631/29122026', body => {
+    const lot = criarElMock('input', {
+      id: 'downshift-1-input',
+      value: 'Dr. Israel Christian - Médico da Estratégia de Saúde da Família',
+      attrs: { 'data-testid': 'Combobox.LotacaoAgendaSelect' }
     });
-    portalSemAttr.appendChild(criarElMock('span', { textContent: `${PII_NOME} ${PII_TEL}` }));
-    body.appendChild(portalSemAttr);
-  });
+    body.appendChild(lot);
 
-  const fab = bodyRef.children.find(c => c.id === 'pec-wa-diag-fab');
-  assert.ok(fab);
-  let prevented = false;
-  let stopped = false;
-  (fab._events.mousedown || []).forEach(fn => fn({
-    preventDefault() { prevented = true; },
-    stopPropagation() { stopped = true; }
+    const evWrap = criarElMock('div', { className: 'rbc-event' });
+    evWrap.appendChild(criarElMock('div', { className: 'rbc-event-label', textContent: '09:20 - 09:40' }));
+
+    const card = criarElMock('div', {
+      className: 'css-1cfojmp',
+      attrs: { 'data-testid': 'ContainerAgendamentoConsulta.container' }
+    });
+    const btnPopper = criarElMock('button', {
+      className: 'css-1unji93',
+      attrs: { 'data-testid': 'EventoAgendamentoPopperButton.button' }
+    });
+    btnPopper.appendChild(criarElMock('div', { textContent: 'Ana Beatriz Costa · (81) 98765-4321 · 32a · Consulta' }));
+    const menu = criarElMock('div', { attrs: { 'data-testid': 'MenuAcoesAgendamento.button' } });
+    card.appendChild(btnPopper);
+    card.appendChild(menu);
+    evWrap.appendChild(card);
+    body.appendChild(evWrap);
+    cardRef = card;
+  }, chromeMock);
+
+  // CSS e barra de 2 botões injetados
+  assert.ok(head.children.some(c => c.id === 'pec-wa-styles'));
+  const bar = cardRef.querySelector('.pec-wa-card-bar');
+  assert.ok(bar);
+  assert.equal(cardRef.children.indexOf(bar) < cardRef.children.findIndex(c => c.getAttribute('data-testid') === 'MenuAcoesAgendamento.button'), true);
+  assert.equal(bar.children.length, 2);
+
+  // Extração exata
+  const extraido = window.__pecWaExtrairDadosCard(cardRef);
+  assert.equal(extraido.nome, 'Ana Beatriz Costa');
+  assert.equal(extraido.telefone, '+55 81 98765-4321');
+  assert.equal(extraido.data, '2026-12-29');
+  assert.equal(extraido.horario, '09:20');
+  assert.equal(extraido.profissional, 'Dr. Israel Christian');
+
+  // Clique em ➕ Fila não propaga para o popper e envia destino 'fila'
+  let prev = false;
+  let stop = false;
+  const btnFila = bar.children[0];
+  (btnFila._events.click || []).forEach(fn => fn({
+    preventDefault() { prev = true; },
+    stopPropagation() { stop = true; }
   }));
-  assert.equal(prevented, true);
-  assert.equal(stopped, true);
+  assert.equal(prev, true);
+  assert.equal(stop, true);
+  assert.equal(msgs.length, 1);
+  assert.equal(msgs[0].type, 'PEC_WA_BG_ENVIAR_FILA');
+  assert.equal(msgs[0].payload.destino, 'fila');
+  assert.equal(msgs[0].payload.nome, 'Ana Beatriz Costa');
 
-  const diag = winAg.__pecWaColetarDiagnostico();
-  assert.equal(diag.estruturaBotoes.some(b => b.id === 'pec-wa-diag-fab'), false);
-  assert.equal(diag.estruturaAgenda.amostrasPopperOuForm.length, 1);
-  assert.equal(diag.estruturaAgenda.amostrasPopperOuForm[0].classes[0], 'overlay-sem-testid');
-  assert.equal(diag.estruturaAgenda.amostrasPopperOuForm[0].temPadraoTelefone, true);
-  const json = JSON.stringify(diag);
-  assert.equal(json.includes(PII_TEL), false);
-  assert.equal(json.includes(PII_NOME), false);
+  // Clique em 📲 WhatsApp envia destino 'agendamento'
+  const btnWa = bar.children[1];
+  (btnWa._events.click || []).forEach(fn => fn({ preventDefault() {}, stopPropagation() {} }));
+  assert.equal(msgs.length, 2);
+  assert.equal(msgs[1].payload.destino, 'agendamento');
+  assert.equal(msgs[1].payload.telefone, '+55 81 98765-4321');
+
+  // Re-executar injeção não duplica botões
+  assert.equal(window.__pecWaInjetarBotoesAgenda(), 0);
+});
+
+test('Extensão PEC → Fila & WhatsApp v0.2.0: background.js sanitiza payload, consome em RAM e foca/abre aba da Fila', async () => {
+  const mkBg = ({ tabs = [], sendOk = true } = {}) => {
+    const state = { session: {}, created: [], focused: [], sent: [], listener: null };
+    const sb = {
+      Date, Math, Number, String, Boolean, Array, Object, Set, RegExp, Promise, console,
+      chrome: {
+        storage: {
+          session: {
+            setAccessLevel: async () => {},
+            get: async k => ({ [k]: state.session[k] }),
+            set: async obj => Object.assign(state.session, obj),
+            remove: async k => { delete state.session[k]; }
+          }
+        },
+        tabs: {
+          query: async () => tabs,
+          update: async (id, opts) => { state.focused.push({ id, opts }); },
+          create: async opts => { state.created.push(opts); return { id: 99 }; },
+          sendMessage: async (id, msg) => {
+            state.sent.push({ id, msg });
+            if (!sendOk) throw new Error('no receiver');
+            return { ok: true };
+          }
+        },
+        windows: { update: async () => {} },
+        scripting: { executeScript: async () => [{ result: null }] },
+        runtime: {
+          onInstalled: { addListener() {} },
+          onStartup: { addListener() {} },
+          onMessage: { addListener: fn => { state.listener = fn; } }
+        }
+      }
+    };
+    sb.globalThis = sb;
+    vm.createContext(sb);
+    vm.runInContext(BG_JS, sb);
+    const enviar = msg => new Promise(resolve => state.listener(msg, {}, resolve));
+    return { sb, state, enviar };
+  };
+
+  // 1) Aba da Fila já aberta -> foca e envia
+  const c1 = mkBg({ tabs: [{ id: 7, windowId: 2 }] });
+  assert.equal(c1.sb.__pecWaSanitizarPayload({ nome: '' }), null);
+  const san = c1.sb.__pecWaSanitizarPayload({
+    destino: 'agendamento',
+    nome: 'Carlos Silva',
+    telefone: '+55 81 99999-1111',
+    data: '2026-12-29',
+    horario: '10:20',
+    profissional: 'Dra. Mirela Mota',
+    extra_lixo: 'IGNORAR'
+  });
+  assert.equal(Object.prototype.hasOwnProperty.call(san, 'extra_lixo'), false);
+
+  const r1 = await c1.enviar({
+    type: 'PEC_WA_BG_ENVIAR_FILA',
+    payload: { destino: 'agendamento', nome: 'Carlos Silva', telefone: '+55 81 99999-1111', data: '2026-12-29', horario: '10:20', profissional: 'Dra. Mirela Mota' }
+  });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.modo, 'aba_existente');
+  assert.equal(c1.state.focused[0].id, 7);
+  assert.equal(c1.state.sent[0].msg.type, 'PEC_WA_APLICAR_NA_FILA');
+
+  // Consumo único limpa da RAM
+  const cA = await c1.enviar({ type: 'PEC_WA_BG_CONSUMIR_PAYLOAD' });
+  assert.equal(cA.ok, true);
+  assert.equal(cA.payload.nome, 'Carlos Silva');
+  const cB = await c1.enviar({ type: 'PEC_WA_BG_CONSUMIR_PAYLOAD' });
+  assert.equal(cB.payload, null);
+
+  // 2) Nenhuma aba da Fila aberta -> abre nova aba
+  const c2 = mkBg({ tabs: [] });
+  const r2 = await c2.enviar({
+    type: 'PEC_WA_BG_ENVIAR_FILA',
+    payload: { destino: 'fila', nome: 'Joana Souza', horario: '08:00', profissional: 'Mariana Vaz' }
+  });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.modo, 'nova_aba');
+  assert.equal(c2.state.created[0].url, 'https://fila-usf-chico-mendes.vercel.app/');
+});
+
+test('Integração public/app.js: receptor PEC_WA_EXT_BRIDGE casa profissional e setor corretamente', () => {
+  const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+  assert.equal(appJs.includes('PEC_WA_EXT_BRIDGE'), true);
+  assert.equal(appJs.includes('window.aplicarDadosPecNaFila = aplicarDadosPecNaFila'), true);
+  assert.equal(appJs.includes('PEC_WA_APLICAR_DADOS'), true);
+  assert.equal(appJs.includes("destacarCampoPec(elTipo || elNome)"), true);
+
+  // Testa helper isolado de casamento de profissional
+  const idxInicio = appJs.indexOf('// ====== INTEGRAÇÃO EXTENSÃO PEC → FILA & WHATSAPP');
+  assert.ok(idxInicio > 0);
+  const trecho = appJs.slice(idxInicio);
+  const windowMock = {
+    location: { origin: 'https://fila-usf-chico-mendes.vercel.app' },
+    addEventListener() {}
+  };
+  const sb = {
+    window: windowMock,
+    document: { getElementById: () => null },
+    SECTOR_CONFIG: {
+      'Médico': { profissionais: ['Dr. Israel Christian', 'Dr. Joene Halan', 'Dra. Mirela Mota'] },
+      'Enfermagem': { profissionais: ['Mariana Vaz', 'Jorge Marcio'] },
+      'Odontologia': { profissionais: ['Dra. Juliana Cavalcante'] },
+      'Téc. Enfermagem': { profissionais: ['Viviane', 'Fernando'] }
+    },
+    isGateAuthenticated: true,
+    Array, Object, String, Number, Boolean, RegExp, Set, Promise, console
+  };
+  sb.globalThis = sb;
+  vm.createContext(sb);
+  vm.runInContext(trecho, sb);
+
+  assert.equal(windowMock.__pecWaCasarProfissional('ISRAEL CHRISTIAN SILVA', ['Dr. Israel Christian', 'Dr. Joene Halan']), 'Dr. Israel Christian');
+  assert.equal(windowMock.__pecWaDescobrirSetor('Mariana Vaz Enfermeira').setor, 'Enfermagem');
+  assert.equal(windowMock.__pecWaDescobrirSetor('Dra Juliana Cavalcante').setor, 'Odontologia');
+  assert.equal(windowMock.__pecWaDescobrirSetor('Profissional Desconhecido'), null);
 });

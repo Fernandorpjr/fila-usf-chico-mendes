@@ -1,19 +1,24 @@
 {
   "manifest_version": 3,
   "name": "PEC → Fila & WhatsApp — USF Chico Mendes",
-  "version": "0.1.2",
-  "description": "Coletor estrutural somente leitura (v0.1) para mapear a tela de agenda do e-SUS PEC sem ler dados de pacientes.",
+  "version": "0.2.0",
+  "description": "Adiciona botões rápidos (Fila e Agendamentos/WhatsApp) na agenda do e-SUS PEC para preencher o sistema da USF Chico Mendes via RAM.",
   "permissions": [
     "activeTab",
-    "scripting"
+    "scripting",
+    "storage"
   ],
   "host_permissions": [
-    "https://esus.recife.pe.gov.br/*"
+    "https://esus.recife.pe.gov.br/*",
+    "https://fila-usf-chico-mendes.vercel.app/*"
   ],
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
+  },
+  "background": {
+    "service_worker": "background.js"
   },
   "action": {
     "default_title": "PEC → Fila & WhatsApp",
@@ -33,6 +38,18 @@
         "content.js"
       ],
       "all_frames": true,
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://fila-usf-chico-mendes.vercel.app/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "fila-bridge.js"
+      ],
+      "all_frames": false,
       "run_at": "document_idle"
     }
   ]

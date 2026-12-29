@@ -14558,3 +14558,198 @@ document.addEventListener('keydown', (e) => {
     }
   }
 });
+
+// ====== INTEGRAÇÃO EXTENSÃO PEC → FILA & WHATSAPP (PEC_WA_EXT_BRIDGE) ======
+(function () {
+  function normTextoPecBridge(s) {
+    return String(s || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function tokensNomeProfPec(s) {
+    const IGNORAR = new Set(['dr', 'dra', 'doutor', 'doutora', 'enf', 'enfermeiro', 'enfermeira', 'medico', 'medica', 'dentista', 'de', 'da', 'do', 'dos', 'das']);
+    return normTextoPecBridge(s)
+      .split(' ')
+      .filter(t => t.length >= 3 && !IGNORAR.has(t));
+  }
+
+  function casarProfissionalFilaPec(nomePec, opcoes) {
+    const tkPec = tokensNomeProfPec(nomePec);
+    if (tkPec.length === 0 || !Array.isArray(opcoes) || opcoes.length === 0) return '';
+    let melhor = '';
+    let melhorScore = 0;
+    for (const opt of opcoes) {
+      const val = String(opt || '').trim();
+      if (!val) continue;
+      const tkOpt = tokensNomeProfPec(val);
+      if (tkOpt.length === 0) continue;
+      let score = 0;
+      for (const t of tkOpt) {
+        if (tkPec.includes(t)) score += (t.length >= 5 ? 2 : 1);
+      }
+      if (tkOpt[0] && tkPec[0] && tkOpt[0] === tkPec[0]) score += 1;
+      if (score > melhorScore && score >= 2) {
+        melhorScore = score;
+        melhor = val;
+      }
+    }
+    return melhor;
+  }
+
+  function descobrirSetorPorProfissionalPec(nomePec) {
+    if (!nomePec || typeof SECTOR_CONFIG === 'undefined' || !SECTOR_CONFIG) return null;
+    const setores = ['Médico', 'Enfermagem', 'Odontologia', 'Téc. Enfermagem'];
+    for (const setor of setores) {
+      const profs = Array.isArray(SECTOR_CONFIG[setor]?.profissionais) ? SECTOR_CONFIG[setor].profissionais : [];
+      const match = casarProfissionalFilaPec(nomePec, profs);
+      if (match) return { setor, profissional: match };
+    }
+    return null;
+  }
+
+  let _timerPendenteGatePec = null;
+
+  function destacarCampoPec(el) {
+    if (!el || !el.style) return;
+    const prevBorder = el.style.borderColor || '';
+    const prevShadow = el.style.boxShadow || '';
+    el.style.borderColor = '#0f766e';
+    el.style.boxShadow = '0 0 0 3px rgba(15, 118, 110, 0.25)';
+    if (typeof el.focus === 'function') {
+      try { el.focus(); } catch (_) {}
+    }
+    if (typeof el.scrollIntoView === 'function') {
+      try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+    }
+    if (typeof setTimeout === 'function') {
+      setTimeout(() => {
+        el.style.borderColor = prevBorder;
+        el.style.boxShadow = prevShadow;
+      }, 3500);
+    }
+  }
+
+  function aplicarDadosPecNaFila(payload) {
+    if (!payload || typeof payload !== 'object' || !String(payload.nome || '').trim()) {
+      return { ok: false, motivo: 'Dados incompletos do PEC.' };
+    }
+
+    if (typeof isGateAuthenticated !== 'undefined' && !isGateAuthenticated) {
+      window.__pecWaPayloadPendenteGate = payload;
+      if (typeof showToast === 'function') {
+        showToast('📲 Dados do PEC recebidos! Faça login na Fila para preencher automaticamente.');
+      }
+      if (!_timerPendenteGatePec && typeof setInterval === 'function') {
+        let tentativas = 0;
+        _timerPendenteGatePec = setInterval(() => {
+          tentativas += 1;
+          if (typeof isGateAuthenticated !== 'undefined' && isGateAuthenticated) {
+            clearInterval(_timerPendenteGatePec);
+            _timerPendenteGatePec = null;
+            const pend = window.__pecWaPayloadPendenteGate;
+            window.__pecWaPayloadPendenteGate = null;
+            if (pend) aplicarDadosPecNaFila(pend);
+          } else if (tentativas >= 60) {
+            clearInterval(_timerPendenteGatePec);
+            _timerPendenteGatePec = null;
+          }
+        }, 1000);
+      }
+      return { ok: true, aguardandoLogin: true };
+    }
+
+    const destino = payload.destino === 'fila' ? 'fila' : 'agendamento';
+    const nome = String(payload.nome || '').trim();
+    const telefone = String(payload.telefone || '').trim();
+    const data = /^\d{4}-\d{2}-\d{2}$/.test(String(payload.data || '')) ? String(payload.data) : '';
+    const horario = /^\d{2}:\d{2}$/.test(String(payload.horario || '')) ? String(payload.horario) : '';
+    const profissional = String(payload.profissional || '').trim();
+
+    if (destino === 'agendamento') {
+      if (typeof showScreen === 'function') showScreen('agendamentos');
+      const elNome = document.getElementById('agend-nome');
+      const elTel = document.getElementById('agend-telefone');
+      const elData = document.getElementById('agend-data');
+      const elHora = document.getElementById('agend-horario');
+      const elProf = document.getElementById('agend-profissional');
+      const elTipo = document.getElementById('agend-tipo');
+
+      if (elNome) elNome.value = nome;
+      if (elTel && telefone) elTel.value = telefone;
+      if (elData && data) elData.value = data;
+      if (elHora && horario) elHora.value = horario;
+      if (elProf && profissional) {
+        const opcoes = Array.from(elProf.options || []).map(o => o.value || o.textContent || '');
+        const matchProf = casarProfissionalFilaPec(profissional, opcoes);
+        if (matchProf) elProf.value = matchProf;
+      }
+
+      if (typeof validarCampoAgend === 'function') {
+        try { validarCampoAgend('agend-nome'); } catch (_) {}
+        try { validarCampoAgend('agend-telefone'); } catch (_) {}
+      }
+      if (typeof validarDataAgend === 'function') {
+        try { validarDataAgend(); } catch (_) {}
+      }
+      if (typeof handleAgendTipoChange === 'function') {
+        try { handleAgendTipoChange(); } catch (_) {}
+      }
+      destacarCampoPec(elTipo || elNome);
+      if (typeof showToast === 'function') {
+        showToast('📲 Dados do PEC preenchidos! Escolha o Tipo de Atendimento (ex: Puericultura / Clínico Geral) e clique em Agendar.');
+      }
+      return { ok: true, destino: 'agendamento' };
+    }
+
+    if (typeof showScreen === 'function') showScreen('recepcao');
+    const elRecNome = document.getElementById('input-nome');
+    if (elRecNome) elRecNome.value = nome;
+
+    const matchSetorProf = descobrirSetorPorProfissionalPec(profissional);
+    if (matchSetorProf && typeof selecionarSetorRapidoRecepcao === 'function') {
+      try { selecionarSetorRapidoRecepcao(matchSetorProf.setor); } catch (_) {}
+      const elRecProf = document.getElementById('input-profissional');
+      if (elRecProf && matchSetorProf.profissional) {
+        elRecProf.value = matchSetorProf.profissional;
+        if (typeof Event === 'function' && typeof elRecProf.dispatchEvent === 'function') {
+          elRecProf.dispatchEvent(new Event('change'));
+        }
+      }
+    }
+
+    const elHoraMarc = document.getElementById('input-horario-marcado');
+    if (elHoraMarc && horario) {
+      elHoraMarc.value = horario;
+      if (typeof atualizarAlertaIntercorrenciaRecepcao === 'function') {
+        try { atualizarAlertaIntercorrenciaRecepcao(); } catch (_) {}
+      }
+    }
+
+    const elTipoRec = document.getElementById('input-tipo-atendimento');
+    const elSetorRec = document.getElementById('input-setor');
+    destacarCampoPec((elTipoRec && elTipoRec.offsetParent !== null) ? elTipoRec : (elSetorRec || elRecNome));
+    if (typeof showToast === 'function') {
+      showToast('🏥 Paciente do PEC preenchido na Recepção! Confira o setor/tipo e clique em Adicionar na Fila.');
+    }
+    return { ok: true, destino: 'fila' };
+  }
+
+  if (!window.__pecWaMessageListenerAtivo && typeof window.addEventListener === 'function') {
+    window.__pecWaMessageListenerAtivo = true;
+    window.addEventListener('message', event => {
+      if (event.source !== window || event.origin !== window.location.origin) return;
+      const data = event.data;
+      if (!data || data.source !== 'PEC_WA_EXT_BRIDGE' || data.type !== 'PEC_WA_APLICAR_DADOS') return;
+      aplicarDadosPecNaFila(data.payload);
+    });
+  }
+
+  window.aplicarDadosPecNaFila = aplicarDadosPecNaFila;
+  window.__pecWaCasarProfissional = casarProfissionalFilaPec;
+  window.__pecWaDescobrirSetor = descobrirSetorPorProfissionalPec;
+})();

@@ -37,7 +37,7 @@ test('Performance P1: index.html tem preconnect para Google Fonts e defer em tod
     'receitas-previa.js?v=3.3',
     'formularios-pec.js?v=2.8',
     'regulacao-sisreg.js?v=2.11',
-    'app.js?v=9.14'
+    'app.js?v=9.15'
   ];
 
   let lastIdx = -1;

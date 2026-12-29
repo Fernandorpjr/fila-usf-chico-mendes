@@ -1,10 +1,8 @@
-// Coletor estrutural somente leitura — PEC → Fila & WhatsApp (v0.1.2)
-// PRIVACIDADE E SEGURANÇA:
-// 1. Nunca lê valores de campos (.value) nem textos livres de pacientes/prontuários.
-// 2. Nunca interage com a tela de login (usuario/senha).
-// 3. Nunca clica, envia formulários, faz requisições ou grava dados em storage.
+// Extensão PEC → Fila & WhatsApp (v0.2.0)
+// Injeta botões rápidos "➕ Fila" e "📲 WhatsApp" nos cards da agenda do e-SUS PEC
+// e mantém o coletor estrutural somente leitura acessível via popup (zero PII).
 (function () {
-  const PEC_WA_VERSION = '0.1.2';
+  const PEC_WA_VERSION = '0.2.0';
   const POPPER_IGNORAR_TESTIDS = new Set([
     'EventoAgendamentoPopperButton.button',
     'ContainerAgendamentoConsulta.container',
@@ -15,7 +13,11 @@
   function ehElementoPecWa(el) {
     let cur = el;
     while (cur) {
-      if (String(cur.id || '') === 'pec-wa-diag-fab') return true;
+      const id = String(cur.id || '');
+      const cls = typeof cur.className === 'string' ? cur.className : '';
+      if (id.startsWith('pec-wa-') || /\b(pec-wa-card-bar|pec-wa-btn)\b/.test(cls)) {
+        return true;
+      }
       cur = cur.parentElement || cur.parentNode || null;
     }
     return false;
@@ -540,99 +542,410 @@
     };
   }
 
-  function montarBotaoFlutuanteColetaPec() {
-    if (typeof window === 'undefined' || typeof document === 'undefined') return null;
-    if (window !== window.top) return null;
-    const existente = typeof document.getElementById === 'function'
-      ? document.getElementById('pec-wa-diag-fab')
+  const PEC_WA_CARD_CSS = `
+    .pec-wa-card-bar {
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 3px !important;
+      margin-right: 4px !important;
+      flex-shrink: 0 !important;
+      z-index: 3 !important;
+    }
+    .pec-wa-btn {
+      border: none !important;
+      border-radius: 5px !important;
+      padding: 2px 6px !important;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif !important;
+      font-size: 10.5px !important;
+      font-weight: 700 !important;
+      line-height: 1.25 !important;
+      color: #ffffff !important;
+      cursor: pointer !important;
+      white-space: nowrap !important;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.22) !important;
+      transition: filter 0.12s ease !important;
+    }
+    .pec-wa-btn:hover { filter: brightness(1.08) !important; }
+    .pec-wa-btn-fila { background: #1d4ed8 !important; }
+    .pec-wa-btn-wa { background: #0f766e !important; }
+    .pec-wa-btn.is-ok { background: #15803d !important; }
+    .pec-wa-btn.is-err { background: #b91c1c !important; }
+  `;
+
+  const REGEX_TEL_CARD_PEC = /(?:\+?\s*55[\s-]*)?(?:\(\s*(\d{2})\s*\)|\b(\d{2}))?[\s.-]*(9?\d{4})[\s.-]*(\d{4})\b/;
+  const MESES_PT_PEC = {
+    janeiro: 1, jan: 1,
+    fevereiro: 2, fev: 2,
+    marco: 3, mar: 3,
+    abril: 4, abr: 4,
+    maio: 5, mai: 5,
+    junho: 6, jun: 6,
+    julho: 7, jul: 7,
+    agosto: 8, ago: 8,
+    setembro: 9, set: 9,
+    outubro: 10, out: 10,
+    novembro: 11, nov: 11,
+    dezembro: 12, dez: 12
+  };
+
+  function injetarEstilosCardPec() {
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return;
+    if (typeof document.getElementById === 'function' && document.getElementById('pec-wa-styles')) return;
+    const parent = document.head || document.body;
+    if (!parent || typeof parent.appendChild !== 'function') return;
+    const styleEl = document.createElement('style');
+    styleEl.id = 'pec-wa-styles';
+    styleEl.textContent = PEC_WA_CARD_CSS;
+    parent.appendChild(styleEl);
+  }
+
+  function formatarTelefonePec(raw) {
+    if (!raw) return '';
+    let dig = String(raw).replace(/\D/g, '');
+    if (dig.length === 12 || dig.length === 13) {
+      if (dig.startsWith('55')) dig = dig.slice(2);
+    }
+    if (dig.length === 8 || dig.length === 9) {
+      dig = `81${dig}`;
+    }
+    if (dig.length === 11) {
+      return `+55 ${dig.slice(0, 2)} ${dig.slice(2, 7)}-${dig.slice(7)}`;
+    }
+    if (dig.length === 10) {
+      return `+55 ${dig.slice(0, 2)} ${dig.slice(2, 6)}-${dig.slice(6)}`;
+    }
+    return '';
+  }
+
+  function lerTextoSemPecWa(el) {
+    if (!el || ehElementoPecWa(el)) return '';
+    if (el.nodeType === 3) return String(el.nodeValue || '');
+    const children = el.children || el.childNodes;
+    if (children && children.length > 0) {
+      const partes = [];
+      for (const ch of Array.from(children)) {
+        if (ehElementoPecWa(ch)) continue;
+        const tid = getAttr(ch, 'data-testid');
+        if (tid === 'MenuAcoesAgendamento.button') continue;
+        partes.push(lerTextoSemPecWa(ch));
+      }
+      const unido = partes.join(' ').replace(/\s+/g, ' ').trim();
+      if (unido) return unido;
+    }
+    return String(el.textContent || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function extrairProfissionalAgendaPec() {
+    if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return '';
+    const inp = document.querySelector('[data-testid="Combobox.LotacaoAgendaSelect"]');
+    if (!inp) return '';
+    const raw = String(inp.value || getAttr(inp, 'value') || '').replace(/\s+/g, ' ').trim();
+    if (!raw) return '';
+    const limpo = raw.split(/\s*(?:[-–—|\/])\s*/)[0].trim();
+    return limpo.slice(0, 140);
+  }
+
+  function parseMesAnoToolbarPec() {
+    if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return null;
+    const tb = document.querySelector('[data-testid="AgendaToolbar.data"]');
+    if (!tb) return null;
+    const txt = normSimples(tb.textContent || '');
+    if (!txt) return null;
+    const mAno = txt.match(/\b(20\d{2})\b/);
+    const ano = mAno ? Number(mAno[1]) : null;
+    let mes = null;
+    for (const [nome, num] of Object.entries(MESES_PT_PEC)) {
+      if (new RegExp(`\\b${nome}\\b`).test(txt)) {
+        mes = num;
+        break;
+      }
+    }
+    return (mes && ano) ? { mes, ano } : { mes, ano };
+  }
+
+  function extrairDataCardAgendamentoPec(container) {
+    const pathname = String((typeof window !== 'undefined' && window.location && window.location.pathname) || '');
+    let anoUrl = null;
+    let mesUrl = null;
+    let diaUrl = null;
+    const mUrl = pathname.match(/\/agenda\/\d+\/(\d{2})(\d{2})(\d{4})/);
+    if (mUrl) {
+      diaUrl = Number(mUrl[1]);
+      mesUrl = Number(mUrl[2]);
+      anoUrl = Number(mUrl[3]);
+    }
+
+    const qAll = sel => (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function'
+      ? Array.from(document.querySelectorAll(sel) || [])
+      : []);
+    const daySlots = qAll('.rbc-day-slot');
+    if (daySlots.length > 1 && container) {
+      let colEl = null;
+      let cur = container;
+      while (cur) {
+        const cls = typeof cur.className === 'string' ? cur.className : '';
+        if (/\brbc-day-slot\b/.test(cls)) {
+          colEl = cur;
+          break;
+        }
+        cur = cur.parentElement || cur.parentNode || null;
+      }
+      const idxCol = colEl ? daySlots.indexOf(colEl) : -1;
+      const headers = qAll('.rbc-header');
+      if (idxCol >= 0 && headers[idxCol]) {
+        const mDia = String(headers[idxCol].textContent || '').match(/\b([0-3]?\d)\b/);
+        if (mDia) {
+          const diaHdr = Number(mDia[1]);
+          const tb = parseMesAnoToolbarPec();
+          const mes = (tb && tb.mes) || mesUrl || (new Date().getMonth() + 1);
+          const ano = (tb && tb.ano) || anoUrl || new Date().getFullYear();
+          if (diaHdr >= 1 && diaHdr <= 31 && mes >= 1 && mes <= 12) {
+            return `${String(ano).padStart(4, '0')}-${String(mes).padStart(2, '0')}-${String(diaHdr).padStart(2, '0')}`;
+          }
+        }
+      }
+    }
+
+    if (diaUrl && mesUrl && anoUrl) {
+      return `${String(anoUrl).padStart(4, '0')}-${String(mesUrl).padStart(2, '0')}-${String(diaUrl).padStart(2, '0')}`;
+    }
+    return '';
+  }
+
+  function extrairHorarioCardAgendamentoPec(container) {
+    let evEl = null;
+    let cur = container;
+    while (cur) {
+      const cls = typeof cur.className === 'string' ? cur.className : '';
+      if (/\brbc-event\b/.test(cls)) {
+        evEl = cur;
+        break;
+      }
+      cur = cur.parentElement || cur.parentNode || null;
+    }
+
+    if (evEl && typeof evEl.querySelector === 'function') {
+      const lbl = evEl.querySelector('.rbc-event-label');
+      const mLbl = lbl ? String(lbl.textContent || '').match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/) : null;
+      if (mLbl) {
+        return `${mLbl[1].padStart(2, '0')}:${mLbl[2]}`;
+      }
+      const titleEv = getAttr(evEl, 'title');
+      const mTitle = titleEv.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+      if (mTitle) {
+        return `${mTitle[1].padStart(2, '0')}:${mTitle[2]}`;
+      }
+    }
+
+    const txtCard = lerTextoSemPecWa(container);
+    const mCard = txtCard.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+    if (mCard) {
+      return `${mCard[1].padStart(2, '0')}:${mCard[2]}`;
+    }
+
+    if (container && typeof container.getBoundingClientRect === 'function' && typeof document.querySelectorAll === 'function') {
+      try {
+        const rectCard = container.getBoundingClientRect();
+        const slots = Array.from(document.querySelectorAll('[data-testid^="HoverSlotDisponivel."]') || []);
+        let melhorHora = '';
+        let menorDist = Infinity;
+        for (const s of slots) {
+          const tid = getAttr(s, 'data-testid');
+          const mH = tid.match(/(\d{2}:\d{2})$/);
+          if (!mH || typeof s.getBoundingClientRect !== 'function') continue;
+          const r = s.getBoundingClientRect();
+          const dist = Math.abs(r.top - rectCard.top);
+          if (dist < menorDist) {
+            menorDist = dist;
+            melhorHora = mH[1];
+          }
+        }
+        if (melhorHora && menorDist <= 40) return melhorHora;
+      } catch (_) {}
+    }
+
+    return '';
+  }
+
+  function limparNomePacientePec(textoBruto, matchTelRaw) {
+    let s = String(textoBruto || '').replace(/\s+/g, ' ').trim();
+    if (!s) return '';
+    if (matchTelRaw) {
+      s = s.replace(matchTelRaw, ' ');
+    }
+    // Remove telefones residuais, horários, datas, CNS/CPF, idades e status curtos
+    s = s.replace(/(?:\+?\s*55[\s-]*)?(?:\(\s*\d{2}\s*\)|\b\d{2}\b)?[\s.-]*9?\d{4}[\s.-]*\d{4}\b/g, ' ');
+    s = s.replace(/\b([01]?\d|2[0-3]):[0-5]\d(?:\s*[-–a]\s*([01]?\d|2[0-3]):[0-5]\d)?\b/g, ' ');
+    s = s.replace(/\b\d{2}\/\d{2}\/\d{4}\b/g, ' ');
+    s = s.replace(/\b\d{6,}\b/g, ' ');
+    s = s.replace(/\b\d{1,3}\s*(?:a|anos?|m|meses?|d|dias?)\b/gi, ' ');
+    s = s.replace(/\b(?:agendado|confirmado|aguardando|atendido|encaixe|falta|cancelado|retorno|consulta|procedimento|demanda espontanea)\b/gi, ' ');
+    s = s.replace(/[•|·]+/g, ' ');
+    s = s.replace(/\s*[-–—:,;/]+\s*$/g, '').replace(/^\s*[-–—:,;/]+\s*/g, '');
+    s = s.replace(/\s+/g, ' ').trim();
+    return s.slice(0, 160);
+  }
+
+  function extrairDadosCardAgendamentoPec(container) {
+    if (!container) {
+      return { nome: '', telefone: '', data: '', horario: '', profissional: '' };
+    }
+    const btnPopper = typeof container.querySelector === 'function'
+      ? container.querySelector('[data-testid="EventoAgendamentoPopperButton.button"]')
       : null;
-    if (detectarTelaPec() !== 'agenda') {
-      if (existente && typeof existente.remove === 'function') existente.remove();
-      return null;
-    }
-    if (existente) return existente;
-    if (!document.body || typeof document.createElement !== 'function' || typeof document.body.appendChild !== 'function') {
-      return null;
-    }
+    const textoBase = lerTextoSemPecWa(btnPopper || container);
+    const mTel = textoBase.match(REGEX_TEL_CARD_PEC);
+    const telefone = mTel ? formatarTelefonePec(mTel[0]) : '';
+    const nome = limparNomePacientePec(textoBase, mTel ? mTel[0] : '');
+    const data = extrairDataCardAgendamentoPec(container);
+    const horario = extrairHorarioCardAgendamentoPec(container);
+    const profissional = extrairProfissionalAgendaPec();
 
-    const fab = document.createElement('button');
-    fab.id = 'pec-wa-diag-fab';
-    fab.type = 'button';
-    const labelPadrao = `📸 Coletar estrutura PEC (v${PEC_WA_VERSION})`;
-    fab.textContent = labelPadrao;
-    if (fab.style) {
-      fab.style.position = 'fixed';
-      fab.style.right = '16px';
-      fab.style.bottom = '16px';
-      fab.style.zIndex = '2147483647';
-      fab.style.background = '#0f766e';
-      fab.style.color = '#ffffff';
-      fab.style.border = 'none';
-      fab.style.borderRadius = '999px';
-      fab.style.padding = '10px 14px';
-      fab.style.fontFamily = "'Segoe UI', system-ui, -apple-system, sans-serif";
-      fab.style.fontSize = '12.5px';
-      fab.style.fontWeight = '700';
-      fab.style.cursor = 'pointer';
-      fab.style.boxShadow = '0 6px 18px rgba(0,0,0,0.22)';
-    }
+    return {
+      nome,
+      telefone,
+      data,
+      horario,
+      profissional
+    };
+  }
 
-    const impedirFecharPopper = ev => {
+  function criarBotaoAcaoCardPec(label, classeExtra, titleTxt, destino, container) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `pec-wa-btn ${classeExtra}`;
+    btn.textContent = label;
+    btn.title = titleTxt;
+    const parar = ev => {
       if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
       if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
     };
-    if (typeof fab.addEventListener === 'function') {
-      fab.addEventListener('mousedown', impedirFecharPopper);
-      fab.addEventListener('pointerdown', impedirFecharPopper);
-      fab.addEventListener('click', ev => {
-        impedirFecharPopper(ev);
-        const diag = coletarDiagnosticoPecSomenteLeitura();
-        const envelope = {
-          extensao: 'pec-whatsapp',
-          versao: PEC_WA_VERSION,
-          coletadoEm: new Date().toISOString(),
-          telaPrincipal: diag.telaDetectada,
-          totalFrames: 1,
-          frames: [diag]
-        };
-        const textoJson = JSON.stringify(envelope, null, 2);
-        const mostrarFeedback = (msg, corBg) => {
-          fab.textContent = msg;
-          if (fab.style) fab.style.background = corBg;
+    if (typeof btn.addEventListener === 'function') {
+      btn.addEventListener('mousedown', parar);
+      btn.addEventListener('pointerdown', parar);
+      btn.addEventListener('click', ev => {
+        parar(ev);
+        const dados = extrairDadosCardAgendamentoPec(container);
+        const mostrarStatus = (txtTemp, clsTemp) => {
+          btn.textContent = txtTemp;
+          btn.className = `pec-wa-btn ${classeExtra} ${clsTemp}`;
           if (typeof setTimeout === 'function') {
             setTimeout(() => {
-              fab.textContent = labelPadrao;
-              if (fab.style) fab.style.background = '#0f766e';
-            }, 4000);
+              btn.textContent = label;
+              btn.className = `pec-wa-btn ${classeExtra}`;
+            }, 2200);
           }
         };
-        if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-          Promise.resolve(navigator.clipboard.writeText(textoJson))
-            .then(() => mostrarFeedback('✅ JSON copiado! Cole no chat', '#065f46'))
-            .catch(() => mostrarFeedback('⚠️ Use o ícone da extensão', '#b45309'));
+        if (!dados.nome) {
+          mostrarStatus('⚠️ Sem nome', 'is-err');
+          return;
+        }
+        const payload = { destino, ...dados };
+        if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {
+          chrome.runtime.sendMessage({ type: 'PEC_WA_BG_ENVIAR_FILA', payload }, resp => {
+            if (chrome.runtime.lastError || !resp || !resp.ok) {
+              mostrarStatus('⚠️ Erro', 'is-err');
+              return;
+            }
+            mostrarStatus('✅ Enviado', 'is-ok');
+          });
         } else {
-          mostrarFeedback('⚠️ Use o ícone da extensão', '#b45309');
+          mostrarStatus('⚠️ Recarregue', 'is-err');
         }
       });
     }
+    return btn;
+  }
 
-    document.body.appendChild(fab);
-    return fab;
+  function injetarBotoesNosCardsAgendaPec() {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return 0;
+    if (window !== window.top) return 0;
+    if (detectarTelaPec() !== 'agenda') return 0;
+    if (typeof document.querySelectorAll !== 'function' || typeof document.createElement !== 'function') return 0;
+
+    injetarEstilosCardPec();
+    const cards = Array.from(document.querySelectorAll('[data-testid="ContainerAgendamentoConsulta.container"]') || []);
+    let injetados = 0;
+    for (const card of cards) {
+      if (!card || ehElementoPecWa(card)) continue;
+      if (typeof card.querySelector === 'function' && card.querySelector('.pec-wa-card-bar')) {
+        continue;
+      }
+      const bar = document.createElement('div');
+      bar.className = 'pec-wa-card-bar';
+
+      const btnFila = criarBotaoAcaoCardPec(
+        '➕ Fila',
+        'pec-wa-btn-fila',
+        'Enviar paciente para a Recepção (Fila)',
+        'fila',
+        card
+      );
+      const btnWa = criarBotaoAcaoCardPec(
+        '📲 WhatsApp',
+        'pec-wa-btn-wa',
+        'Enviar para Agendamentos / WhatsApp na Fila',
+        'agendamento',
+        card
+      );
+      bar.appendChild(btnFila);
+      bar.appendChild(btnWa);
+
+      const menuAcoes = typeof card.querySelector === 'function'
+        ? card.querySelector('[data-testid="MenuAcoesAgendamento.button"]')
+        : null;
+      if (menuAcoes && menuAcoes.parentNode && typeof menuAcoes.parentNode.insertBefore === 'function') {
+        menuAcoes.parentNode.insertBefore(bar, menuAcoes);
+      } else if (typeof card.appendChild === 'function') {
+        card.appendChild(bar);
+      }
+      injetados += 1;
+    }
+    return injetados;
+  }
+
+  function iniciarObservadorAgendaPec() {
+    if (typeof window === 'undefined' || typeof document === 'undefined' || !document.body) return;
+    if (window !== window.top || window.__pecWaAgendaObserverAtivo) return;
+    window.__pecWaAgendaObserverAtivo = true;
+
+    let timerDebounce = null;
+    const agendarInjecao = () => {
+      if (detectarTelaPec() !== 'agenda') return;
+      if (timerDebounce !== null && typeof clearTimeout === 'function') clearTimeout(timerDebounce);
+      if (typeof setTimeout === 'function') {
+        timerDebounce = setTimeout(() => {
+          timerDebounce = null;
+          injetarBotoesNosCardsAgendaPec();
+        }, 180);
+      } else {
+        injetarBotoesNosCardsAgendaPec();
+      }
+    };
+
+    if (typeof MutationObserver === 'function') {
+      const obs = new MutationObserver(mutations => {
+        const relevante = Array.isArray(mutations) && mutations.some(m => m && m.target && !ehElementoPecWa(m.target));
+        if (relevante) agendarInjecao();
+      });
+      obs.observe(document.body, { childList: true, subtree: true });
+    }
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('popstate', agendarInjecao);
+    }
+    if (typeof setInterval === 'function') {
+      setInterval(() => {
+        if (detectarTelaPec() === 'agenda') injetarBotoesNosCardsAgendaPec();
+      }, 2000);
+    }
   }
 
   if (typeof window !== 'undefined') {
     window.__pecWaColetarDiagnostico = coletarDiagnosticoPecSomenteLeitura;
-    window.__pecWaMontarFabColeta = montarBotaoFlutuanteColetaPec;
-    montarBotaoFlutuanteColetaPec();
-    if (!window.__pecWaFabWatcherAtivo && typeof document !== 'undefined' && document.body) {
-      window.__pecWaFabWatcherAtivo = true;
-      if (typeof window.addEventListener === 'function') {
-        window.addEventListener('popstate', montarBotaoFlutuanteColetaPec);
-      }
-      if (typeof setInterval === 'function') {
-        setInterval(montarBotaoFlutuanteColetaPec, 1500);
-      }
-    }
+    window.__pecWaExtrairDadosCard = extrairDadosCardAgendamentoPec;
+    window.__pecWaInjetarBotoesAgenda = injetarBotoesNosCardsAgendaPec;
+    injetarBotoesNosCardsAgendaPec();
+    iniciarObservadorAgendaPec();
   }
 
   if (!window.__pecWaDiagListenerAtivo && typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
