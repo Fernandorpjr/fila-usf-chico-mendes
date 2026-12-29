@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "RegulaAí · SISREG III — USF Chico Mendes",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "description": "Preenchimento assistido, Passar/Voltar Etapa intermediário (bloqueado na última fase) e painel flutuante no SISREG III.",
   "permissions": [
     "activeTab",

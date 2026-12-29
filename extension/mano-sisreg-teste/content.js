@@ -1,24 +1,24 @@
-// Content script do RegulaAí · SISREG III (v1.8.1)
+// Content script do RegulaAí · SISREG III (v1.8.2)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores no diagnóstico.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.8.1';
+  const MANO_EXT_VERSION = '1.8.2';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
     if (!el) return false;
     const id = String(el.id || '');
     if (id.startsWith('mano-')) return true;
-    if (typeof el.closest === 'function' && el.closest('#mano-float-widget, #mano-float-reabrir, #mano-alerta-bairro, #mano-float-styles')) {
+    if (typeof el.closest === 'function' && el.closest('#mano-float-widget, #mano-float-reabrir, #mano-alerta-bairro, #mano-float-styles, #mano-amb-toolbar, #mano-amb-visual-styles')) {
       return true;
     }
     let cur = el.parentElement || el.parentNode || null;
     while (cur) {
       const cid = String(cur.id || '');
-      if (cid === 'mano-float-widget' || cid === 'mano-float-reabrir' || cid === 'mano-alerta-bairro') {
+      if (cid === 'mano-float-widget' || cid === 'mano-float-reabrir' || cid === 'mano-alerta-bairro' || cid === 'mano-amb-toolbar' || cid === 'mano-amb-visual-styles') {
         return true;
       }
       cur = cur.parentElement || cur.parentNode || null;
@@ -2637,15 +2637,24 @@
   }
 
   function lerUiPrefsSessionDireto() {
+    const padrao = {
+      opacidade: 86,
+      compacto: false,
+      posLeft: null,
+      posTop: null,
+      dock: '',
+      ambVisualLimpo: true,
+      ambFiltrosRecolhidos: false
+    };
     try {
       const store = typeof chrome !== 'undefined' && chrome.storage ? chrome.storage.session : null;
       if (!store || typeof store.get !== 'function') {
-        return Promise.resolve({ opacidade: 86, compacto: false, posLeft: null, posTop: null, dock: '' });
+        return Promise.resolve(padrao);
       }
       return Promise.resolve(store.get('regulaai_ui_prefs')).then(res => {
         const raw = res ? res.regulaai_ui_prefs : null;
         if (!raw || typeof raw !== 'object') {
-          return { opacidade: 86, compacto: false, posLeft: null, posTop: null, dock: '' };
+          return padrao;
         }
         const op = Number(raw.opacidade);
         return {
@@ -2653,11 +2662,13 @@
           compacto: Boolean(raw.compacto),
           posLeft: normalizarPosUiPref(raw.posLeft),
           posTop: normalizarPosUiPref(raw.posTop),
-          dock: normalizarDockUiPref(raw.dock)
+          dock: normalizarDockUiPref(raw.dock),
+          ambVisualLimpo: raw.ambVisualLimpo === false ? false : true,
+          ambFiltrosRecolhidos: Boolean(raw.ambFiltrosRecolhidos)
         };
-      }).catch(() => ({ opacidade: 86, compacto: false, posLeft: null, posTop: null, dock: '' }));
+      }).catch(() => padrao);
     } catch (_) {
-      return Promise.resolve({ opacidade: 86, compacto: false, posLeft: null, posTop: null, dock: '' });
+      return Promise.resolve(padrao);
     }
   }
 
@@ -2695,7 +2706,9 @@
       compacto: Boolean(prefs && prefs.compacto),
       posLeft: normalizarPosUiPref(prefs ? prefs.posLeft : null),
       posTop: normalizarPosUiPref(prefs ? prefs.posTop : null),
-      dock: normalizarDockUiPref(prefs ? prefs.dock : '')
+      dock: normalizarDockUiPref(prefs ? prefs.dock : ''),
+      ambVisualLimpo: prefs && prefs.ambVisualLimpo === false ? false : true,
+      ambFiltrosRecolhidos: Boolean(prefs && prefs.ambFiltrosRecolhidos)
     };
     return new Promise(resolve => {
       try {
@@ -2711,6 +2724,19 @@
         }
       } catch (_) {}
       salvarUiPrefsSessionDireto(seguro).then(resolve);
+    });
+  }
+
+  function persistirUiPrefsEstado(st) {
+    if (!st || typeof st !== 'object') return Promise.resolve(null);
+    return salvarUiPrefsRamSisreg({
+      opacidade: st.opacidade || 86,
+      compacto: Boolean(st.minimizado),
+      posLeft: st.posLeft,
+      posTop: st.posTop,
+      dock: st.dock || '',
+      ambVisualLimpo: st.ambVisualLimpo !== false,
+      ambFiltrosRecolhidos: Boolean(st.ambFiltrosRecolhidos)
     });
   }
 
@@ -2992,7 +3018,20 @@
     }
   }
 
+  function definirAttrAmb(el, attr, val) {
+    if (!el || typeof el.setAttribute !== 'function') return;
+    try { el.setAttribute(attr, String(val)); } catch {}
+  }
+
+  function aplicarCorLinksCelulaAmb(td, cor) {
+    if (!td || typeof td.querySelectorAll !== 'function') return;
+    for (const a of Array.from(td.querySelectorAll('a') || [])) {
+      aplicarEstiloImpAmb(a, 'color', 'color', cor);
+    }
+  }
+
   function destacarLinhaNegadaEscuraAmb(tr, celulasEls) {
+    definirAttrAmb(tr, 'data-mano-amb-row', 'negado');
     aplicarEstiloImpAmb(tr, 'borderLeft', 'border-left', '5px solid #7f1d1d');
     aplicarEstiloImpAmb(tr, 'backgroundColor', 'background-color', '#991b1b');
     aplicarEstiloImpAmb(tr, 'color', 'color', '#ffffff');
@@ -3000,29 +3039,29 @@
       aplicarEstiloImpAmb(td, 'backgroundColor', 'background-color', '#991b1b');
       aplicarEstiloImpAmb(td, 'color', 'color', '#ffffff');
       aplicarEstiloImpAmb(td, 'fontWeight', 'font-weight', '700');
-      if (td && typeof td.querySelectorAll === 'function') {
-        for (const a of Array.from(td.querySelectorAll('a') || [])) {
-          aplicarEstiloImpAmb(a, 'color', 'color', '#fef2f2');
-        }
-      }
+      aplicarCorLinksCelulaAmb(td, '#fef2f2');
     }
   }
 
   function destacarLinhaCanceladaAmb(tr, celulasEls) {
+    definirAttrAmb(tr, 'data-mano-amb-row', 'cancelado');
     aplicarEstiloImpAmb(tr, 'borderLeft', 'border-left', '4px solid #dc2626');
     aplicarEstiloImpAmb(tr, 'backgroundColor', 'background-color', '#fee2e2');
     for (const td of celulasEls || []) {
       aplicarEstiloImpAmb(td, 'backgroundColor', 'background-color', '#fee2e2');
       aplicarEstiloImpAmb(td, 'color', 'color', '#991b1b');
+      aplicarCorLinksCelulaAmb(td, '#7f1d1d');
     }
   }
 
   function destacarLinhaDevolvidaLaranjaAmb(tr, celulasEls, celulas) {
+    definirAttrAmb(tr, 'data-mano-amb-row', 'devolvido');
     aplicarEstiloImpAmb(tr, 'borderLeft', 'border-left', '4px solid #ea580c');
     aplicarEstiloImpAmb(tr, 'backgroundColor', 'background-color', '#ffedd5');
     (celulasEls || []).forEach((td, idx) => {
       aplicarEstiloImpAmb(td, 'backgroundColor', 'background-color', '#ffedd5');
       aplicarEstiloImpAmb(td, 'color', 'color', '#9a3412');
+      aplicarCorLinksCelulaAmb(td, '#7c2d12');
       const txtCel = celulas && celulas[idx] ? normTexto(celulas[idx]) : '';
       if (txtCel && REGEX_AMB_DEVOLVIDA_SIGLA.test(txtCel)) {
         aplicarEstiloImpAmb(td, 'backgroundColor', 'background-color', '#fed7aa');
@@ -3033,11 +3072,13 @@
   }
 
   function destacarLinhaFuturaTodoVerdeAmb(tr, celulasEls, datasNaoVencidas) {
+    definirAttrAmb(tr, 'data-mano-amb-row', 'futuro');
     aplicarEstiloImpAmb(tr, 'borderLeft', 'border-left', '4px solid #16a34a');
     aplicarEstiloImpAmb(tr, 'backgroundColor', 'background-color', '#dcfce7');
     for (const td of celulasEls || []) {
       aplicarEstiloImpAmb(td, 'backgroundColor', 'background-color', '#dcfce7');
       aplicarEstiloImpAmb(td, 'color', 'color', '#14532d');
+      aplicarCorLinksCelulaAmb(td, '#14532d');
     }
     for (const d of datasNaoVencidas || []) {
       if (d && d.el) {
@@ -3122,57 +3163,364 @@
 
   function destacarLinhaResultadoAmb(tr, categoria, celulasEls, celulas) {
     if (!tr || !tr.style) return;
-    const estilos = {
-      agendado: {
-        border: '4px solid #64748b',
-        bg: '#f1f5f9',
-        color: '#475569',
-        badgeBg: '#e2e8f0',
-        badgeColor: '#334155',
-        badgeWeight: '700'
-      },
-      pendente: {
-        border: '4px solid #d97706',
-        bg: '#fef3c7',
-        color: '#78350f',
-        badgeBg: '#fde68a',
-        badgeColor: '#78350f',
-        badgeWeight: '800'
-      },
-      devolvido: {
-        border: '4px solid #dc2626',
-        bg: '#fef2f2',
-        color: '#991b1b',
-        badgeBg: '#fee2e2',
-        badgeColor: '#991b1b',
-        badgeWeight: '700'
-      },
-      outro: {
-        border: '4px solid #64748b',
-        bg: '#f8fafc',
-        color: '#334155',
-        badgeBg: '',
-        badgeColor: '',
-        badgeWeight: ''
-      }
-    };
-    const est = estilos[categoria] || estilos.outro;
-    aplicarEstiloImpAmb(tr, 'borderLeft', 'border-left', est.border);
-    aplicarEstiloImpAmb(tr, 'backgroundColor', 'background-color', est.bg);
-    if (Array.isArray(celulasEls)) {
-      celulasEls.forEach((td, idx) => {
-        aplicarEstiloImpAmb(td, 'backgroundColor', 'background-color', est.bg);
-        aplicarEstiloImpAmb(td, 'color', 'color', est.color);
-        if (categoria !== 'outro' && est.badgeBg && Array.isArray(celulas) && celulas[idx]) {
-          const txtCel = normTexto(celulas[idx]);
-          if (txtCel && classificarStatusCelulaAmb(txtCel, txtCel.length <= 30) === categoria) {
-            aplicarEstiloImpAmb(td, 'backgroundColor', 'background-color', est.badgeBg);
-            aplicarEstiloImpAmb(td, 'color', 'color', est.badgeColor);
-            aplicarEstiloImpAmb(td, 'fontWeight', 'font-weight', est.badgeWeight);
+    if (categoria === 'pendente') {
+      definirAttrAmb(tr, 'data-mano-amb-row', 'pendente');
+      aplicarEstiloImpAmb(tr, 'borderLeft', 'border-left', '4px solid #d97706');
+      aplicarEstiloImpAmb(tr, 'backgroundColor', 'background-color', '#fffbeb');
+      if (Array.isArray(celulasEls)) {
+        celulasEls.forEach((td, idx) => {
+          aplicarEstiloImpAmb(td, 'backgroundColor', 'background-color', '#fffbeb');
+          aplicarEstiloImpAmb(td, 'color', 'color', '#78350f');
+          aplicarCorLinksCelulaAmb(td, '#92400e');
+          if (Array.isArray(celulas) && celulas[idx]) {
+            const txtCel = normTexto(celulas[idx]);
+            if (txtCel && classificarStatusCelulaAmb(txtCel, txtCel.length <= 30) === 'pendente') {
+              definirAttrAmb(td, 'data-mano-amb-badge', 'pendente');
+              aplicarEstiloImpAmb(td, 'backgroundColor', 'background-color', '#fde68a');
+              aplicarEstiloImpAmb(td, 'color', 'color', '#78350f');
+              aplicarEstiloImpAmb(td, 'fontWeight', 'font-weight', '800');
+            }
           }
-        }
-      });
+        });
+      }
+      return;
     }
+
+    if (categoria === 'agendado') {
+      definirAttrAmb(tr, 'data-mano-amb-row', 'passado');
+      aplicarEstiloImpAmb(tr, 'borderLeft', 'border-left', '3px solid #94a3b8');
+      if (Array.isArray(celulasEls)) {
+        celulasEls.forEach((td, idx) => {
+          if (Array.isArray(celulas) && celulas[idx]) {
+            const txtCel = normTexto(celulas[idx]);
+            if (txtCel && classificarStatusCelulaAmb(txtCel, txtCel.length <= 30) === 'agendado') {
+              definirAttrAmb(td, 'data-mano-amb-badge', 'passado');
+              aplicarEstiloImpAmb(td, 'backgroundColor', 'background-color', '#e2e8f0');
+              aplicarEstiloImpAmb(td, 'color', 'color', '#334155');
+              aplicarEstiloImpAmb(td, 'fontWeight', 'font-weight', '700');
+            }
+          }
+        });
+      }
+      return;
+    }
+
+    if (categoria === 'devolvido') {
+      destacarLinhaCanceladaAmb(tr, celulasEls);
+      return;
+    }
+
+    definirAttrAmb(tr, 'data-mano-amb-row', 'outro');
+    aplicarEstiloImpAmb(tr, 'borderLeft', 'border-left', '3px solid #cbd5e1');
+  }
+
+  const MANO_AMB_VISUAL_CSS = `
+    table[data-mano-amb-filtros="recolhidos"] {
+      display: none !important;
+    }
+    #mano-amb-toolbar {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      flex-wrap: wrap !important;
+      gap: 8px !important;
+      padding: 6px 10px !important;
+      margin: 6px 0 8px !important;
+      background: #f8fafc !important;
+      border: 1px solid #cbd5e1 !important;
+      border-left: 4px solid #0f3a6d !important;
+      border-radius: 8px !important;
+      font-family: system-ui, -apple-system, 'Segoe UI', Arial, sans-serif !important;
+      font-size: 12px !important;
+      color: #0f172a !important;
+      box-sizing: border-box !important;
+    }
+    #mano-amb-toolbar .mano-amb-tb-info {
+      display: flex !important;
+      align-items: center !important;
+      flex-wrap: wrap !important;
+      gap: 8px !important;
+      font-weight: 600 !important;
+    }
+    #mano-amb-toolbar .mano-amb-tb-title {
+      color: #0f3a6d !important;
+      font-weight: 800 !important;
+    }
+    #mano-amb-toolbar .mano-amb-tb-stats {
+      color: #334155 !important;
+      font-size: 11.5px !important;
+      font-weight: 600 !important;
+    }
+    #mano-amb-toolbar .mano-amb-tb-actions {
+      display: flex !important;
+      align-items: center !important;
+      flex-wrap: wrap !important;
+      gap: 6px !important;
+    }
+    #mano-amb-toolbar .mano-amb-tb-btn {
+      border: 1px solid #cbd5e1 !important;
+      background: #ffffff !important;
+      color: #0f3a6d !important;
+      border-radius: 6px !important;
+      padding: 4px 10px !important;
+      font-family: system-ui, -apple-system, 'Segoe UI', Arial, sans-serif !important;
+      font-size: 11.5px !important;
+      font-weight: 700 !important;
+      cursor: pointer !important;
+      line-height: 1.25 !important;
+    }
+    #mano-amb-toolbar .mano-amb-tb-btn:hover {
+      background: #eff6ff !important;
+      border-color: #93c5fd !important;
+    }
+    #mano-amb-toolbar .mano-amb-tb-btn.is-active {
+      background: #0f3a6d !important;
+      color: #ffffff !important;
+      border-color: #0a2540 !important;
+    }
+    [data-mano-amb-visual="on"] table[data-mano-amb-role="filtro"] {
+      width: 100% !important;
+      max-width: 100% !important;
+      border: 1px solid #cbd5e1 !important;
+      border-radius: 8px !important;
+      background: #f8fafc !important;
+      padding: 4px !important;
+      box-sizing: border-box !important;
+    }
+    [data-mano-amb-visual="on"] table[data-mano-amb-role="resultado"] {
+      width: 100% !important;
+      max-width: 100% !important;
+      border-collapse: separate !important;
+      border-spacing: 0 !important;
+      border: 1px solid #cbd5e1 !important;
+      border-radius: 8px !important;
+      overflow: visible !important;
+      background: #ffffff !important;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06) !important;
+      font-family: system-ui, -apple-system, 'Segoe UI', Arial, sans-serif !important;
+      font-size: 12.5px !important;
+      line-height: 1.4 !important;
+    }
+    [data-mano-amb-visual="on"] table[data-mano-amb-role="resultado"] tr[data-mano-amb-row="header"] th,
+    [data-mano-amb-visual="on"] table[data-mano-amb-role="resultado"] tr[data-mano-amb-row="header"] td {
+      position: sticky !important;
+      top: 0 !important;
+      z-index: 6 !important;
+      background: #0f3a6d !important;
+      color: #ffffff !important;
+      font-weight: 700 !important;
+      font-size: 11.5px !important;
+      letter-spacing: 0.02em !important;
+      text-transform: uppercase !important;
+      padding: 8px 9px !important;
+      border-bottom: 2px solid #0a2540 !important;
+      text-align: left !important;
+      white-space: nowrap !important;
+    }
+    [data-mano-amb-visual="on"] table[data-mano-amb-role="resultado"] tr[data-mano-amb-row]:not([data-mano-amb-row="header"]) td {
+      padding: 7px 9px !important;
+      border-bottom: 1px solid #e2e8f0 !important;
+      vertical-align: middle !important;
+      font-size: 12.5px !important;
+      line-height: 1.38 !important;
+    }
+    [data-mano-amb-visual="on"] table[data-mano-amb-role="resultado"] tr[data-mano-amb-row]:not([data-mano-amb-row="header"]) a {
+      text-decoration: underline !important;
+      text-underline-offset: 2px !important;
+      font-weight: 600 !important;
+    }
+    [data-mano-amb-visual="on"] table[data-mano-amb-role="resultado"] tr[data-mano-amb-row="passado"]:nth-child(odd) td,
+    [data-mano-amb-visual="on"] table[data-mano-amb-role="resultado"] tr[data-mano-amb-row="outro"]:nth-child(odd) td {
+      background-color: #ffffff !important;
+    }
+    [data-mano-amb-visual="on"] table[data-mano-amb-role="resultado"] tr[data-mano-amb-row="passado"]:nth-child(even) td,
+    [data-mano-amb-visual="on"] table[data-mano-amb-role="resultado"] tr[data-mano-amb-row="outro"]:nth-child(even) td {
+      background-color: #f8fafc !important;
+    }
+    [data-mano-amb-visual="on"] table[data-mano-amb-role="resultado"] tr[data-mano-amb-row="passado"] td {
+      color: #475569 !important;
+    }
+    [data-mano-amb-visual="on"] table[data-mano-amb-role="resultado"] tr[data-mano-amb-row="outro"] td {
+      color: #334155 !important;
+    }
+    [data-mano-amb-visual="on"] table[data-mano-amb-role="resultado"] td[data-mano-amb-badge="passado"] {
+      background-color: #e2e8f0 !important;
+      color: #334155 !important;
+      font-weight: 700 !important;
+      border-radius: 4px !important;
+    }
+    [data-mano-amb-visual="on"] table[data-mano-amb-role="resultado"] tr[data-mano-amb-row]:not([data-mano-amb-row="header"]):hover td {
+      filter: brightness(0.965) !important;
+    }
+  `;
+
+  function injetarEstilosVisualAmb() {
+    if (typeof document === 'undefined') return;
+    try {
+      if (typeof document.getElementById === 'function' && document.getElementById('mano-amb-visual-styles')) return;
+      const parent = document.head || document.body;
+      if (!parent || typeof parent.appendChild !== 'function' || typeof document.createElement !== 'function') return;
+      const styleEl = document.createElement('style');
+      styleEl.id = 'mano-amb-visual-styles';
+      styleEl.textContent = MANO_AMB_VISUAL_CSS;
+      parent.appendChild(styleEl);
+    } catch (_) {}
+  }
+
+  function sincronizarBotoesAmbPainel(st) {
+    const { uiDoc } = obterHostUiSisreg();
+    if (!uiDoc || typeof uiDoc.getElementById !== 'function') return;
+    const filtrosRecolhidos = Boolean(st && st.ambFiltrosRecolhidos);
+    const visualLimpo = !st || st.ambVisualLimpo !== false;
+    const btnFiltrosPainel = uiDoc.getElementById('mano-float-amb-btn-filtros');
+    if (btnFiltrosPainel) {
+      btnFiltrosPainel.textContent = filtrosRecolhidos ? '🔽 Mostrar filtros' : '🔼 Recolher filtros';
+      btnFiltrosPainel.className = `mf-amb-tool-btn${filtrosRecolhidos ? ' is-active' : ''}`;
+    }
+    const btnVisualPainel = uiDoc.getElementById('mano-float-amb-btn-visual');
+    if (btnVisualPainel) {
+      btnVisualPainel.textContent = visualLimpo ? '✨ Visual melhorado' : '📄 Visual original';
+      btnVisualPainel.className = `mf-amb-tool-btn${visualLimpo ? ' is-active' : ''}`;
+    }
+  }
+
+  function formatarResumoNumericoAmbToolbar(res) {
+    if (!res || !res.total || !Array.isArray(res.itens)) return '';
+    let futuros = 0;
+    let pendentes = 0;
+    let alertas = 0;
+    for (const item of res.itens) {
+      if (!item) continue;
+      if (item.negado || item.devolvidaLaranja || item.categoria === 'devolvido') alertas += 1;
+      else if (item.dataNaoVencida) futuros += 1;
+      else if (item.categoria === 'pendente') pendentes += 1;
+    }
+    const partes = [];
+    if (futuros > 0) partes.push(`🟢 ${futuros} futuro(s)`);
+    if (pendentes > 0) partes.push(`🟡 ${pendentes} pendente(s)`);
+    if (alertas > 0) partes.push(`🔴 ${alertas} neg/dev/can`);
+    return partes.join(' · ') || `${res.total} registro(s)`;
+  }
+
+  function alternarFiltrosPaginaAmb() {
+    const st = obterEstadoPainelFlutuante();
+    st.ambFiltrosRecolhidos = !st.ambFiltrosRecolhidos;
+    void persistirUiPrefsEstado(st);
+    aplicarVisualPaginaAmb();
+  }
+
+  function alternarVisualLimpoPaginaAmb() {
+    const st = obterEstadoPainelFlutuante();
+    st.ambVisualLimpo = st.ambVisualLimpo === false ? true : false;
+    void persistirUiPrefsEstado(st);
+    aplicarVisualPaginaAmb();
+  }
+
+  function aplicarVisualPaginaAmb(resOpcional) {
+    if (detectarTelaSisreg() !== 'consulta_amb') return null;
+    if (typeof document === 'undefined') return null;
+    injetarEstilosVisualAmb();
+    const st = obterEstadoPainelFlutuante();
+    const visualLimpo = st.ambVisualLimpo !== false;
+    const filtrosRecolhidos = Boolean(st.ambFiltrosRecolhidos);
+
+    if (document.documentElement) {
+      definirAttrAmb(document.documentElement, 'data-mano-amb-visual', visualLimpo ? 'on' : 'off');
+    }
+    if (document.body) {
+      definirAttrAmb(document.body, 'data-mano-amb-visual', visualLimpo ? 'on' : 'off');
+    }
+
+    const todasTabelas = typeof document.querySelectorAll === 'function'
+      ? Array.from(document.querySelectorAll('table') || [])
+      : [];
+    let primeiraTabelaFiltro = null;
+    for (const t of todasTabelas) {
+      if (!t || ehElementoDoMano(t)) continue;
+      if (ehTabelaDeFiltroAmb(t)) {
+        if (!primeiraTabelaFiltro) primeiraTabelaFiltro = t;
+        definirAttrAmb(t, 'data-mano-amb-role', 'filtro');
+        definirAttrAmb(t, 'data-mano-amb-filtros', filtrosRecolhidos ? 'recolhidos' : 'visiveis');
+      }
+    }
+
+    if (resOpcional && typeof resOpcional === 'object') {
+      st.ultimoResumoAmbVisual = {
+        total: Number(resOpcional.total) || 0,
+        stats: formatarResumoNumericoAmbToolbar(resOpcional)
+      };
+    }
+
+    let toolbar = typeof document.getElementById === 'function'
+      ? document.getElementById('mano-amb-toolbar')
+      : null;
+    if (!toolbar && typeof document.createElement === 'function' && (document.body || primeiraTabelaFiltro)) {
+      toolbar = document.createElement('div');
+      toolbar.id = 'mano-amb-toolbar';
+
+      const info = document.createElement('div');
+      info.className = 'mano-amb-tb-info';
+      const title = document.createElement('span');
+      title.className = 'mano-amb-tb-title';
+      title.textContent = 'RegulaAí · Pesquisa AMB';
+      const stats = document.createElement('span');
+      stats.id = 'mano-amb-tb-stats';
+      stats.className = 'mano-amb-tb-stats';
+      info.appendChild(title);
+      info.appendChild(stats);
+
+      const actions = document.createElement('div');
+      actions.className = 'mano-amb-tb-actions';
+
+      const btnFiltros = document.createElement('button');
+      btnFiltros.id = 'mano-amb-btn-filtros';
+      btnFiltros.type = 'button';
+      btnFiltros.className = 'mano-amb-tb-btn';
+      if (typeof btnFiltros.addEventListener === 'function') {
+        btnFiltros.addEventListener('click', alternarFiltrosPaginaAmb);
+      }
+
+      const btnVisual = document.createElement('button');
+      btnVisual.id = 'mano-amb-btn-visual';
+      btnVisual.type = 'button';
+      btnVisual.className = 'mano-amb-tb-btn';
+      if (typeof btnVisual.addEventListener === 'function') {
+        btnVisual.addEventListener('click', alternarVisualLimpoPaginaAmb);
+      }
+
+      actions.appendChild(btnFiltros);
+      actions.appendChild(btnVisual);
+      toolbar.appendChild(info);
+      toolbar.appendChild(actions);
+
+      if (primeiraTabelaFiltro && primeiraTabelaFiltro.parentNode && typeof primeiraTabelaFiltro.parentNode.insertBefore === 'function') {
+        primeiraTabelaFiltro.parentNode.insertBefore(toolbar, primeiraTabelaFiltro);
+      } else if (document.body && typeof document.body.appendChild === 'function') {
+        document.body.appendChild(toolbar);
+      }
+    }
+
+    if (toolbar) {
+      const statsEl = typeof document.getElementById === 'function' ? document.getElementById('mano-amb-tb-stats') : null;
+      if (statsEl) {
+        const resumoStats = (st.ultimoResumoAmbVisual && st.ultimoResumoAmbVisual.stats) || '';
+        statsEl.textContent = resumoStats;
+        statsEl.hidden = !resumoStats;
+      }
+      const btnFiltros = typeof document.getElementById === 'function' ? document.getElementById('mano-amb-btn-filtros') : null;
+      if (btnFiltros) {
+        btnFiltros.textContent = filtrosRecolhidos ? '🔽 Mostrar filtros' : '🔼 Recolher filtros';
+        btnFiltros.className = `mano-amb-tb-btn${filtrosRecolhidos ? ' is-active' : ''}`;
+      }
+      const btnVisual = typeof document.getElementById === 'function' ? document.getElementById('mano-amb-btn-visual') : null;
+      if (btnVisual) {
+        btnVisual.textContent = visualLimpo ? '✨ Visual melhorado' : '📄 Visual original';
+        btnVisual.className = `mano-amb-tb-btn${visualLimpo ? ' is-active' : ''}`;
+      }
+    }
+
+    sincronizarBotoesAmbPainel(st);
+    return { visualLimpo, filtrosRecolhidos };
   }
 
   function extrairResultadosConsultaAmb(refDate) {
@@ -3186,19 +3534,29 @@
       return vazio;
     }
 
-    const candidatas = [];
+    const tabelasPrimarias = [];
+    const tabelasFallback = [];
     const tabelasVistas = new Set();
-    const adicionarTabela = t => {
-      if (!t || tabelasVistas.has(t) || ehTabelaDeFiltroAmb(t)) return;
-      tabelasVistas.add(t);
-      candidatas.push(t);
-    };
 
     const tabelasListagem = Array.from(document.querySelectorAll('table.table_listagem') || []);
-    for (const t of tabelasListagem) adicionarTabela(t);
+    for (const t of tabelasListagem) {
+      if (!t || ehElementoDoMano(t) || tabelasVistas.has(t)) continue;
+      if (ehTabelaDeFiltroAmb(t)) {
+        definirAttrAmb(t, 'data-mano-amb-role', 'filtro');
+        tabelasVistas.add(t);
+        continue;
+      }
+      tabelasVistas.add(t);
+      tabelasPrimarias.push(t);
+    }
 
     for (const t of Array.from(document.querySelectorAll('table') || [])) {
-      if (tabelasVistas.has(t) || ehTabelaDeFiltroAmb(t)) continue;
+      if (!t || ehElementoDoMano(t) || tabelasVistas.has(t)) continue;
+      if (ehTabelaDeFiltroAmb(t)) {
+        definirAttrAmb(t, 'data-mano-amb-role', 'filtro');
+        tabelasVistas.add(t);
+        continue;
+      }
       if (typeof t.querySelector === 'function' && t.querySelector('table.table_listagem')) continue;
       const trs = Array.from(t.querySelectorAll?.('tr') || []);
       if (trs.length < 2) continue;
@@ -3207,7 +3565,8 @@
         trs.slice(0, 20).map(tr => Array.from(tr.querySelectorAll?.('td, th') || []).map(limparTextoCelulaAmb).join(' ')).join(' ')
       );
       if (classificarStatusCelulaAmb(txt, true) || REGEX_AMB_DATA_HORA.test(txt)) {
-        adicionarTabela(t);
+        tabelasVistas.add(t);
+        tabelasFallback.push(t);
       }
     }
 
@@ -3221,7 +3580,9 @@
     const vistos = new Set();
     let rowIdxGlobal = 0;
 
-    for (const tabela of candidatas) {
+    const processarTabelaAmb = tabela => {
+      const itensAntes = itens.length;
+      const linhasCabecalhoTabela = [];
       const linhas = Array.from(tabela.querySelectorAll?.('tr') || []);
       let mapaCols = {
         codigo: -1,
@@ -3280,6 +3641,7 @@
           (qtdHeaderHits >= 2 && !temData && !catLinha && !temCodigoValido);
 
         if (ehCabecalho) {
+          linhasCabecalhoTabela.push(tr);
           mapaCols = {
             codigo: -1,
             situacao: -1,
@@ -3437,13 +3799,33 @@
           destacarLinhaResultadoAmb(tr, categoria, celulasEls, celulas);
         }
       }
+
+      if (itens.length > itensAntes) {
+        definirAttrAmb(tabela, 'data-mano-amb-role', 'resultado');
+        for (const trHdr of linhasCabecalhoTabela) {
+          definirAttrAmb(trHdr, 'data-mano-amb-row', 'header');
+        }
+      }
+    };
+
+    for (const tabela of tabelasPrimarias) {
+      processarTabelaAmb(tabela);
+    }
+    if (itens.length === 0) {
+      for (const tabela of tabelasFallback) {
+        processarTabelaAmb(tabela);
+      }
     }
 
-    return {
+    const resultado = {
       total: itens.length,
       contadores,
       itens
     };
+    if (detectarTelaSisreg() === 'consulta_amb') {
+      aplicarVisualPaginaAmb(resultado);
+    }
+    return resultado;
   }
 
   function definirConteudoEstaticoSvg(el, svgMarkup) {
@@ -4041,6 +4423,32 @@
       cursor: pointer !important;
     }
     .mf-amb-refresh-btn:hover { background: #eff6ff !important; }
+    .mf-amb-tools {
+      display: grid !important;
+      grid-template-columns: 1fr 1fr !important;
+      gap: 4px !important;
+      margin: 2px 0 !important;
+    }
+    .mf-amb-tool-btn {
+      border: 1px solid #cbd5e1 !important;
+      background: #ffffff !important;
+      color: #0f3a6d !important;
+      border-radius: 6px !important;
+      padding: 3px 6px !important;
+      font-size: 9.5px !important;
+      font-weight: 700 !important;
+      cursor: pointer !important;
+      text-align: center !important;
+      white-space: nowrap !important;
+      overflow: hidden !important;
+      text-overflow: ellipsis !important;
+    }
+    .mf-amb-tool-btn:hover { background: #eff6ff !important; border-color: #93c5fd !important; }
+    .mf-amb-tool-btn.is-active {
+      background: #0f3a6d !important;
+      color: #ffffff !important;
+      border-color: #0a2540 !important;
+    }
     .mf-amb-item-meta {
       display: flex !important;
       align-items: center !important;
@@ -4297,6 +4705,9 @@
         posTop: null,
         dock: '',
         opacidade: 86,
+        ambVisualLimpo: true,
+        ambFiltrosRecolhidos: false,
+        ultimoResumoAmbVisual: null,
         payload: null,
         ambPayload: null,
         monitor: null,
@@ -4714,6 +5125,29 @@
     headRow.appendChild(headTxt);
     headRow.appendChild(btnRefresh);
     container.appendChild(headRow);
+
+    const toolsRow = containerDoc.createElement('div');
+    toolsRow.className = 'mf-amb-tools';
+    const btnFiltrosPainel = containerDoc.createElement('button');
+    btnFiltrosPainel.id = 'mano-float-amb-btn-filtros';
+    btnFiltrosPainel.type = 'button';
+    btnFiltrosPainel.className = `mf-amb-tool-btn${st && st.ambFiltrosRecolhidos ? ' is-active' : ''}`;
+    btnFiltrosPainel.textContent = st && st.ambFiltrosRecolhidos ? '🔽 Mostrar filtros' : '🔼 Recolher filtros';
+    if (typeof btnFiltrosPainel.addEventListener === 'function') {
+      btnFiltrosPainel.addEventListener('click', alternarFiltrosPaginaAmb);
+    }
+    const visualAtivo = !st || st.ambVisualLimpo !== false;
+    const btnVisualPainel = containerDoc.createElement('button');
+    btnVisualPainel.id = 'mano-float-amb-btn-visual';
+    btnVisualPainel.type = 'button';
+    btnVisualPainel.className = `mf-amb-tool-btn${visualAtivo ? ' is-active' : ''}`;
+    btnVisualPainel.textContent = visualAtivo ? '✨ Visual melhorado' : '📄 Visual original';
+    if (typeof btnVisualPainel.addEventListener === 'function') {
+      btnVisualPainel.addEventListener('click', alternarVisualLimpoPaginaAmb);
+    }
+    toolsRow.appendChild(btnFiltrosPainel);
+    toolsRow.appendChild(btnVisualPainel);
+    container.appendChild(toolsRow);
 
     if (!res || res.total === 0) {
       const vazioEl = containerDoc.createElement('div');
@@ -5245,13 +5679,7 @@
           const val = aplicarVariaveisOpacidadePainel(box, opacitySlider.value);
           st.opacidade = val;
           opacityVal.textContent = `${val}%`;
-          void salvarUiPrefsRamSisreg({
-            opacidade: val,
-            compacto: Boolean(st.minimizado),
-            posLeft: st.posLeft,
-            posTop: st.posTop,
-            dock: st.dock || ''
-          });
+          void persistirUiPrefsEstado(st);
         });
       }
 
@@ -5334,26 +5762,14 @@
           st.posLeft = null;
           st.posTop = null;
           aplicarPosicaoDockOuLivre(box, st, uiWin, uiDoc);
-          void salvarUiPrefsRamSisreg({
-            opacidade: st.opacidade || 86,
-            compacto: Boolean(st.minimizado),
-            posLeft: null,
-            posTop: null,
-            dock: proximo
-          });
+          void persistirUiPrefsEstado(st);
         });
       }
 
       if (typeof btnMin.addEventListener === 'function') {
         btnMin.addEventListener('click', () => {
           st.minimizado = !st.minimizado;
-          void salvarUiPrefsRamSisreg({
-            opacidade: st.opacidade || 86,
-            compacto: Boolean(st.minimizado),
-            posLeft: st.posLeft,
-            posTop: st.posTop,
-            dock: st.dock || ''
-          });
+          void persistirUiPrefsEstado(st);
           montarOuAtualizarPainelFlutuanteSisreg(st.payload);
         });
       }
@@ -5490,13 +5906,7 @@
           restaurarIframes();
           if (estava && salvar && haviaMov) {
             st.dock = '';
-            void salvarUiPrefsRamSisreg({
-              opacidade: st.opacidade || 86,
-              compacto: Boolean(st.minimizado),
-              posLeft: st.posLeft,
-              posTop: st.posTop,
-              dock: ''
-            });
+            void persistirUiPrefsEstado(st);
           }
         };
         hdr.addEventListener('mousedown', ev => {
@@ -5516,13 +5926,7 @@
           st.posLeft = null;
           st.posTop = null;
           aplicarPosicaoDockOuLivre(box, st, uiWin, uiDoc);
-          void salvarUiPrefsRamSisreg({
-            opacidade: st.opacidade || 86,
-            compacto: Boolean(st.minimizado),
-            posLeft: null,
-            posTop: null,
-            dock: 'right'
-          });
+          void persistirUiPrefsEstado(st);
         });
         const onMouseMove = ev => {
           if (!arrastando || !box.style) return;
@@ -6053,6 +6457,7 @@
   window.__regulaAiObterHostUi = obterHostUiSisreg;
   window.__regulaAiExtrairDataAvisos = extrairDataRecenteAvisosSisreg;
   window.__regulaAiVerificarSisregMonitor = inspecionarMudancaSisregTela;
+  window.__regulaAiAplicarVisualAmb = aplicarVisualPaginaAmb;
 
   try {
     const telaInit = detectarTelaSisreg();
@@ -6106,6 +6511,8 @@
                 stInit.posLeft = normalizarPosUiPref(prefs.posLeft);
                 stInit.posTop = normalizarPosUiPref(prefs.posTop);
                 stInit.dock = normalizarDockUiPref(prefs.dock);
+                stInit.ambVisualLimpo = prefs.ambVisualLimpo === false ? false : true;
+                stInit.ambFiltrosRecolhidos = Boolean(prefs.ambFiltrosRecolhidos);
               }
               const monAtual = inspecionarMudancaSisregTela(monitor);
               stInit.monitor = monAtual;

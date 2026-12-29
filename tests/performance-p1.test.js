@@ -36,7 +36,7 @@ test('Performance P1: index.html tem preconnect para Google Fonts e defer em tod
     'webcam-scanner.js?v=3.1',
     'receitas-previa.js?v=3.3',
     'formularios-pec.js?v=2.8',
-    'regulacao-sisreg.js?v=2.9',
+    'regulacao-sisreg.js?v=2.10',
     'app.js?v=9.14'
   ];
 

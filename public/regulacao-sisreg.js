@@ -2005,8 +2005,8 @@
           }
           return false;
         };
-        const avisoVer = (msg.version && versaoMenor(msg.version, '1.8.1'))
-          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.8.1)`
+        const avisoVer = (msg.version && versaoMenor(msg.version, '1.8.2'))
+          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.8.2)`
           : '';
         if (typeof showToast === 'function') showToast(`🚀 Enviado para Extensão SISREG (${resumoEnviado})${avisoVer}!`);
       } else if (typeof showToast === 'function') {
@@ -2078,8 +2078,8 @@
         if (!msg.aberto) {
           try { window.open(urlAmb, '_blank', 'noopener,noreferrer'); } catch (_) {}
         }
-        const avisoVer = (msg.version && versaoMenor(msg.version, '1.8.1'))
-          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.8.1)`
+        const avisoVer = (msg.version && versaoMenor(msg.version, '1.8.2'))
+          ? ` · ⚠️ Atualize a extensão (v${msg.version} → v1.8.2)`
           : '';
         if (typeof showToast === 'function') {
           if (msg.modo === 'login_pendente') {
@@ -2100,7 +2100,7 @@
         );
         abrirFallbackNovaAba();
         if (typeof showToast === 'function') {
-          showToast(msg.error || `⚠️ CNS ${cns15} copiado. Atualize a extensão para v1.8.1 e dê F5 nesta página.`, true);
+          showToast(msg.error || `⚠️ CNS ${cns15} copiado. Atualize a extensão para v1.8.2 e dê F5 nesta página.`, true);
         }
       }
     };
@@ -2119,7 +2119,7 @@
       );
       abrirFallbackNovaAba();
       if (typeof showToast === 'function') {
-        showToast(`🔎 SISREG AMB aberto (CNS ${cns15} copiado). Atualize a extensão para v1.8.1 e dê F5 nesta página.`);
+        showToast(`🔎 SISREG AMB aberto (CNS ${cns15} copiado). Atualize a extensão para v1.8.2 e dê F5 nesta página.`);
       }
     }, 2000);
 

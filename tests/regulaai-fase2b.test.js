@@ -289,10 +289,12 @@ test('RegulaAí Fase 2B: parser local le tabela CGI sem <th>, ignora filtro, cla
   assert.equal(res.itens[4].codigo, '333222111');
   assert.equal(res.itens[4].categoria, 'devolvido');
 
-  // Destaque colorido aplicado diretamente na <tr> (agendamento passado -> cinza neutro; PENDENTE -> âmbar; NEGADA -> vermelho escuro)
-  assert.equal(ctx.linhasResultado[0].style.borderLeft, '4px solid #64748b');
-  assert.equal(ctx.linhasResultado[0].style.backgroundColor, '#f1f5f9');
+  // Destaque colorido aplicado diretamente na <tr> (agendamento passado -> borda discreta sem cinza pesado; PENDENTE -> âmbar; NEGADA -> vermelho escuro)
+  assert.equal(ctx.linhasResultado[0].style.borderLeft, '3px solid #94a3b8');
+  assert.equal(ctx.linhasResultado[0].getAttribute('data-mano-amb-row'), 'passado');
+  assert.equal(Boolean(ctx.linhasResultado[0].style.backgroundColor), false);
   assert.equal(ctx.linhasResultado[1].style.borderLeft, '4px solid #d97706');
+  assert.equal(ctx.linhasResultado[1].style.backgroundColor, '#fffbeb');
   assert.equal(ctx.linhasResultado[2].style.borderLeft, '5px solid #7f1d1d');
   assert.equal(ctx.linhasResultado[2].style.backgroundColor, '#991b1b');
 });
@@ -381,14 +383,14 @@ test('RegulaAí v1.7.5: exames futuros todo verde, CAN em vermelho e NEG em verm
   assert.equal(rowFutura.tds[3].style.backgroundColor, '#dcfce7');
   assert.equal(rowFutura.tds[4].style.backgroundColor, '#86efac');
 
-  // 3) Vencida (PENDENTE) -> colorida de âmbar (#fef3c7), NÃO fica verde
+  // 3) Vencida (PENDENTE) -> colorida de âmbar suave (#fffbeb), NÃO fica verde
   assert.equal(res.itens[2].dataHora, '27/12/2026');
   assert.equal(res.itens[2].dataNaoVencida, false);
   assert.equal(res.itens[2].categoria, 'pendente');
   assert.equal(rowVencida.tr.style.borderLeft, '4px solid #d97706');
-  assert.equal(rowVencida.tr.style.backgroundColor, '#fef3c7');
-  assert.equal(rowVencida.tds[0].style.backgroundColor, '#fef3c7');
-  assert.equal(rowVencida.tds[4].style.backgroundColor, '#fef3c7');
+  assert.equal(rowVencida.tr.style.backgroundColor, '#fffbeb');
+  assert.equal(rowVencida.tds[0].style.backgroundColor, '#fffbeb');
+  assert.equal(rowVencida.tds[4].style.backgroundColor, '#fffbeb');
   assert.equal(rowVencida.tds[5].style.backgroundColor, '#fde68a');
 
   // 4) CAN (sem NEG) -> vermelho claro, data NÃO fica verde
@@ -912,19 +914,19 @@ test('RegulaAí v1.7.9 AMB: reconhece siglas de agendamento/pendência, tabela s
   assert.equal(res.contadores.agendado, 7);
   assert.equal(res.contadores.devolvido, 0);
 
-  // Pendente com sigla SOL/PEN + "UNIDADE CENTRAL": lida e colorida em âmbar (#fef3c7 / #fde68a)
+  // Pendente com sigla SOL/PEN + "UNIDADE CENTRAL": lida e colorida em âmbar suave (#fffbeb / #fde68a)
   assert.equal(res.itens[0].codigo, '888001');
   assert.equal(res.itens[0].categoria, 'pendente');
-  assert.equal(rowPenSigla.tr.style.backgroundColor, '#fef3c7');
+  assert.equal(rowPenSigla.tr.style.backgroundColor, '#fffbeb');
   assert.equal(rowPenSigla.tr.style.borderLeft, '4px solid #d97706');
-  assert.equal(rowPenSigla.tds[0].style.backgroundColor, '#fef3c7');
+  assert.equal(rowPenSigla.tds[0].style.backgroundColor, '#fffbeb');
   assert.equal(rowPenSigla.tds[6].style.backgroundColor, '#fde68a');
 
   // Pendente solicitada hoje sem Dt. Agend.: NÃO fica verde!
   assert.equal(res.itens[1].categoria, 'pendente');
   assert.equal(res.itens[1].dataNaoVencida, false);
-  assert.equal(rowPenHoje.tr.style.backgroundColor, '#fef3c7');
-  assert.equal(rowPenHoje.tds[4].style.backgroundColor, '#fef3c7');
+  assert.equal(rowPenHoje.tr.style.backgroundColor, '#fffbeb');
+  assert.equal(rowPenHoje.tds[4].style.backgroundColor, '#fffbeb');
 
   // Ícone <img alt="Agendado"> lido como agendado
   assert.equal(res.itens[2].categoria, 'agendado');
@@ -984,11 +986,13 @@ test('RegulaAí v1.8.0 AMB: verde somente para agendamento futuro (agendamento p
   const res = ctx.window.__regulaAiExtrairResultadosAmb(refHoje);
   assert.equal(res.total, 3);
 
-  // Agendamento passado -> cinza neutro (NUNCA verde)
+  // Agendamento passado -> borda discreta sem fundo cinza pesado (zebra limpa via CSS, NUNCA verde)
   assert.equal(res.itens[0].categoria, 'agendado');
   assert.equal(res.itens[0].dataNaoVencida, false);
-  assert.equal(rowAgPassado.tr.style.borderLeft, '4px solid #64748b');
-  assert.equal(rowAgPassado.tr.style.backgroundColor, '#f1f5f9');
+  assert.equal(rowAgPassado.tr.style.borderLeft, '3px solid #94a3b8');
+  assert.equal(rowAgPassado.tr.getAttribute('data-mano-amb-row'), 'passado');
+  assert.equal(Boolean(rowAgPassado.tds[0].style.backgroundColor), false);
+  assert.equal(rowAgPassado.tds[5].style.backgroundColor, '#e2e8f0');
 
   // Agendamento futuro -> TODO VERDE
   assert.equal(res.itens[1].categoria, 'agendado');
@@ -996,11 +1000,11 @@ test('RegulaAí v1.8.0 AMB: verde somente para agendamento futuro (agendamento p
   assert.equal(rowAgFuturo.tr.style.backgroundColor, '#dcfce7');
   assert.equal(rowAgFuturo.tds[4].style.backgroundColor, '#86efac');
 
-  // Pendente mesmo com data futura -> continua ÂMBAR (NUNCA verde)
+  // Pendente mesmo com data futura -> continua ÂMBAR suave (NUNCA verde)
   assert.equal(res.itens[2].categoria, 'pendente');
   assert.equal(res.itens[2].dataNaoVencida, false);
   assert.equal(rowPenFuturo.tr.style.borderLeft, '4px solid #d97706');
-  assert.equal(rowPenFuturo.tr.style.backgroundColor, '#fef3c7');
+  assert.equal(rowPenFuturo.tr.style.backgroundColor, '#fffbeb');
 
   // Painel flutuante renderiza agendamento passado com classe cat-agendado-passado
   ctx.window.__manoMontarPainelFlutuante(null, { cns: '700000000000001' });
@@ -1011,4 +1015,136 @@ test('RegulaAí v1.8.0 AMB: verde somente para agendamento futuro (agendamento p
     return acc;
   };
   assert.ok(buscarCls(ambResumo, 'cat-agendado-passado').length >= 1);
+});
+
+test('RegulaAí v1.8.2 AMB: visual limpo da página, zebra sem bloco cinza, tabelas auxiliares preservadas, recolher filtros e alternar visual original', async () => {
+  const ctx = criarContextoSisregAmb({ cnsInicial: '700000000000001', comResultados: false });
+  const refHoje = new Date(2026, 11, 29);
+
+  // Tabela principal table_listagem com passado, outro e futuro
+  const tblRes = criarElementoMock('table', { className: 'table_listagem' });
+  const mkRow = (tbl, cels, cls = '') => {
+    const tr = criarElementoMock('tr', { className: cls });
+    const tds = cels.map(txt => {
+      const td = criarElementoMock('td', { textContent: txt });
+      tr.appendChild(td);
+      return td;
+    });
+    tbl.appendChild(tr);
+    return { tr, tds };
+  };
+  const hdrRow = mkRow(tblRes, ['Solicitação', 'Paciente', 'Procedimento', 'Dt. Solic.', 'Dt. Agend.', 'Situação'], 'cabecalho');
+  const rowPassado = mkRow(tblRes, ['910001', 'MARIA TESTE', 'CONSULTA ANTIGA', '01/10/2026', '10/11/2026', 'AGENDADO']);
+  const rowOutro = mkRow(tblRes, ['910002', 'MARIA TESTE', 'REGISTRO AUXILIAR', '01/12/2026', '', 'PROTOCOLO']);
+  const rowFuturo = mkRow(tblRes, ['910003', 'MARIA TESTE', 'USG ABDOMEN TOTAL', '10/12/2026', '20/01/2027', 'AGENDADO']);
+  ctx.document.body.appendChild(tblRes);
+
+  // Tabela auxiliar SEM classe table_listagem contendo palavra/data -> NÃO deve ser pintada nem lida
+  const tblAux = criarElementoMock('table');
+  const auxRow1 = mkRow(tblAux, ['Aviso', 'Data']);
+  const auxRow2 = mkRow(tblAux, ['Sistema AGENDADO para manutenção', '30/12/2026']);
+  ctx.document.body.appendChild(tblAux);
+
+  const res = ctx.window.__regulaAiExtrairResultadosAmb(refHoje);
+  assert.equal(res.total, 3);
+  assert.equal(tblRes.getAttribute('data-mano-amb-role'), 'resultado');
+  assert.equal(hdrRow.tr.getAttribute('data-mano-amb-row'), 'header');
+  assert.equal(tblAux.getAttribute('data-mano-amb-role'), null);
+  assert.equal(Boolean(auxRow1.tr.style.borderLeft), false);
+  assert.equal(Boolean(auxRow2.tr.style.borderLeft), false);
+
+  // Passado e outro NÃO recebem fundo sólido inline nas <td> (zebra via CSS)
+  assert.equal(rowPassado.tr.getAttribute('data-mano-amb-row'), 'passado');
+  assert.equal(Boolean(rowPassado.tds[0].style.backgroundColor), false);
+  assert.equal(rowOutro.tr.getAttribute('data-mano-amb-row'), 'outro');
+  assert.equal(Boolean(rowOutro.tds[0].style.backgroundColor), false);
+  assert.equal(rowFuturo.tr.getAttribute('data-mano-amb-row'), 'futuro');
+  assert.equal(rowFuturo.tds[0].style.backgroundColor, '#dcfce7');
+
+  // CSS dedicado injetado com sticky header, zebra, hover e recolher filtros
+  const styleEl = ctx.document.getElementById('mano-amb-visual-styles');
+  assert.ok(styleEl);
+  assert.equal(styleEl.textContent.includes('position: sticky'), true);
+  assert.equal(styleEl.textContent.includes('nth-child(even)'), true);
+  assert.equal(styleEl.textContent.includes(':hover'), true);
+  assert.equal(styleEl.textContent.includes('data-mano-amb-filtros="recolhidos"'), true);
+
+  // Barra compacta criada sem PII (sem nome/CNS do paciente) e ignorada no diagnóstico
+  const toolbar = ctx.document.getElementById('mano-amb-toolbar');
+  assert.ok(toolbar);
+  const coletarTexto = n => [n.textContent || '', ...(n.children || []).map(coletarTexto)].join(' ');
+  const txtToolbar = coletarTexto(toolbar);
+  assert.equal(txtToolbar.includes('MARIA TESTE'), false);
+  assert.equal(txtToolbar.includes('700000000000001'), false);
+  const diag = ctx.window.__manoColetarDiagnosticoSisreg();
+  assert.equal(diag.ok, true);
+
+  // Visual melhorado ativo por padrão; botão da página alterna para off e sincroniza com painel
+  ctx.window.__manoMontarPainelFlutuante(null, { cns: '700000000000001' });
+  assert.equal(ctx.document.body.getAttribute('data-mano-amb-visual'), 'on');
+  const btnVisualPagina = ctx.document.getElementById('mano-amb-btn-visual');
+  const btnVisualPainel = ctx.document.getElementById('mano-float-amb-btn-visual');
+  const btnFiltrosPagina = ctx.document.getElementById('mano-amb-btn-filtros');
+  const btnFiltrosPainel = ctx.document.getElementById('mano-float-amb-btn-filtros');
+  assert.ok(btnVisualPagina && btnVisualPainel && btnFiltrosPagina && btnFiltrosPainel);
+
+  (btnVisualPagina._events.click || []).forEach(fn => fn());
+  assert.equal(ctx.document.body.getAttribute('data-mano-amb-visual'), 'off');
+  assert.equal(btnVisualPainel.textContent.includes('Visual original'), true);
+
+  (btnVisualPainel._events.click || []).forEach(fn => fn());
+  assert.equal(ctx.document.body.getAttribute('data-mano-amb-visual'), 'on');
+  assert.equal(btnVisualPagina.textContent.includes('Visual melhorado'), true);
+
+  // Recolher filtros esconde tabela de filtro via atributo, mas mantém clique em Pesquisar funcional
+  const tblFiltro = ctx.document.querySelectorAll('table.table_listagem')[0];
+  assert.equal(tblFiltro.getAttribute('data-mano-amb-role'), 'filtro');
+  assert.equal(tblFiltro.getAttribute('data-mano-amb-filtros'), 'visiveis');
+  (btnFiltrosPagina._events.click || []).forEach(fn => fn());
+  assert.equal(tblFiltro.getAttribute('data-mano-amb-filtros'), 'recolhidos');
+  assert.equal(btnFiltrosPainel.textContent.includes('Mostrar filtros'), true);
+  const resAv = ctx.window.__manoAvancarFaseSisreg();
+  assert.equal(resAv.ok, true);
+  assert.equal(ctx.btnPesq._clicks, 1);
+
+  // background.js sanitiza e persiste ambVisualLimpo e ambFiltrosRecolhidos na allowlist
+  const bgCode = fs.readFileSync(path.join(EXT_DIR, 'background.js'), 'utf8');
+  const bgState = { session: {}, listener: null };
+  const sbBg = {
+    Date, Math, Number, String, Boolean, Array, Object, Set, RegExp, Promise, console, setTimeout,
+    chrome: {
+      storage: {
+        session: {
+          setAccessLevel: async () => {},
+          get: async k => ({ [k]: bgState.session[k] }),
+          set: async obj => Object.assign(bgState.session, obj),
+          remove: async k => { delete bgState.session[k]; }
+        }
+      },
+      tabs: { query: async () => [], update: async () => {}, create: async () => ({ id: 1 }) },
+      windows: { update: async () => {} },
+      scripting: { executeScript: async () => [] },
+      runtime: {
+        onInstalled: { addListener() {} },
+        onStartup: { addListener() {} },
+        onMessage: { addListener: fn => { bgState.listener = fn; } }
+      }
+    }
+  };
+  sbBg.globalThis = sbBg;
+  vm.createContext(sbBg);
+  vm.runInContext(bgCode, sbBg);
+
+  const sendBg = msg => new Promise(resolve => bgState.listener(msg, {}, resolve));
+  const resSet = await sendBg({
+    type: 'REGULAAI_BG_UI_PREFS_SET',
+    prefs: { opacidade: 75, compacto: false, ambVisualLimpo: false, ambFiltrosRecolhidos: true, nome_paciente: 'IGNORAR' }
+  });
+  assert.equal(resSet.ok, true);
+  assert.equal(resSet.prefs.ambVisualLimpo, false);
+  assert.equal(resSet.prefs.ambFiltrosRecolhidos, true);
+  assert.equal(Object.prototype.hasOwnProperty.call(resSet.prefs, 'nome_paciente'), false);
+  const resGet = await sendBg({ type: 'REGULAAI_BG_UI_PREFS_GET' });
+  assert.equal(resGet.prefs.ambVisualLimpo, false);
+  assert.equal(resGet.prefs.ambFiltrosRecolhidos, true);
 });

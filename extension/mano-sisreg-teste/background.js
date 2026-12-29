@@ -1,7 +1,7 @@
 // Service Worker da Extensão Mano SISREG III (v1.0.2)
 // Armazena o payload ativo SOMENTE em memória RAM (chrome.storage.session),
 // com expiração automática de 30 minutos e allowlist estrita de campos.
-const EXT_VERSION = '1.8.1';
+const EXT_VERSION = '1.8.2';
 const STORAGE_KEY = 'mano_payload_ativo';
 const AMB_STORAGE_KEY = 'regulaai_amb_cns_ativo';
 const TURBO_STORAGE_KEY = 'regulaai_turbo_ativo';
@@ -200,7 +200,15 @@ async function pararEstadoTurboSessao() {
 
 function sanitizarUiPrefs(raw) {
   if (!raw || typeof raw !== 'object') {
-    return { opacidade: 86, compacto: false, posLeft: null, posTop: null, dock: '' };
+    return {
+      opacidade: 86,
+      compacto: false,
+      posLeft: null,
+      posTop: null,
+      dock: '',
+      ambVisualLimpo: true,
+      ambFiltrosRecolhidos: false
+    };
   }
   const opRaw = Number(raw.opacidade);
   const opacidade = Number.isFinite(opRaw) ? Math.max(35, Math.min(100, Math.round(opRaw))) : 86;
@@ -213,13 +221,25 @@ function sanitizarUiPrefs(raw) {
     compacto: Boolean(raw.compacto),
     posLeft: Number.isFinite(posL) && posL >= 0 && posL <= 8000 ? Math.round(posL) : null,
     posTop: Number.isFinite(posT) && posT >= 0 && posT <= 8000 ? Math.round(posT) : null,
-    dock
+    dock,
+    ambVisualLimpo: raw.ambVisualLimpo === false ? false : true,
+    ambFiltrosRecolhidos: Boolean(raw.ambFiltrosRecolhidos)
   };
 }
 
 async function lerUiPrefsSessao() {
   const store = getSessionStore();
-  if (!store) return { opacidade: 86, compacto: false, posLeft: null, posTop: null, dock: '' };
+  if (!store) {
+    return {
+      opacidade: 86,
+      compacto: false,
+      posLeft: null,
+      posTop: null,
+      dock: '',
+      ambVisualLimpo: true,
+      ambFiltrosRecolhidos: false
+    };
+  }
   const res = await store.get(UI_PREFS_STORAGE_KEY);
   return sanitizarUiPrefs(res ? res[UI_PREFS_STORAGE_KEY] : null);
 }
