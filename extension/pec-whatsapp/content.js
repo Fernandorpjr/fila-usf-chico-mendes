@@ -1,13 +1,16 @@
-// Coletor estrutural somente leitura — PEC → Fila & WhatsApp (v0.1.0)
+// Coletor estrutural somente leitura — PEC → Fila & WhatsApp (v0.1.1)
 // PRIVACIDADE E SEGURANÇA:
 // 1. Nunca lê valores de campos (.value) nem textos livres de pacientes/prontuários.
 // 2. Nunca interage com a tela de login (usuario/senha).
 // 3. Nunca clica, envia formulários, faz requisições ou grava dados em storage.
 (function () {
-  const PEC_WA_VERSION = '0.1.0';
+  const PEC_WA_VERSION = '0.1.1';
   const DIALOG_SELECTOR = '[role="dialog"], [aria-modal="true"], dialog, .modal, .MuiDialog-root, .MuiDrawer-root';
   const OPEN_DIALOG_SELECTOR = '[role="dialog"], [aria-modal="true"], dialog[open], .MuiDialog-root, .MuiDrawer-root';
   const AGENDA_CLASS_REGEX = /(agenda|schedule|appointment|slot|card|list|grid|calendar|table|drawer|modal|profissional|horario|consulta|agend)/i;
+  const REGEX_TEM_TELEFONE = /\(\s*\d{2}\s*\)\s*\d{4,5}[-\s]?\d{4}|\b\d{2}\s*9\d{4}[-\s]?\d{4}\b/;
+  const REGEX_TEM_HORARIO = /\b([01]?\d|2[0-3]):[0-5]\d\b/;
+  const REGEX_TEM_DATA = /\b\d{2}\/\d{2}\/\d{4}\b/;
 
   const UI_VOCAB_SEGURO = /\b(agenda\w*|agend\w*|novo|nova|salvar|cancel\w*|edit\w*|exclu\w*|remov\w*|fech\w*|volt\w*|confirm\w*|busc\w*|pesquis\w*|filtr\w*|limp\w*|imprim\w*|detalh\w*|visualiz\w*|abr\w*|adicion\w*|incluir|atend\w*|cham\w*|horari\w*|hora|cidad\w*|pacient\w*|telefon\w*|celul\w*|contat\w*|profission\w*|medic\w*|enferm\w*|dentist\w*|equipe|unidad\w*|data|dia|semana|mes|ano|hoje|observac\w*|acao|acoes|menu|opco\w*|mais|ver|ok|sim|nao|anterior|proxim\w*|avanc\w*|reagend\w*|bloque\w*|desbloque\w*|encaixe|retorno|triag\w*|consult\w*|exame\w*|procediment\w*|whats\w*|fila|copi\w*|export\w*|import\w*|list\w*|grade|calend\w*|puericult\w*|clinic\w*|geral|marcar|marcad\w*|finaliz\w*|conclu\w*|pend\w*|status|situac\w*|cns|cpf|sus|prontuar\w*|fich\w*|cadastr\w*|selecion\w*|escolh\w*|tipo|especialidad\w*|motivo|enviar|criar|atualiz\w*|recarreg\w*|info\w*|ajud\w*|config\w*)\b/i;
 
@@ -116,13 +119,33 @@
       .join('/');
   }
 
+  function estaEmBarraBrasil(el) {
+    if (!el) return false;
+    if (typeof el.closest === 'function') {
+      try {
+        if (el.closest('#barra-brasil, .lista-barra-brasil')) return true;
+      } catch (_) {}
+    }
+    let cur = el;
+    while (cur) {
+      const id = String(cur.id || '').toLowerCase();
+      const cls = typeof cur.className === 'string' ? cur.className : '';
+      if (id === 'barra-brasil' || /\blista-barra-brasil\b/.test(cls)) return true;
+      cur = cur.parentElement || cur.parentNode || null;
+    }
+    return false;
+  }
+
   function detectarTelaPec() {
     if (typeof document === 'undefined') return 'pec_outra';
     const pathLower = String((window && window.location && window.location.pathname) || '').toLowerCase();
-    const temSenha = typeof document.querySelector === 'function'
-      ? Boolean(document.querySelector('input[type="password"]'))
-      : false;
-    if (temSenha || pathLower.includes('/login') || pathLower.includes('/auth')) {
+    const q = sel => (typeof document.querySelector === 'function' ? document.querySelector(sel) : null);
+    const temLoginDom = Boolean(
+      q('input[type="password"]') ||
+      q('input[name="password"]') ||
+      q('[data-testid="LoginForm.access-button"]')
+    );
+    if (temLoginDom || pathLower.includes('/login') || pathLower.includes('/auth')) {
       return 'login';
     }
     if (pathLower.startsWith('/agenda') || pathLower.includes('/agenda/')) {
@@ -187,13 +210,20 @@
     };
     const testId = getAttr(el, 'data-testid') || getAttr(el, 'data-cy');
     if (testId) node.dataTestId = testId.slice(0, 60);
-    const aria = textoCurtoSeguro(getAttr(el, 'aria-label'), 36);
+    const aria = rotuloUiSeguro(getAttr(el, 'aria-label'), 36);
     if (aria) node.ariaLabel = aria;
     const role = getAttr(el, 'role');
     if (role) node.role = role.slice(0, 24);
+    const txtBruto = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (txtBruto) {
+      node.temTextoCurto = true;
+      if (REGEX_TEM_TELEFONE.test(txtBruto)) node.temPadraoTelefone = true;
+      if (REGEX_TEM_HORARIO.test(txtBruto)) node.temPadraoHorario = true;
+      if (REGEX_TEM_DATA.test(txtBruto)) node.temPadraoData = true;
+    }
     if (depth < maxDepth && el.children && el.children.length > 0) {
       const filhos = Array.from(el.children)
-        .slice(0, 8)
+        .slice(0, 12)
         .map(ch => extrairArvoreSemTexto(ch, maxDepth, depth + 1))
         .filter(Boolean);
       if (filhos.length > 0) node.filhos = filhos;
@@ -365,11 +395,12 @@
       for (const el of allTestIdsRaw) {
         const tid = (getAttr(el, 'data-testid') || getAttr(el, 'data-cy')).trim();
         if (tid && !testIdsAgenda.includes(tid)) testIdsAgenda.push(tid.slice(0, 60));
-        if (testIdsAgenda.length >= 40) break;
+        if (testIdsAgenda.length >= 80) break;
       }
 
       const classesContainerAgenda = [];
       for (const el of qAll('[class]')) {
+        if (estaEmBarraBrasil(el)) continue;
         const clsStr = typeof el.className === 'string' ? el.className : '';
         for (const c of clsStr.split(/\s+/)) {
           const clean = c.trim();
@@ -388,8 +419,44 @@
         if (iconesEChips.length >= 25) break;
       }
 
-      const candidatoItem = qAll('tbody tr, [role="row"], [data-testid*="item"], [data-testid*="slot"], [data-testid*="card"], li')[0]
-        || qAll('[data-testid*="agenda"], [data-testid*="agend"]')[0]
+      const containerAgendEl = qAll('[data-testid="ContainerAgendamentoConsulta.container"]').find(el => !estaEmBarraBrasil(el)) || null;
+      const amostraContainerAgendamento = containerAgendEl ? extrairArvoreSemTexto(containerAgendEl, 3, 0) : null;
+
+      const candidatosPopper = qAll(
+        '[data-popper-placement], [role="dialog"], [aria-modal="true"], dialog[open], .MuiDialog-root, .MuiDrawer-root, [data-testid*="Popper"], [data-testid*="Modal"], [data-testid*="Agendar"], [data-testid*="Detalhes"]'
+      ).filter(el => {
+        if (estaEmBarraBrasil(el) || !elementoVisivel(el)) return false;
+        const tid = getAttr(el, 'data-testid');
+        if (tid === 'EventoAgendamentoPopperButton.button') return false;
+        return true;
+      });
+      const amostrasPopperOuForm = [];
+      const poppersVistos = new Set();
+      for (const pEl of candidatosPopper) {
+        if (poppersVistos.has(pEl)) continue;
+        poppersVistos.add(pEl);
+        const arvore = extrairArvoreSemTexto(pEl, 3, 0);
+        if (arvore) amostrasPopperOuForm.push(arvore);
+        if (amostrasPopperOuForm.length >= 3) break;
+      }
+
+      const toolbarDataEl = qAll('[data-testid="AgendaToolbar.data"]')[0] || null;
+      const amostraToolbarData = toolbarDataEl ? extrairArvoreSemTexto(toolbarDataEl, 2, 0) : null;
+
+      const lotacaoEl = qAll('[data-testid="Combobox.LotacaoAgendaSelect"]')[0] || null;
+      const lotacaoPai = lotacaoEl ? (lotacaoEl.parentElement || lotacaoEl.parentNode || null) : null;
+      const amostraLotacaoSelect = lotacaoEl
+        ? {
+            existe: true,
+            tag: String(lotacaoEl.tagName || '').toLowerCase(),
+            paiDataTestId: lotacaoPai ? (getAttr(lotacaoPai, 'data-testid') || null) : null,
+            paiClasses: lotacaoPai ? extrairClassesPrincipais(lotacaoPai, 3) : []
+          }
+        : null;
+
+      const candidatoItem = qAll('tbody tr, [role="row"], [data-testid*="item"], [data-testid*="slot"], [data-testid*="card"], li')
+        .find(el => !estaEmBarraBrasil(el))
+        || qAll('[data-testid*="agenda"], [data-testid*="agend"]').find(el => !estaEmBarraBrasil(el))
         || null;
       const amostraEstruturaItem = candidatoItem ? extrairArvoreSemTexto(candidatoItem, 2, 0) : null;
 
@@ -398,7 +465,11 @@
         testIdsAgenda,
         classesContainerAgenda,
         iconesEChips,
-        amostraEstruturaItem
+        amostraEstruturaItem,
+        amostraContainerAgendamento,
+        amostrasPopperOuForm,
+        amostraToolbarData,
+        amostraLotacaoSelect
       };
     }
 

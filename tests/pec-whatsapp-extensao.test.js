@@ -24,7 +24,14 @@ function criarElMock(tag, opts = {}) {
     type: opts.type || attrs.type || '',
     className: opts.className || attrs.class || '',
     value: opts.value !== undefined ? String(opts.value) : '',
-    textContent: opts.textContent !== undefined ? String(opts.textContent) : '',
+    _textContent: opts.textContent !== undefined ? String(opts.textContent) : '',
+    get textContent() {
+      if (this._textContent) return this._textContent;
+      return (this.children || []).map(c => c.textContent || '').join(' ').trim();
+    },
+    set textContent(v) {
+      this._textContent = v !== undefined ? String(v) : '';
+    },
     disabled: Boolean(opts.disabled),
     readOnly: Boolean(opts.readOnly),
     hidden: Boolean(opts.hidden),
@@ -134,10 +141,10 @@ function criarContextoPec(pathname, montarDom) {
   return window;
 }
 
-test('Extensão PEC → Fila & WhatsApp v0.1.0: permissões mínimas e trava estática de privacidade', () => {
+test('Extensão PEC → Fila & WhatsApp v0.1.1: permissões mínimas e trava estática de privacidade', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'manifest.json'), 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '0.1.0');
+  assert.equal(manifest.version, '0.1.1');
   assert.deepEqual(manifest.permissions, ['activeTab', 'scripting']);
   assert.deepEqual(manifest.host_permissions, ['https://esus.recife.pe.gov.br/*']);
   assert.equal(manifest.content_scripts.length, 1);
@@ -152,7 +159,7 @@ test('Extensão PEC → Fila & WhatsApp v0.1.0: permissões mínimas e trava est
     assert.equal(/XMLHttpRequest/.test(src), false, `${nome} não pode usar XMLHttpRequest`);
     assert.equal(/localStorage|storage\.local/.test(src), false, `${nome} não pode usar storage persistente`);
   }
-  assert.equal(POPUP_HTML.includes('v0.1.0'), true);
+  assert.equal(POPUP_HTML.includes('v0.1.1'), true);
   assert.equal(POPUP_HTML.includes('Zero dados de pacientes'), true);
   const contentSemComentarios = CONTENT_JS.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.equal(/\.value\b/.test(contentSemComentarios), false, 'content.js não pode ler .value');
@@ -272,4 +279,67 @@ test('Extensão PEC → Fila & WhatsApp v0.1.0: tela /login retorna listas vazia
   const json = JSON.stringify(diag);
   assert.equal(json.includes('operador.teste'), false);
   assert.equal(json.includes('Segredo@123'), false);
+});
+
+test('Extensão PEC → Fila & WhatsApp v0.1.1: login real com type=text/name=password é bloqueado e popper detecta flags booleanas sem PII', () => {
+  // 1) Login real do e-SUS PEC Recife usa type="text" em name="password" + LoginForm.access-button
+  const winLogin = criarContextoPec('/', body => {
+    body.appendChild(criarElMock('input', { name: 'username', type: 'text', value: 'user.pec' }));
+    body.appendChild(criarElMock('input', { name: 'password', type: 'text', value: 'SenhaPEC99' }));
+    body.appendChild(criarElMock('button', { type: 'submit', attrs: { 'data-testid': 'LoginForm.access-button' } }));
+  });
+  const dLogin = winLogin.__pecWaColetarDiagnostico();
+  assert.equal(dLogin.telaDetectada, 'login');
+  assert.equal(dLogin.estruturaCampos.length, 0);
+  assert.equal(JSON.stringify(dLogin).includes('SenhaPEC99'), false);
+
+  // 2) Agenda com Barra Brasil + ContainerAgendamentoConsulta.container + popper aberto
+  const PII_TEL = '(81) 98888-7777';
+  const PII_NOME = 'JOAO PEDRO TESTE';
+  const winAg = criarContextoPec('/agenda/733631/29122026', body => {
+    const bb = criarElMock('ul', { className: 'lista-barra-brasil' });
+    bb.appendChild(criarElMock('li', { className: 'list-item', textContent: 'Barra Brasil' }));
+    body.appendChild(bb);
+
+    const card = criarElMock('div', {
+      className: 'rbc-event-content',
+      attrs: { 'data-testid': 'ContainerAgendamentoConsulta.container' }
+    });
+    card.appendChild(criarElMock('span', { textContent: `09:15 ${PII_NOME}` }));
+    body.appendChild(card);
+
+    const popper = criarElMock('div', {
+      className: 'popper-detalhes',
+      attrs: { 'data-popper-placement': 'bottom' }
+    });
+    popper.appendChild(criarElMock('div', { textContent: `${PII_NOME} · ${PII_TEL} · 29/12/2026 09:15` }));
+    body.appendChild(popper);
+
+    const toolbarData = criarElMock('div', { attrs: { 'data-testid': 'AgendaToolbar.data' } });
+    toolbarData.appendChild(criarElMock('span', { textContent: '29/12/2026' }));
+    body.appendChild(toolbarData);
+
+    const lotPai = criarElMock('div', { attrs: { 'data-testid': 'Lotacao.Wrapper' } });
+    lotPai.appendChild(criarElMock('input', { attrs: { 'data-testid': 'Combobox.LotacaoAgendaSelect' } }));
+    body.appendChild(lotPai);
+  });
+
+  const dAg = winAg.__pecWaColetarDiagnostico();
+  assert.equal(dAg.versao, '0.1.1');
+  assert.equal(dAg.telaDetectada, 'agenda');
+  assert.equal(dAg.estruturaAgenda.amostraContainerAgendamento.dataTestId, 'ContainerAgendamentoConsulta.container');
+  assert.equal(dAg.estruturaAgenda.amostraContainerAgendamento.temPadraoHorario, true);
+  assert.equal(dAg.estruturaAgenda.amostrasPopperOuForm.length, 1);
+  assert.equal(dAg.estruturaAgenda.amostrasPopperOuForm[0].temPadraoTelefone, true);
+  assert.equal(dAg.estruturaAgenda.amostrasPopperOuForm[0].temPadraoHorario, true);
+  assert.equal(dAg.estruturaAgenda.amostrasPopperOuForm[0].temPadraoData, true);
+  assert.equal(dAg.estruturaAgenda.amostraToolbarData.temPadraoData, true);
+  assert.equal(dAg.estruturaAgenda.amostraLotacaoSelect.paiDataTestId, 'Lotacao.Wrapper');
+  assert.equal(dAg.estruturaAgenda.classesContainerAgenda.includes('lista-barra-brasil'), false);
+
+  const jsonAg = JSON.stringify(dAg);
+  assert.equal(jsonAg.includes(PII_TEL), false);
+  assert.equal(jsonAg.includes(PII_NOME), false);
+  assert.equal(jsonAg.includes('09:15'), false);
+  assert.equal(jsonAg.includes('29/12/2026'), false);
 });
