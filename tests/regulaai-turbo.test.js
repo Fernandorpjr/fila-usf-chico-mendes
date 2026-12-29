@@ -197,7 +197,7 @@ function criarTelaSisreg(pathname, bodyElements = [], chromeMock = undefined) {
   return { window, document, body };
 }
 
-test('RegulaAí v1.8.0: layout translúcido com slider, CNS em blocos, modo compacto, recolhido e botão Turbo', () => {
+test('RegulaAí v1.8.1: layout translúcido com slider, CNS em blocos, modo compacto, recolhido e botão Turbo', () => {
   const inpCns = criarEl('input', { name: 'nu_cns', type: 'text' });
   const btnPesq = criarEl('input', { name: 'btn_pesquisar', type: 'button', value: 'Pesquisar' });
   const ctx = criarTelaSisreg('/cgi-bin/cadweb50', [inpCns, btnPesq]);
@@ -247,7 +247,7 @@ test('RegulaAí v1.8.0: layout translúcido com slider, CNS em blocos, modo comp
   assert.equal(ctx.document.getElementById('mano-float-reabrir-lbl').textContent, 'RegulaAí · 1/5 ›');
 });
 
-test('RegulaAí v1.8.0 Turbo: avança Etapas 1→2→3→4 e para na Etapa 5 sem clicar em Enviar', () => {
+test('RegulaAí v1.8.1 Turbo: avança Etapas 1→2→3→4 e para na Etapa 5 sem clicar em Enviar', () => {
   const payload = {
     patient_id: 42,
     enviado_em: 5000,
@@ -341,7 +341,7 @@ test('RegulaAí v1.8.0 Turbo: avança Etapas 1→2→3→4 e para na Etapa 5 sem
   assert.equal(r5.motivo.includes('Etapa 5/5'), true);
 });
 
-test('RegulaAí v1.8.0 Turbo: para imediatamente em bairro fora da área, unidade pendente, exame não encontrado e anti-loop', () => {
+test('RegulaAí v1.8.1 Turbo: para imediatamente em bairro fora da área, unidade pendente, exame não encontrado e anti-loop', () => {
   // 1) Bairro fora da área (BOA VIAGEM)
   const tblB = criarEl('table');
   const trB = criarEl('tr');
@@ -416,7 +416,7 @@ test('RegulaAí v1.8.0 Turbo: para imediatamente em bairro fora da área, unidad
   assert.equal(rLoop.motivo.includes('mesma tela'), true);
 });
 
-test('RegulaAí v1.8.0 background.js: sanitizarEstadoTurbo nunca grava dados de paciente', () => {
+test('RegulaAí v1.8.1 background.js: sanitizarEstadoTurbo nunca grava dados de paciente', () => {
   const sandbox = {
     Date, Math, Number, String, Boolean, Array, Object, Set, RegExp, Promise, console,
     chrome: undefined
@@ -442,7 +442,7 @@ test('RegulaAí v1.8.0 background.js: sanitizarEstadoTurbo nunca grava dados de 
   assert.equal('cpf' in out, false);
 });
 
-test('RegulaAí v1.8.0 regressão: cabeçalho compacto sem sobreposição, transparência real em todas as partes e feedback visível no compacto', () => {
+test('RegulaAí v1.8.1 regressão: cabeçalho compacto sem sobreposição, transparência real em todas as partes e feedback visível no compacto', () => {
   const inpCns = criarEl('input', { name: 'nu_cns', type: 'text' });
   const btnPesq = criarEl('input', { name: 'btn_pesquisar', type: 'button', value: 'Pesquisar' });
   const ctx = criarTelaSisreg('/cgi-bin/cadweb50', [inpCns, btnPesq]);
@@ -492,7 +492,7 @@ test('RegulaAí v1.8.0 regressão: cabeçalho compacto sem sobreposição, trans
   assert.equal(CONTENT_JS.includes('#mano-float-widget:hover:not(.is-adjusting-opacity)'), true);
 });
 
-test('RegulaAí v1.8.0 regressão Turbo: Etapa 4 com max_count=1 após auto-preenchimento avança sem falso limite', () => {
+test('RegulaAí v1.8.1 regressão Turbo: Etapa 4 com max_count=1 após auto-preenchimento avança sem falso limite', () => {
   const payload = {
     patient_id: 99,
     enviado_em: 9900,
@@ -523,7 +523,7 @@ test('RegulaAí v1.8.0 regressão Turbo: Etapa 4 com max_count=1 após auto-pree
   assert.equal(btnAv4._clicks, 1);
 });
 
-test('RegulaAí v1.8.0 regressão Turbo: Etapa 3 com "TODAS" em upsexec/centralexec avança, mas "Selecione" bloqueia', () => {
+test('RegulaAí v1.8.1 regressão Turbo: Etapa 3 com "TODAS" em upsexec/centralexec avança, mas "Selecione" bloqueia', () => {
   const payload = {
     patient_id: 100,
     enviado_em: 10000,
@@ -702,7 +702,7 @@ test('RegulaAí v1.8.0: painel na margem externa (window.top.document) substitui
   vm.createContext(bgSb);
   vm.runInContext(BG_JS, bgSb);
   const prefsOk = bgSb.__regulaAiSanitizarUiPrefs({ opacidade: 70, compacto: true, posLeft: 1210, posTop: 140 });
-  assert.deepEqual(JSON.parse(JSON.stringify(prefsOk)), { opacidade: 70, compacto: true, posLeft: 1210, posTop: 140 });
+  assert.deepEqual(JSON.parse(JSON.stringify(prefsOk)), { opacidade: 70, compacto: true, posLeft: 1210, posTop: 140, dock: '' });
   const prefsBad = bgSb.__regulaAiSanitizarUiPrefs({ opacidade: 10, compacto: false, posLeft: -5, posTop: 99999 });
   assert.equal(prefsBad.opacidade, 35);
   assert.equal(prefsBad.posLeft, null);
@@ -765,4 +765,159 @@ test('RegulaAí v1.8.0 Monitor SISREG (Opção A): detecta compatibilidade, aus�
   assert.equal(mSan.assinaturas.tela_falsa, undefined);
   assert.equal('nome_paciente' in mSan, false);
   assert.equal('nu_cns' in mSan, false);
+});
+
+test('RegulaAí v1.8.1 regressão bordas: montagem em <html>, z-index máximo, dock 1 clique, drag blindado contra iframe e limpeza no pagehide', () => {
+  // CSS blindado contra overlay/pointer-events
+  assert.equal(CONTENT_JS.includes('z-index: 2147483647 !important;'), true);
+  assert.equal(CONTENT_JS.includes('#mano-float-widget button *, #mano-float-reabrir *'), true);
+  assert.equal(CONTENT_JS.includes('pointer-events: none !important;'), true);
+
+  const iframePrincipal = criarEl('iframe', { name: 'f_principal' });
+  iframePrincipal.style.pointerEvents = 'auto';
+
+  const mkDoc = (withIframe = false) => {
+    const head = criarEl('head');
+    const body = criarEl('body');
+    if (withIframe) body.appendChild(iframePrincipal);
+    const root = criarEl('html');
+    root.appendChild(head);
+    root.appendChild(body);
+    const listeners = {};
+    return {
+      head,
+      body,
+      documentElement: root,
+      _listeners: listeners,
+      createElement: tag => criarEl(tag),
+      getElementById(id) {
+        const find = n => {
+          for (const ch of n.children || []) {
+            if (ch.id === id) return ch;
+            const r = find(ch);
+            if (r) return r;
+          }
+          return null;
+        };
+        return find(root);
+      },
+      querySelector: sel => root.querySelector(sel),
+      querySelectorAll(sel) {
+        if (sel === 'iframe') {
+          const out = [];
+          const w = n => {
+            for (const ch of n.children || []) {
+              if (ch.tagName === 'IFRAME') out.push(ch);
+              w(ch);
+            }
+          };
+          w(root);
+          return out;
+        }
+        return root.querySelectorAll(sel);
+      },
+      addEventListener(ev, fn) {
+        if (!listeners[ev]) listeners[ev] = [];
+        listeners[ev].push(fn);
+      },
+      removeEventListener(ev, fn) {
+        if (!listeners[ev]) return;
+        listeners[ev] = listeners[ev].filter(f => f !== fn);
+      }
+    };
+  };
+
+  const topDoc = mkDoc(true);
+  const topWinListeners = {};
+  const topWin = {
+    location: { host: 'sisregiii.saude.gov.br', pathname: '/cgi-bin/index' },
+    document: topDoc,
+    innerWidth: 1600,
+    innerHeight: 900,
+    addEventListener(ev, fn) {
+      if (!topWinListeners[ev]) topWinListeners[ev] = [];
+      topWinListeners[ev].push(fn);
+    },
+    removeEventListener(ev, fn) {
+      if (!topWinListeners[ev]) return;
+      topWinListeners[ev] = topWinListeners[ev].filter(f => f !== fn);
+    }
+  };
+
+  const iframeDoc = mkDoc(false);
+  const iframeListeners = {};
+  const iframeWin = {
+    location: { host: 'sisregiii.saude.gov.br', pathname: '/cgi-bin/cadweb50' },
+    name: 'f_principal',
+    top: topWin,
+    innerWidth: 980,
+    innerHeight: 700,
+    addEventListener(ev, fn) {
+      if (!iframeListeners[ev]) iframeListeners[ev] = [];
+      iframeListeners[ev].push(fn);
+    },
+    removeEventListener() {}
+  };
+  iframeDoc.body.appendChild(criarEl('input', { name: 'nu_cns', type: 'text' }));
+  iframeDoc.body.appendChild(criarEl('input', { name: 'btn_pesquisar', type: 'button', value: 'Pesquisar' }));
+
+  const sb = {
+    window: iframeWin,
+    document: iframeDoc,
+    Date, Math, Number, String, Boolean, Array, Object, Set, RegExp, Promise,
+    parseInt,
+    Event: function Event(t) { this.type = t; },
+    console,
+    chrome: undefined
+  };
+  sb.globalThis = sb;
+  vm.createContext(sb);
+  vm.runInContext(CONTENT_JS, sb);
+
+  const box = topDoc.getElementById('mano-float-widget');
+  assert.ok(box);
+  // Montado em <html> (documentElement), escapando de overflow/z-index do <body>
+  assert.equal(box.parentElement, topDoc.documentElement);
+
+  // Botão dock cicla right -> left -> bottom sem travar minimizar/fechar
+  const btnDock = topDoc.getElementById('mano-float-dock');
+  assert.ok(btnDock);
+  (btnDock._events.click || []).forEach(fn => fn());
+  assert.equal(box.style.right, '12px');
+  assert.equal(box.style.top, '88px');
+  (btnDock._events.click || []).forEach(fn => fn());
+  assert.equal(box.style.left, '12px');
+  assert.equal(box.style.top, '88px');
+  (btnDock._events.click || []).forEach(fn => fn());
+  assert.equal(box.style.right, '16px');
+  assert.equal(box.style.bottom, '16px');
+
+  // Minimizar continua funcionando normalmente após encaixar nas bordas
+  const btnMin = topDoc.getElementById('mano-float-min');
+  (btnMin._events.click || []).forEach(fn => fn());
+  assert.equal(topDoc.getElementById('mano-float-body').hidden, true);
+
+  // Arraste desabilita pointer-events do iframe e restaura quando buttons===0
+  const hdr = topDoc.getElementById('mano-float-hdr');
+  box.getBoundingClientRect = () => ({ left: 100, top: 100 });
+  (hdr._events.mousedown || []).forEach(fn => fn({ target: hdr, clientX: 120, clientY: 120 }));
+  assert.equal(iframePrincipal.style.pointerEvents, 'none');
+  (topDoc._listeners.mousemove || []).forEach(fn => fn({ clientX: 300, clientY: 180, buttons: 0 }));
+  assert.equal(iframePrincipal.style.pointerEvents, 'auto');
+
+  // pagehide do iframe remove o painel órfão (zero painel zumbi)
+  (iframeListeners.pagehide || []).forEach(fn => fn());
+  assert.equal(topDoc.getElementById('mano-float-widget'), null);
+
+  // background.js sanitizarUiPrefs valida dock
+  const bgSb = {
+    Date, Math, Number, String, Boolean, Array, Object, Set, RegExp, Promise, console, chrome: undefined
+  };
+  bgSb.globalThis = bgSb;
+  vm.createContext(bgSb);
+  vm.runInContext(BG_JS, bgSb);
+  assert.equal(bgSb.__regulaAiSanitizarUiPrefs({ dock: 'right' }).dock, 'right');
+  assert.equal(bgSb.__regulaAiSanitizarUiPrefs({ dock: 'left' }).dock, 'left');
+  assert.equal(bgSb.__regulaAiSanitizarUiPrefs({ dock: 'bottom' }).dock, 'bottom');
+  assert.equal(bgSb.__regulaAiSanitizarUiPrefs({ dock: 'invalido' }).dock, '');
 });

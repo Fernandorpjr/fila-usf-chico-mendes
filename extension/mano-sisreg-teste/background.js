@@ -1,7 +1,7 @@
 // Service Worker da Extensão Mano SISREG III (v1.0.2)
 // Armazena o payload ativo SOMENTE em memória RAM (chrome.storage.session),
 // com expiração automática de 30 minutos e allowlist estrita de campos.
-const EXT_VERSION = '1.8.0';
+const EXT_VERSION = '1.8.1';
 const STORAGE_KEY = 'mano_payload_ativo';
 const AMB_STORAGE_KEY = 'regulaai_amb_cns_ativo';
 const TURBO_STORAGE_KEY = 'regulaai_turbo_ativo';
@@ -199,22 +199,27 @@ async function pararEstadoTurboSessao() {
 }
 
 function sanitizarUiPrefs(raw) {
-  if (!raw || typeof raw !== 'object') return { opacidade: 86, compacto: false, posLeft: null, posTop: null };
+  if (!raw || typeof raw !== 'object') {
+    return { opacidade: 86, compacto: false, posLeft: null, posTop: null, dock: '' };
+  }
   const opRaw = Number(raw.opacidade);
   const opacidade = Number.isFinite(opRaw) ? Math.max(35, Math.min(100, Math.round(opRaw))) : 86;
   const posL = raw.posLeft !== null && raw.posLeft !== undefined && raw.posLeft !== '' ? Number(raw.posLeft) : NaN;
   const posT = raw.posTop !== null && raw.posTop !== undefined && raw.posTop !== '' ? Number(raw.posTop) : NaN;
+  const dockRaw = limparStr(raw.dock, 12);
+  const dock = (dockRaw === 'right' || dockRaw === 'left' || dockRaw === 'bottom') ? dockRaw : '';
   return {
     opacidade,
     compacto: Boolean(raw.compacto),
     posLeft: Number.isFinite(posL) && posL >= 0 && posL <= 8000 ? Math.round(posL) : null,
-    posTop: Number.isFinite(posT) && posT >= 0 && posT <= 8000 ? Math.round(posT) : null
+    posTop: Number.isFinite(posT) && posT >= 0 && posT <= 8000 ? Math.round(posT) : null,
+    dock
   };
 }
 
 async function lerUiPrefsSessao() {
   const store = getSessionStore();
-  if (!store) return { opacidade: 86, compacto: false, posLeft: null, posTop: null };
+  if (!store) return { opacidade: 86, compacto: false, posLeft: null, posTop: null, dock: '' };
   const res = await store.get(UI_PREFS_STORAGE_KEY);
   return sanitizarUiPrefs(res ? res[UI_PREFS_STORAGE_KEY] : null);
 }
@@ -644,14 +649,14 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
     if (msg.type === 'REGULAAI_BG_UI_PREFS_GET') {
       lerUiPrefsSessao()
         .then(prefs => sendResponse({ ok: true, prefs }))
-        .catch(() => sendResponse({ ok: true, prefs: { opacidade: 86, compacto: false, posLeft: null, posTop: null } }));
+        .catch(() => sendResponse({ ok: true, prefs: { opacidade: 86, compacto: false, posLeft: null, posTop: null, dock: '' } }));
       return true;
     }
 
     if (msg.type === 'REGULAAI_BG_UI_PREFS_SET') {
       salvarUiPrefsSessao(msg.prefs)
         .then(prefs => sendResponse({ ok: true, prefs }))
-        .catch(() => sendResponse({ ok: false, prefs: { opacidade: 86, compacto: false, posLeft: null, posTop: null } }));
+        .catch(() => sendResponse({ ok: false, prefs: { opacidade: 86, compacto: false, posLeft: null, posTop: null, dock: '' } }));
       return true;
     }
 

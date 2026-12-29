@@ -1,11 +1,11 @@
-// Content script do RegulaAí · SISREG III (v1.8.0)
+// Content script do RegulaAí · SISREG III (v1.8.1)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores no diagnóstico.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.8.0';
+  const MANO_EXT_VERSION = '1.8.1';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -2631,27 +2631,33 @@
     return Number.isFinite(n) && n >= 0 && n <= 8000 ? Math.round(n) : null;
   }
 
+  function normalizarDockUiPref(v) {
+    const s = String(v || '').trim();
+    return (s === 'right' || s === 'left' || s === 'bottom') ? s : '';
+  }
+
   function lerUiPrefsSessionDireto() {
     try {
       const store = typeof chrome !== 'undefined' && chrome.storage ? chrome.storage.session : null;
       if (!store || typeof store.get !== 'function') {
-        return Promise.resolve({ opacidade: 86, compacto: false, posLeft: null, posTop: null });
+        return Promise.resolve({ opacidade: 86, compacto: false, posLeft: null, posTop: null, dock: '' });
       }
       return Promise.resolve(store.get('regulaai_ui_prefs')).then(res => {
         const raw = res ? res.regulaai_ui_prefs : null;
         if (!raw || typeof raw !== 'object') {
-          return { opacidade: 86, compacto: false, posLeft: null, posTop: null };
+          return { opacidade: 86, compacto: false, posLeft: null, posTop: null, dock: '' };
         }
         const op = Number(raw.opacidade);
         return {
           opacidade: Number.isFinite(op) ? Math.max(35, Math.min(100, Math.round(op))) : 86,
           compacto: Boolean(raw.compacto),
           posLeft: normalizarPosUiPref(raw.posLeft),
-          posTop: normalizarPosUiPref(raw.posTop)
+          posTop: normalizarPosUiPref(raw.posTop),
+          dock: normalizarDockUiPref(raw.dock)
         };
-      }).catch(() => ({ opacidade: 86, compacto: false, posLeft: null, posTop: null }));
+      }).catch(() => ({ opacidade: 86, compacto: false, posLeft: null, posTop: null, dock: '' }));
     } catch (_) {
-      return Promise.resolve({ opacidade: 86, compacto: false, posLeft: null, posTop: null });
+      return Promise.resolve({ opacidade: 86, compacto: false, posLeft: null, posTop: null, dock: '' });
     }
   }
 
@@ -2688,7 +2694,8 @@
       opacidade: Math.max(35, Math.min(100, Math.round(Number(prefs && prefs.opacidade) || 86))),
       compacto: Boolean(prefs && prefs.compacto),
       posLeft: normalizarPosUiPref(prefs ? prefs.posLeft : null),
-      posTop: normalizarPosUiPref(prefs ? prefs.posTop : null)
+      posTop: normalizarPosUiPref(prefs ? prefs.posTop : null),
+      dock: normalizarDockUiPref(prefs ? prefs.dock : '')
     };
     return new Promise(resolve => {
       try {
@@ -3463,6 +3470,7 @@
     bolt: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
     stop: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>',
     drop: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>',
+    dock: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="15" y1="4" x2="15" y2="20"/></svg>',
     check: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>'
   };
 
@@ -3473,6 +3481,9 @@
       letter-spacing: normal !important;
       line-height: 1.35 !important;
     }
+    #mano-float-widget button *, #mano-float-reabrir * {
+      pointer-events: none !important;
+    }
     #mano-float-widget {
       position: fixed !important;
       right: 16px;
@@ -3482,7 +3493,9 @@
       width: 336px;
       height: auto !important;
       max-height: calc(100vh - 20px) !important;
-      z-index: 2147483000 !important;
+      z-index: 2147483647 !important;
+      pointer-events: auto !important;
+      isolation: isolate !important;
       background: rgba(255, 255, 255, var(--mf-bg-alpha, 0.86)) !important;
       backdrop-filter: blur(10px) !important;
       -webkit-backdrop-filter: blur(10px) !important;
@@ -4128,7 +4141,9 @@
       position: fixed !important;
       right: 16px !important;
       bottom: 16px !important;
-      z-index: 2147483000 !important;
+      z-index: 2147483647 !important;
+      pointer-events: auto !important;
+      isolation: isolate !important;
       display: inline-flex !important;
       align-items: center !important;
       gap: 7px !important;
@@ -4203,6 +4218,76 @@
     }
   }
 
+  function obterContainerUi(uiDoc) {
+    if (uiDoc && uiDoc.documentElement && typeof uiDoc.documentElement.appendChild === 'function') {
+      return uiDoc.documentElement;
+    }
+    if (uiDoc && uiDoc.body && typeof uiDoc.body.appendChild === 'function') {
+      return uiDoc.body;
+    }
+    return null;
+  }
+
+  function obterLimitesViewportUi(uiWin, uiDoc, box) {
+    const docEl = uiDoc && uiDoc.documentElement ? uiDoc.documentElement : null;
+    const rawW = typeof uiWin.innerWidth === 'number' && uiWin.innerWidth > 120 ? uiWin.innerWidth : 0;
+    const rawH = typeof uiWin.innerHeight === 'number' && uiWin.innerHeight > 120 ? uiWin.innerHeight : 0;
+    const cliW = docEl && typeof docEl.clientWidth === 'number' && docEl.clientWidth > 120 ? docEl.clientWidth : rawW;
+    const cliH = docEl && typeof docEl.clientHeight === 'number' && docEl.clientHeight > 120 ? docEl.clientHeight : rawH;
+    const effW = (rawW && cliW) ? Math.min(rawW, cliW) : (rawW || cliW);
+    const effH = (rawH && cliH) ? Math.min(rawH, cliH) : (rawH || cliH);
+    const bw = (box && box.offsetWidth) || 336;
+    const maxL = effW > 120 ? Math.max(12, effW - bw - 12) : 4000;
+    const maxT = effH > 120 ? Math.max(12, effH - 72) : 4000;
+    return { maxL, maxT };
+  }
+
+  function setEstiloBoxImp(box, prop, val) {
+    if (!box || !box.style) return;
+    if (typeof box.style.setProperty === 'function') {
+      box.style.setProperty(prop, val, 'important');
+    } else {
+      box.style[prop] = val;
+    }
+  }
+
+  function aplicarPosicaoDockOuLivre(box, st, uiWin, uiDoc) {
+    if (!box || !box.style) return;
+    const dock = normalizarDockUiPref(st && st.dock);
+    if (dock === 'right') {
+      setEstiloBoxImp(box, 'right', '12px');
+      setEstiloBoxImp(box, 'top', '88px');
+      setEstiloBoxImp(box, 'left', 'auto');
+      setEstiloBoxImp(box, 'bottom', 'auto');
+      return;
+    }
+    if (dock === 'left') {
+      setEstiloBoxImp(box, 'left', '12px');
+      setEstiloBoxImp(box, 'top', '88px');
+      setEstiloBoxImp(box, 'right', 'auto');
+      setEstiloBoxImp(box, 'bottom', 'auto');
+      return;
+    }
+    if (dock === 'bottom') {
+      setEstiloBoxImp(box, 'right', '16px');
+      setEstiloBoxImp(box, 'bottom', '16px');
+      setEstiloBoxImp(box, 'left', 'auto');
+      setEstiloBoxImp(box, 'top', 'auto');
+      return;
+    }
+    if (st && st.posLeft !== null && st.posTop !== null) {
+      const { maxL, maxT } = obterLimitesViewportUi(uiWin, uiDoc, box);
+      const clampL = Math.max(12, Math.min(Number(st.posLeft) || 12, maxL));
+      const clampT = Math.max(12, Math.min(Number(st.posTop) || 12, maxT));
+      st.posLeft = clampL;
+      st.posTop = clampT;
+      setEstiloBoxImp(box, 'left', `${clampL}px`);
+      setEstiloBoxImp(box, 'top', `${clampT}px`);
+      setEstiloBoxImp(box, 'right', 'auto');
+      setEstiloBoxImp(box, 'bottom', 'auto');
+    }
+  }
+
   function obterEstadoPainelFlutuante() {
     if (!window.__manoFloatUiState) {
       window.__manoFloatUiState = {
@@ -4210,6 +4295,7 @@
         fechado: false,
         posLeft: null,
         posTop: null,
+        dock: '',
         opacidade: 86,
         payload: null,
         ambPayload: null,
@@ -4755,7 +4841,8 @@
       if (reabrirExistente && typeof reabrirExistente.remove === 'function') reabrirExistente.remove();
       return null;
     }
-    if (!uiDoc.body || typeof uiDoc.body.appendChild !== 'function' || typeof uiDoc.createElement !== 'function') {
+    const containerUi = obterContainerUi(uiDoc);
+    if (!containerUi) {
       return null;
     }
 
@@ -4798,7 +4885,7 @@
           montarOuAtualizarPainelFlutuanteSisreg(st.payload);
         });
       }
-      uiDoc.body.appendChild(reabrirBtn);
+      containerUi.appendChild(reabrirBtn);
     }
 
     let box = existente;
@@ -4849,6 +4936,14 @@
       const hdrBtns = uiDoc.createElement('div');
       hdrBtns.className = 'mf-hdr-btns';
 
+      const btnDock = uiDoc.createElement('button');
+      btnDock.id = 'mano-float-dock';
+      btnDock.type = 'button';
+      btnDock.className = 'mf-icon-btn';
+      btnDock.title = 'Alternar margem (Direita / Esquerda / Inferior)';
+      btnDock.setAttribute?.('aria-label', 'Alternar posição do painel na margem');
+      definirConteudoEstaticoSvg(btnDock, MANO_SVG.dock);
+
       const btnMin = uiDoc.createElement('button');
       btnMin.id = 'mano-float-min';
       btnMin.type = 'button';
@@ -4865,6 +4960,7 @@
       btnClose.setAttribute?.('aria-label', 'Fechar painel');
       definirConteudoEstaticoSvg(btnClose, MANO_SVG.close);
 
+      hdrBtns.appendChild(btnDock);
       hdrBtns.appendChild(btnMin);
       hdrBtns.appendChild(btnClose);
       hdr.appendChild(hdrTitle);
@@ -5153,7 +5249,8 @@
             opacidade: val,
             compacto: Boolean(st.minimizado),
             posLeft: st.posLeft,
-            posTop: st.posTop
+            posTop: st.posTop,
+            dock: st.dock || ''
           });
         });
       }
@@ -5227,7 +5324,25 @@
       box.appendChild(compactBar);
       box.appendChild(corpo);
       box.appendChild(feedbackEl);
-      uiDoc.body.appendChild(box);
+      containerUi.appendChild(box);
+
+      if (typeof btnDock.addEventListener === 'function') {
+        btnDock.addEventListener('click', () => {
+          const atual = normalizarDockUiPref(st.dock);
+          const proximo = atual === 'right' ? 'left' : (atual === 'left' ? 'bottom' : 'right');
+          st.dock = proximo;
+          st.posLeft = null;
+          st.posTop = null;
+          aplicarPosicaoDockOuLivre(box, st, uiWin, uiDoc);
+          void salvarUiPrefsRamSisreg({
+            opacidade: st.opacidade || 86,
+            compacto: Boolean(st.minimizado),
+            posLeft: null,
+            posTop: null,
+            dock: proximo
+          });
+        });
+      }
 
       if (typeof btnMin.addEventListener === 'function') {
         btnMin.addEventListener('click', () => {
@@ -5236,7 +5351,8 @@
             opacidade: st.opacidade || 86,
             compacto: Boolean(st.minimizado),
             posLeft: st.posLeft,
-            posTop: st.posTop
+            posTop: st.posTop,
+            dock: st.dock || ''
           });
           montarOuAtualizarPainelFlutuanteSisreg(st.payload);
         });
@@ -5339,73 +5455,131 @@
       }
 
       if (typeof hdr.addEventListener === 'function' && typeof uiDoc.addEventListener === 'function') {
-        const setEstiloImp = (prop, val) => {
-          if (!box.style) return;
-          if (typeof box.style.setProperty === 'function') {
-            box.style.setProperty(prop, val, 'important');
-          } else {
-            box.style[prop] = val;
-          }
-        };
         let arrastando = false;
         let moveu = false;
         let offX = 0;
         let offY = 0;
+        let iframesSalvos = [];
+        const restaurarIframes = () => {
+          for (const item of iframesSalvos) {
+            try {
+              if (item.el && item.el.style) {
+                item.el.style.pointerEvents = item.prev || '';
+              }
+            } catch {}
+          }
+          iframesSalvos = [];
+        };
+        const desabilitarIframes = () => {
+          if (iframesSalvos.length > 0 || typeof uiDoc.querySelectorAll !== 'function') return;
+          try {
+            const lista = Array.from(uiDoc.querySelectorAll('iframe') || []);
+            for (const el of lista) {
+              if (el && el.style) {
+                iframesSalvos.push({ el, prev: el.style.pointerEvents || '' });
+                el.style.pointerEvents = 'none';
+              }
+            }
+          } catch {}
+        };
+        const finalizarArraste = salvar => {
+          const estava = arrastando;
+          const haviaMov = moveu;
+          arrastando = false;
+          moveu = false;
+          restaurarIframes();
+          if (estava && salvar && haviaMov) {
+            st.dock = '';
+            void salvarUiPrefsRamSisreg({
+              opacidade: st.opacidade || 86,
+              compacto: Boolean(st.minimizado),
+              posLeft: st.posLeft,
+              posTop: st.posTop,
+              dock: ''
+            });
+          }
+        };
         hdr.addEventListener('mousedown', ev => {
-          if (ev.target === btnMin || ev.target === btnClose || (typeof ev.target?.closest === 'function' && ev.target.closest('.mf-hdr-btns'))) return;
+          if (ev.target === btnDock || ev.target === btnMin || ev.target === btnClose || (typeof ev.target?.closest === 'function' && ev.target.closest('.mf-hdr-btns'))) return;
           if (typeof box.getBoundingClientRect !== 'function') return;
           const rect = box.getBoundingClientRect();
           arrastando = true;
           moveu = false;
           offX = ev.clientX - rect.left;
           offY = ev.clientY - rect.top;
+          desabilitarIframes();
+        });
+        hdr.addEventListener('dblclick', ev => {
+          if (ev.target === btnDock || ev.target === btnMin || ev.target === btnClose || (typeof ev.target?.closest === 'function' && ev.target.closest('.mf-hdr-btns'))) return;
+          finalizarArraste(false);
+          st.dock = 'right';
+          st.posLeft = null;
+          st.posTop = null;
+          aplicarPosicaoDockOuLivre(box, st, uiWin, uiDoc);
+          void salvarUiPrefsRamSisreg({
+            opacidade: st.opacidade || 86,
+            compacto: Boolean(st.minimizado),
+            posLeft: null,
+            posTop: null,
+            dock: 'right'
+          });
         });
         const onMouseMove = ev => {
           if (!arrastando || !box.style) return;
-          const maxL = typeof uiWin.innerWidth === 'number' && uiWin.innerWidth > 120
-            ? Math.max(8, uiWin.innerWidth - (box.offsetWidth || 336) - 8)
-            : 4000;
-          const maxT = typeof uiWin.innerHeight === 'number' && uiWin.innerHeight > 120
-            ? Math.max(8, uiWin.innerHeight - 60)
-            : 4000;
-          const x = Math.max(8, Math.min(ev.clientX - offX, maxL));
-          const y = Math.max(8, Math.min(ev.clientY - offY, maxT));
+          if (typeof ev.buttons === 'number' && ev.buttons === 0) {
+            finalizarArraste(true);
+            return;
+          }
+          const { maxL, maxT } = obterLimitesViewportUi(uiWin, uiDoc, box);
+          const x = Math.max(12, Math.min(ev.clientX - offX, maxL));
+          const y = Math.max(12, Math.min(ev.clientY - offY, maxT));
           moveu = true;
+          st.dock = '';
           st.posLeft = x;
           st.posTop = y;
-          setEstiloImp('left', `${x}px`);
-          setEstiloImp('top', `${y}px`);
-          setEstiloImp('right', 'auto');
-          setEstiloImp('bottom', 'auto');
+          setEstiloBoxImp(box, 'left', `${x}px`);
+          setEstiloBoxImp(box, 'top', `${y}px`);
+          setEstiloBoxImp(box, 'right', 'auto');
+          setEstiloBoxImp(box, 'bottom', 'auto');
         };
-        const onMouseUp = () => {
-          if (arrastando && moveu) {
-            void salvarUiPrefsRamSisreg({
-              opacidade: st.opacidade || 86,
-              compacto: Boolean(st.minimizado),
-              posLeft: st.posLeft,
-              posTop: st.posTop
-            });
+        const onMouseUp = () => finalizarArraste(true);
+        const onWinBlur = () => finalizarArraste(false);
+        const onKeyDown = ev => {
+          if (arrastando && ev && ev.key === 'Escape') {
+            finalizarArraste(false);
           }
-          arrastando = false;
-          moveu = false;
-        };
-        const onWinBlur = () => {
-          arrastando = false;
-          moveu = false;
         };
         uiDoc.addEventListener('mousemove', onMouseMove);
         uiDoc.addEventListener('mouseup', onMouseUp);
+        uiDoc.addEventListener('keydown', onKeyDown);
         if (typeof uiWin.addEventListener === 'function') {
+          uiWin.addEventListener('mousemove', onMouseMove, true);
+          uiWin.addEventListener('mouseup', onMouseUp, true);
           uiWin.addEventListener('blur', onWinBlur);
         }
+        if (uiDoc !== document && typeof document.addEventListener === 'function') {
+          document.addEventListener('mouseup', onMouseUp);
+        }
         const limparListenersDrag = () => {
+          finalizarArraste(false);
           if (typeof uiDoc.removeEventListener === 'function') {
             uiDoc.removeEventListener('mousemove', onMouseMove);
             uiDoc.removeEventListener('mouseup', onMouseUp);
+            uiDoc.removeEventListener('keydown', onKeyDown);
           }
           if (typeof uiWin.removeEventListener === 'function') {
+            uiWin.removeEventListener('mousemove', onMouseMove, true);
+            uiWin.removeEventListener('mouseup', onMouseUp, true);
             uiWin.removeEventListener('blur', onWinBlur);
+          }
+          if (uiDoc !== document && typeof document.removeEventListener === 'function') {
+            document.removeEventListener('mouseup', onMouseUp);
+          }
+          if (box && box.__manoOwnerWin === window && typeof box.remove === 'function') {
+            try { box.remove(); } catch {}
+          }
+          if (reabrirBtn && reabrirBtn.__manoOwnerWin === window && typeof reabrirBtn.remove === 'function') {
+            try { reabrirBtn.remove(); } catch {}
           }
         };
         if (typeof window.addEventListener === 'function') {
@@ -5415,31 +5589,9 @@
       }
     }
 
-    const setEstiloBox = (prop, val) => {
-      if (!box.style) return;
-      if (typeof box.style.setProperty === 'function') {
-        box.style.setProperty(prop, val, 'important');
-      } else {
-        box.style[prop] = val;
-      }
-    };
+    const setEstiloBox = (prop, val) => setEstiloBoxImp(box, prop, val);
     box.setAttribute?.('data-mano-tela', telaAtual);
-    if (st.posLeft !== null && st.posTop !== null && box.style) {
-      const maxL = typeof uiWin.innerWidth === 'number' && uiWin.innerWidth > 120
-        ? Math.max(8, uiWin.innerWidth - (box.offsetWidth || 336) - 8)
-        : 4000;
-      const maxT = typeof uiWin.innerHeight === 'number' && uiWin.innerHeight > 120
-        ? Math.max(8, uiWin.innerHeight - 60)
-        : 4000;
-      const clampL = Math.max(8, Math.min(Number(st.posLeft) || 8, maxL));
-      const clampT = Math.max(8, Math.min(Number(st.posTop) || 8, maxT));
-      st.posLeft = clampL;
-      st.posTop = clampT;
-      setEstiloBox('left', `${clampL}px`);
-      setEstiloBox('top', `${clampT}px`);
-      setEstiloBox('right', 'auto');
-      setEstiloBox('bottom', 'auto');
-    }
+    aplicarPosicaoDockOuLivre(box, st, uiWin, uiDoc);
 
     const corpoEl = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-body') : null;
     const compactBarNode = typeof uiDoc.getElementById === 'function' ? uiDoc.getElementById('mano-float-compact-bar') : null;
@@ -5918,6 +6070,24 @@
         void salvarMonitorSisregRam({ dataAvisoSisreg: dataAviso, docModificado: docMod, ultimoCheckEm: Date.now() });
       }
     }
+    if (telaInit === 'moldura_sisreg' && typeof document.querySelector === 'function') {
+      const iframePrinc = document.querySelector('iframe[name="f_principal"]');
+      if (iframePrinc && typeof iframePrinc.addEventListener === 'function') {
+        iframePrinc.addEventListener('load', () => {
+          if (typeof setTimeout !== 'function') return;
+          setTimeout(() => {
+            try {
+              const w = document.getElementById('mano-float-widget');
+              if (w && w.__manoOwnerWin && iframePrinc.contentWindow && w.__manoOwnerWin !== iframePrinc.contentWindow) {
+                if (typeof w.remove === 'function') w.remove();
+                const rb = document.getElementById('mano-float-reabrir');
+                if (rb && typeof rb.remove === 'function') rb.remove();
+              }
+            } catch {}
+          }, 700);
+        });
+      }
+    }
     if (TELAS_PAINEL_FLUTUANTE.has(telaInit)) {
       if (temChromePayload) {
         void Promise.all([
@@ -5935,6 +6105,7 @@
                 stInit.minimizado = Boolean(prefs.compacto);
                 stInit.posLeft = normalizarPosUiPref(prefs.posLeft);
                 stInit.posTop = normalizarPosUiPref(prefs.posTop);
+                stInit.dock = normalizarDockUiPref(prefs.dock);
               }
               const monAtual = inspecionarMudancaSisregTela(monitor);
               stInit.monitor = monAtual;
