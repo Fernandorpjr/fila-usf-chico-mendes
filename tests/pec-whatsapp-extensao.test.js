@@ -39,6 +39,17 @@ function criarElMock(tag, opts = {}) {
     children: [],
     parentElement: null,
     parentNode: null,
+    _events: {},
+    addEventListener(ev, fn) {
+      if (!this._events[ev]) this._events[ev] = [];
+      this._events[ev].push(fn);
+    },
+    remove() {
+      if (this.parentNode && Array.isArray(this.parentNode.children)) {
+        const idx = this.parentNode.children.indexOf(this);
+        if (idx >= 0) this.parentNode.children.splice(idx, 1);
+      }
+    },
     appendChild(child) {
       if (!child) return child;
       child.parentElement = this;
@@ -108,6 +119,7 @@ function criarContextoPec(pathname, montarDom) {
   const document = {
     body,
     readyState: 'complete',
+    createElement: tag => criarElMock(tag),
     getElementById(id) {
       const find = node => {
         for (const ch of node.children || []) {
@@ -124,7 +136,8 @@ function criarContextoPec(pathname, montarDom) {
   };
   const window = {
     location: { host: 'esus.recife.pe.gov.br', pathname },
-    name: ''
+    name: '',
+    addEventListener() {}
   };
   window.top = window;
 
@@ -141,10 +154,10 @@ function criarContextoPec(pathname, montarDom) {
   return window;
 }
 
-test('Extensão PEC → Fila & WhatsApp v0.1.1: permissões mínimas e trava estática de privacidade', () => {
+test('Extensão PEC → Fila & WhatsApp v0.1.2: permissões mínimas e trava estática de privacidade', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'manifest.json'), 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '0.1.1');
+  assert.equal(manifest.version, '0.1.2');
   assert.deepEqual(manifest.permissions, ['activeTab', 'scripting']);
   assert.deepEqual(manifest.host_permissions, ['https://esus.recife.pe.gov.br/*']);
   assert.equal(manifest.content_scripts.length, 1);
@@ -159,7 +172,7 @@ test('Extensão PEC → Fila & WhatsApp v0.1.1: permissões mínimas e trava est
     assert.equal(/XMLHttpRequest/.test(src), false, `${nome} não pode usar XMLHttpRequest`);
     assert.equal(/localStorage|storage\.local/.test(src), false, `${nome} não pode usar storage persistente`);
   }
-  assert.equal(POPUP_HTML.includes('v0.1.1'), true);
+  assert.equal(POPUP_HTML.includes('v0.1.2'), true);
   assert.equal(POPUP_HTML.includes('Zero dados de pacientes'), true);
   const contentSemComentarios = CONTENT_JS.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.equal(/\.value\b/.test(contentSemComentarios), false, 'content.js não pode ler .value');
@@ -325,7 +338,7 @@ test('Extensão PEC → Fila & WhatsApp v0.1.1: login real com type=text/name=pa
   });
 
   const dAg = winAg.__pecWaColetarDiagnostico();
-  assert.equal(dAg.versao, '0.1.1');
+  assert.equal(dAg.versao, '0.1.2');
   assert.equal(dAg.telaDetectada, 'agenda');
   assert.equal(dAg.estruturaAgenda.amostraContainerAgendamento.dataTestId, 'ContainerAgendamentoConsulta.container');
   assert.equal(dAg.estruturaAgenda.amostraContainerAgendamento.temPadraoHorario, true);
@@ -342,4 +355,47 @@ test('Extensão PEC → Fila & WhatsApp v0.1.1: login real com type=text/name=pa
   assert.equal(jsonAg.includes(PII_NOME), false);
   assert.equal(jsonAg.includes('09:15'), false);
   assert.equal(jsonAg.includes('29/12/2026'), false);
+});
+
+test('Extensão PEC → Fila & WhatsApp v0.1.2: botão flutuante não fecha popper, captura portal body>div z-index>=100 e some no login', () => {
+  // Login NÃO monta FAB
+  const winLogin = criarContextoPec('/', body => {
+    body.appendChild(criarElMock('input', { name: 'password', type: 'text' }));
+    body.appendChild(criarElMock('button', { attrs: { 'data-testid': 'LoginForm.access-button' } }));
+  });
+  assert.equal(winLogin.__pecWaMontarFabColeta(), null);
+
+  // Agenda monta FAB, ignora o próprio FAB na coleta e captura portal body > div sem role/data-testid
+  const PII_TEL = '(81) 97777-6666';
+  const PII_NOME = 'CARLA MENDES TESTE';
+  let bodyRef = null;
+  const winAg = criarContextoPec('/agenda/733631/29122026', body => {
+    bodyRef = body;
+    const portalSemAttr = criarElMock('div', {
+      className: 'overlay-sem-testid',
+      style: { position: 'absolute', zIndex: '1300' }
+    });
+    portalSemAttr.appendChild(criarElMock('span', { textContent: `${PII_NOME} ${PII_TEL}` }));
+    body.appendChild(portalSemAttr);
+  });
+
+  const fab = bodyRef.children.find(c => c.id === 'pec-wa-diag-fab');
+  assert.ok(fab);
+  let prevented = false;
+  let stopped = false;
+  (fab._events.mousedown || []).forEach(fn => fn({
+    preventDefault() { prevented = true; },
+    stopPropagation() { stopped = true; }
+  }));
+  assert.equal(prevented, true);
+  assert.equal(stopped, true);
+
+  const diag = winAg.__pecWaColetarDiagnostico();
+  assert.equal(diag.estruturaBotoes.some(b => b.id === 'pec-wa-diag-fab'), false);
+  assert.equal(diag.estruturaAgenda.amostrasPopperOuForm.length, 1);
+  assert.equal(diag.estruturaAgenda.amostrasPopperOuForm[0].classes[0], 'overlay-sem-testid');
+  assert.equal(diag.estruturaAgenda.amostrasPopperOuForm[0].temPadraoTelefone, true);
+  const json = JSON.stringify(diag);
+  assert.equal(json.includes(PII_TEL), false);
+  assert.equal(json.includes(PII_NOME), false);
 });

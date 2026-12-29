@@ -1,10 +1,25 @@
-// Coletor estrutural somente leitura — PEC → Fila & WhatsApp (v0.1.1)
+// Coletor estrutural somente leitura — PEC → Fila & WhatsApp (v0.1.2)
 // PRIVACIDADE E SEGURANÇA:
 // 1. Nunca lê valores de campos (.value) nem textos livres de pacientes/prontuários.
 // 2. Nunca interage com a tela de login (usuario/senha).
 // 3. Nunca clica, envia formulários, faz requisições ou grava dados em storage.
 (function () {
-  const PEC_WA_VERSION = '0.1.1';
+  const PEC_WA_VERSION = '0.1.2';
+  const POPPER_IGNORAR_TESTIDS = new Set([
+    'EventoAgendamentoPopperButton.button',
+    'ContainerAgendamentoConsulta.container',
+    'MenuAcoesAgendamento.button',
+    'EventoAgendamentoReserva.container'
+  ]);
+
+  function ehElementoPecWa(el) {
+    let cur = el;
+    while (cur) {
+      if (String(cur.id || '') === 'pec-wa-diag-fab') return true;
+      cur = cur.parentElement || cur.parentNode || null;
+    }
+    return false;
+  }
   const DIALOG_SELECTOR = '[role="dialog"], [aria-modal="true"], dialog, .modal, .MuiDialog-root, .MuiDrawer-root';
   const OPEN_DIALOG_SELECTOR = '[role="dialog"], [aria-modal="true"], dialog[open], .MuiDialog-root, .MuiDrawer-root';
   const AGENDA_CLASS_REGEX = /(agenda|schedule|appointment|slot|card|list|grid|calendar|table|drawer|modal|profissional|horario|consulta|agend)/i;
@@ -280,6 +295,7 @@
     const forms = qAll('form');
     const rawInputs = qAll('input, select, textarea');
     const camposFiltrados = rawInputs.filter(el => {
+      if (ehElementoPecWa(el)) return false;
       const tag = String(el.tagName || '').toLowerCase();
       const type = String(getAttr(el, 'type') || el.type || '').toLowerCase();
       if (tag === 'input' && (type === 'password' || type === 'hidden' || type === 'button' || type === 'submit' || type === 'reset')) {
@@ -307,7 +323,8 @@
       };
     });
 
-    const botoesRaw = qAll('button, [role="button"], input[type="button"], input[type="submit"]').filter(elementoVisivel);
+    const botoesRaw = qAll('button, [role="button"], input[type="button"], input[type="submit"]')
+      .filter(el => !ehElementoPecWa(el) && elementoVisivel(el));
     const estruturaBotoes = botoesRaw.slice(0, 60).map(el => {
       const tag = String(el.tagName || '').toLowerCase();
       const rawTxt = tag === 'input' ? '' : (el.textContent || '');
@@ -325,7 +342,7 @@
       };
     });
 
-    const dialogsRaw = qAll(OPEN_DIALOG_SELECTOR).filter(elementoVisivel);
+    const dialogsRaw = qAll(OPEN_DIALOG_SELECTOR).filter(el => !ehElementoPecWa(el) && elementoVisivel(el));
     const estruturaModais = dialogsRaw.slice(0, 5).map(dlg => {
       const qDlg = sel => {
         try {
@@ -393,6 +410,7 @@
 
       const testIdsAgenda = [];
       for (const el of allTestIdsRaw) {
+        if (ehElementoPecWa(el)) continue;
         const tid = (getAttr(el, 'data-testid') || getAttr(el, 'data-cy')).trim();
         if (tid && !testIdsAgenda.includes(tid)) testIdsAgenda.push(tid.slice(0, 60));
         if (testIdsAgenda.length >= 80) break;
@@ -400,7 +418,7 @@
 
       const classesContainerAgenda = [];
       for (const el of qAll('[class]')) {
-        if (estaEmBarraBrasil(el)) continue;
+        if (ehElementoPecWa(el) || estaEmBarraBrasil(el)) continue;
         const clsStr = typeof el.className === 'string' ? el.className : '';
         for (const c of clsStr.split(/\s+/)) {
           const clean = c.trim();
@@ -423,13 +441,36 @@
       const amostraContainerAgendamento = containerAgendEl ? extrairArvoreSemTexto(containerAgendEl, 3, 0) : null;
 
       const candidatosPopper = qAll(
-        '[data-popper-placement], [role="dialog"], [aria-modal="true"], dialog[open], .MuiDialog-root, .MuiDrawer-root, [data-testid*="Popper"], [data-testid*="Modal"], [data-testid*="Agendar"], [data-testid*="Detalhes"]'
+        '[data-popper-placement], [role="dialog"], [role="tooltip"], [aria-modal="true"], dialog[open], .MuiDialog-root, .MuiDrawer-root, .MuiPopper-root, .MuiPopover-root, [data-testid*="Popper"], [data-testid*="Popover"], [data-testid*="Modal"], [data-testid*="Agendar"], [data-testid*="Detalhes"], [data-testid*="Agendamento"]'
       ).filter(el => {
-        if (estaEmBarraBrasil(el) || !elementoVisivel(el)) return false;
+        if (ehElementoPecWa(el) || estaEmBarraBrasil(el) || !elementoVisivel(el)) return false;
         const tid = getAttr(el, 'data-testid');
-        if (tid === 'EventoAgendamentoPopperButton.button') return false;
+        if (POPPER_IGNORAR_TESTIDS.has(tid)) return false;
         return true;
       });
+      // Fallback: captura portais React posicionados diretamente em body > div com z-index >= 100
+      const bodyChildren = (typeof document !== 'undefined' && document.body && document.body.children)
+        ? Array.from(document.body.children)
+        : [];
+      for (const ch of bodyChildren) {
+        if (!ch || String(ch.tagName || '').toLowerCase() !== 'div') continue;
+        if (ehElementoPecWa(ch) || estaEmBarraBrasil(ch) || !elementoVisivel(ch)) continue;
+        let pos = String((ch.style && ch.style.position) || '').toLowerCase();
+        let zRaw = (ch.style && ch.style.zIndex !== undefined) ? String(ch.style.zIndex) : '';
+        if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+          try {
+            const cs = window.getComputedStyle(ch);
+            if (cs) {
+              if (!pos && cs.position) pos = String(cs.position).toLowerCase();
+              if (!zRaw && cs.zIndex) zRaw = String(cs.zIndex);
+            }
+          } catch (_) {}
+        }
+        const zNum = parseInt(zRaw, 10);
+        if ((pos === 'fixed' || pos === 'absolute') && Number.isFinite(zNum) && zNum >= 100) {
+          candidatosPopper.push(ch);
+        }
+      }
       const amostrasPopperOuForm = [];
       const poppersVistos = new Set();
       for (const pEl of candidatosPopper) {
@@ -437,7 +478,7 @@
         poppersVistos.add(pEl);
         const arvore = extrairArvoreSemTexto(pEl, 3, 0);
         if (arvore) amostrasPopperOuForm.push(arvore);
-        if (amostrasPopperOuForm.length >= 3) break;
+        if (amostrasPopperOuForm.length >= 5) break;
       }
 
       const toolbarDataEl = qAll('[data-testid="AgendaToolbar.data"]')[0] || null;
@@ -499,8 +540,99 @@
     };
   }
 
+  function montarBotaoFlutuanteColetaPec() {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return null;
+    if (window !== window.top) return null;
+    const existente = typeof document.getElementById === 'function'
+      ? document.getElementById('pec-wa-diag-fab')
+      : null;
+    if (detectarTelaPec() !== 'agenda') {
+      if (existente && typeof existente.remove === 'function') existente.remove();
+      return null;
+    }
+    if (existente) return existente;
+    if (!document.body || typeof document.createElement !== 'function' || typeof document.body.appendChild !== 'function') {
+      return null;
+    }
+
+    const fab = document.createElement('button');
+    fab.id = 'pec-wa-diag-fab';
+    fab.type = 'button';
+    const labelPadrao = `📸 Coletar estrutura PEC (v${PEC_WA_VERSION})`;
+    fab.textContent = labelPadrao;
+    if (fab.style) {
+      fab.style.position = 'fixed';
+      fab.style.right = '16px';
+      fab.style.bottom = '16px';
+      fab.style.zIndex = '2147483647';
+      fab.style.background = '#0f766e';
+      fab.style.color = '#ffffff';
+      fab.style.border = 'none';
+      fab.style.borderRadius = '999px';
+      fab.style.padding = '10px 14px';
+      fab.style.fontFamily = "'Segoe UI', system-ui, -apple-system, sans-serif";
+      fab.style.fontSize = '12.5px';
+      fab.style.fontWeight = '700';
+      fab.style.cursor = 'pointer';
+      fab.style.boxShadow = '0 6px 18px rgba(0,0,0,0.22)';
+    }
+
+    const impedirFecharPopper = ev => {
+      if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+    };
+    if (typeof fab.addEventListener === 'function') {
+      fab.addEventListener('mousedown', impedirFecharPopper);
+      fab.addEventListener('pointerdown', impedirFecharPopper);
+      fab.addEventListener('click', ev => {
+        impedirFecharPopper(ev);
+        const diag = coletarDiagnosticoPecSomenteLeitura();
+        const envelope = {
+          extensao: 'pec-whatsapp',
+          versao: PEC_WA_VERSION,
+          coletadoEm: new Date().toISOString(),
+          telaPrincipal: diag.telaDetectada,
+          totalFrames: 1,
+          frames: [diag]
+        };
+        const textoJson = JSON.stringify(envelope, null, 2);
+        const mostrarFeedback = (msg, corBg) => {
+          fab.textContent = msg;
+          if (fab.style) fab.style.background = corBg;
+          if (typeof setTimeout === 'function') {
+            setTimeout(() => {
+              fab.textContent = labelPadrao;
+              if (fab.style) fab.style.background = '#0f766e';
+            }, 4000);
+          }
+        };
+        if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          Promise.resolve(navigator.clipboard.writeText(textoJson))
+            .then(() => mostrarFeedback('✅ JSON copiado! Cole no chat', '#065f46'))
+            .catch(() => mostrarFeedback('⚠️ Use o ícone da extensão', '#b45309'));
+        } else {
+          mostrarFeedback('⚠️ Use o ícone da extensão', '#b45309');
+        }
+      });
+    }
+
+    document.body.appendChild(fab);
+    return fab;
+  }
+
   if (typeof window !== 'undefined') {
     window.__pecWaColetarDiagnostico = coletarDiagnosticoPecSomenteLeitura;
+    window.__pecWaMontarFabColeta = montarBotaoFlutuanteColetaPec;
+    montarBotaoFlutuanteColetaPec();
+    if (!window.__pecWaFabWatcherAtivo && typeof document !== 'undefined' && document.body) {
+      window.__pecWaFabWatcherAtivo = true;
+      if (typeof window.addEventListener === 'function') {
+        window.addEventListener('popstate', montarBotaoFlutuanteColetaPec);
+      }
+      if (typeof setInterval === 'function') {
+        setInterval(montarBotaoFlutuanteColetaPec, 1500);
+      }
+    }
   }
 
   if (!window.__pecWaDiagListenerAtivo && typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {

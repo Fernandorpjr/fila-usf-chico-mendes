@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PEC → Fila & WhatsApp — USF Chico Mendes",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Coletor estrutural somente leitura (v0.1) para mapear a tela de agenda do e-SUS PEC sem ler dados de pacientes.",
   "permissions": [
     "activeTab",
