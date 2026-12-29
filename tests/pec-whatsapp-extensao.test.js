@@ -1,0 +1,275 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const ROOT = path.resolve(__dirname, '..');
+const EXT_DIR = path.join(ROOT, 'extension', 'pec-whatsapp');
+const CONTENT_JS = fs.readFileSync(path.join(EXT_DIR, 'content.js'), 'utf8');
+const POPUP_JS = fs.readFileSync(path.join(EXT_DIR, 'popup.js'), 'utf8');
+const POPUP_HTML = fs.readFileSync(path.join(EXT_DIR, 'popup.html'), 'utf8');
+
+function criarElMock(tag, opts = {}) {
+  const attrs = { ...(opts.attrs || {}) };
+  if (opts.id) attrs.id = opts.id;
+  if (opts.name) attrs.name = opts.name;
+  if (opts.type) attrs.type = opts.type;
+  if (opts.className) attrs.class = opts.className;
+
+  const el = {
+    tagName: String(tag || 'div').toUpperCase(),
+    id: opts.id || attrs.id || '',
+    name: opts.name || attrs.name || '',
+    type: opts.type || attrs.type || '',
+    className: opts.className || attrs.class || '',
+    value: opts.value !== undefined ? String(opts.value) : '',
+    textContent: opts.textContent !== undefined ? String(opts.textContent) : '',
+    disabled: Boolean(opts.disabled),
+    readOnly: Boolean(opts.readOnly),
+    hidden: Boolean(opts.hidden),
+    style: { ...(opts.style || {}) },
+    children: [],
+    parentElement: null,
+    parentNode: null,
+    appendChild(child) {
+      if (!child) return child;
+      child.parentElement = this;
+      child.parentNode = this;
+      this.children.push(child);
+      return child;
+    },
+    getAttribute(k) {
+      if (k === 'class') return this.className || null;
+      return Object.prototype.hasOwnProperty.call(attrs, k) ? String(attrs[k]) : null;
+    },
+    closest(sel) {
+      let cur = this;
+      const tokens = String(sel || '').split(',').map(s => s.trim()).filter(Boolean);
+      while (cur) {
+        if (tokens.some(t => casaSeletor(cur, t))) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    },
+    querySelector(sel) {
+      return this.querySelectorAll(sel)[0] || null;
+    },
+    querySelectorAll(sel) {
+      const out = [];
+      const tokens = String(sel || '').split(',').map(s => s.trim()).filter(Boolean);
+      const visitar = node => {
+        for (const ch of node.children || []) {
+          if (tokens.some(t => casaSeletor(ch, t))) out.push(ch);
+          visitar(ch);
+        }
+      };
+      visitar(this);
+      return out;
+    }
+  };
+  return el;
+}
+
+function casaSeletor(node, rawSel) {
+  const s = String(rawSel || '').trim();
+  if (!s || !node) return false;
+  if (s === '[class]') return Boolean(node.className);
+  if (s === '[data-testid]') return Boolean(node.getAttribute('data-testid'));
+  if (s === '[data-cy]') return Boolean(node.getAttribute('data-cy'));
+  if (s === 'tbody tr') return node.tagName === 'TR' && node.parentElement && node.parentElement.tagName === 'TBODY';
+  if (s === 'dialog[open]') return node.tagName === 'DIALOG' && node.getAttribute('open') !== null;
+
+  const mAttr = s.match(/^([a-z0-9]+)?\[([a-z-]+)(?:(\*)?="([^"]+)")?\]$/i);
+  if (mAttr) {
+    const [, tag, attr, isContains, val] = mAttr;
+    if (tag && node.tagName !== tag.toUpperCase()) return false;
+    const got = node.getAttribute(attr);
+    if (got === null) return false;
+    if (val === undefined) return true;
+    return isContains ? String(got).toLowerCase().includes(val.toLowerCase()) : String(got) === val;
+  }
+  if (s.startsWith('.')) {
+    return String(node.className || '').split(/\s+/).includes(s.slice(1));
+  }
+  return node.tagName === s.toUpperCase();
+}
+
+function criarContextoPec(pathname, montarDom) {
+  const body = criarElMock('body');
+  montarDom(body);
+  const document = {
+    body,
+    readyState: 'complete',
+    getElementById(id) {
+      const find = node => {
+        for (const ch of node.children || []) {
+          if (ch.id === id) return ch;
+          const sub = find(ch);
+          if (sub) return sub;
+        }
+        return null;
+      };
+      return find(body);
+    },
+    querySelector: sel => body.querySelector(sel),
+    querySelectorAll: sel => body.querySelectorAll(sel)
+  };
+  const window = {
+    location: { host: 'esus.recife.pe.gov.br', pathname },
+    name: ''
+  };
+  window.top = window;
+
+  const sandbox = {
+    window,
+    document,
+    Array, Object, String, Number, Boolean, RegExp, Set, Date, JSON,
+    console,
+    chrome: undefined
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(CONTENT_JS, sandbox);
+  return window;
+}
+
+test('Extensão PEC → Fila & WhatsApp v0.1.0: permissões mínimas e trava estática de privacidade', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.manifest_version, 3);
+  assert.equal(manifest.version, '0.1.0');
+  assert.deepEqual(manifest.permissions, ['activeTab', 'scripting']);
+  assert.deepEqual(manifest.host_permissions, ['https://esus.recife.pe.gov.br/*']);
+  assert.equal(manifest.content_scripts.length, 1);
+  assert.deepEqual(manifest.content_scripts[0].matches, ['https://esus.recife.pe.gov.br/*']);
+  assert.equal(manifest.content_scripts[0].all_frames, true);
+
+  for (const [nome, src] of [['content.js', CONTENT_JS], ['popup.js', POPUP_JS]]) {
+    assert.equal(/\.click\s*\(/.test(src), false, `${nome} não pode ter .click(`);
+    assert.equal(/\.submit\s*\(/.test(src), false, `${nome} não pode ter .submit(`);
+    assert.equal(/\.innerText\b/.test(src), false, `${nome} não pode usar .innerText`);
+    assert.equal(/\bfetch\s*\(/.test(src), false, `${nome} não pode fazer fetch(`);
+    assert.equal(/XMLHttpRequest/.test(src), false, `${nome} não pode usar XMLHttpRequest`);
+    assert.equal(/localStorage|storage\.local/.test(src), false, `${nome} não pode usar storage persistente`);
+  }
+  assert.equal(POPUP_HTML.includes('v0.1.0'), true);
+  assert.equal(POPUP_HTML.includes('Zero dados de pacientes'), true);
+  const contentSemComentarios = CONTENT_JS.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.equal(/\.value\b/.test(contentSemComentarios), false, 'content.js não pode ler .value');
+});
+
+test('Extensão PEC → Fila & WhatsApp v0.1.0: coleta estrutura de /agenda/:num/:num com modal sem vazar PII', () => {
+  const PII_NOME = 'MARIA APARECIDA DA SILVA';
+  const PII_TEL = '(81) 98765-4321';
+  const PII_CNS = '700501575645750';
+  const PII_CPF = '123.456.789-01';
+  const PII_OBS = 'Paciente com dor torácica há 3 dias';
+
+  const win = criarContextoPec('/agenda/733631/29122026', body => {
+    const tbl = criarElMock('table', { className: 'agenda-table', attrs: { 'data-testid': 'agenda-listagem' } });
+    const thead = criarElMock('thead');
+    const trH = criarElMock('tr');
+    trH.appendChild(criarElMock('th', { textContent: 'Horário' }));
+    trH.appendChild(criarElMock('th', { textContent: 'Cidadão' }));
+    trH.appendChild(criarElMock('th', { textContent: 'Telefone' }));
+    thead.appendChild(trH);
+    const tbody = criarElMock('tbody');
+    const trD = criarElMock('tr', { className: 'agenda-slot-row', attrs: { 'data-testid': 'agenda-item-1234' } });
+    trD.appendChild(criarElMock('td', { textContent: '08:30' }));
+    trD.appendChild(criarElMock('td', { textContent: PII_NOME }));
+    trD.appendChild(criarElMock('td', { textContent: PII_TEL }));
+    tbody.appendChild(trD);
+    tbl.appendChild(thead);
+    tbl.appendChild(tbody);
+    body.appendChild(tbl);
+
+    const dlg = criarElMock('div', {
+      className: 'MuiDialog-root modal-agendamento',
+      attrs: { role: 'dialog', 'aria-modal': 'true', 'data-testid': 'modal-agendamento' }
+    });
+    dlg.appendChild(criarElMock('h2', { textContent: `Agendamento ${PII_TEL}` }));
+    const lblTel = criarElMock('label', { textContent: 'Telefone', attrs: { for: 'campo-tel' } });
+    const inpTel = criarElMock('input', {
+      id: 'campo-tel',
+      name: 'telefone',
+      type: 'text',
+      value: PII_TEL,
+      attrs: { placeholder: '(81) 99999-0000', 'data-testid': 'input-telefone' }
+    });
+    const inpCns = criarElMock('input', {
+      id: 'campo-cns',
+      name: 'cns',
+      type: 'text',
+      value: PII_CNS,
+      attrs: { 'aria-label': 'Cartão SUS' }
+    });
+    const inpCpf = criarElMock('input', {
+      id: 'campo-cpf',
+      name: 'cpf',
+      type: 'text',
+      value: PII_CPF
+    });
+    const taObs = criarElMock('textarea', {
+      id: 'campo-obs',
+      name: 'observacao',
+      value: PII_OBS,
+      attrs: { placeholder: 'Observações' }
+    });
+    const btnSalvar = criarElMock('button', {
+      textContent: 'Agendar',
+      attrs: { 'data-testid': 'btn-confirmar-agendamento' }
+    });
+    const btnNomeLongo = criarElMock('button', {
+      textContent: `${PII_NOME} ${PII_CPF}`,
+      attrs: { 'aria-label': 'Detalhes do agendamento' }
+    });
+    dlg.appendChild(lblTel);
+    dlg.appendChild(inpTel);
+    dlg.appendChild(inpCns);
+    dlg.appendChild(inpCpf);
+    dlg.appendChild(taObs);
+    dlg.appendChild(btnSalvar);
+    dlg.appendChild(btnNomeLongo);
+    body.appendChild(dlg);
+  });
+
+  const diag = win.__pecWaColetarDiagnostico();
+  assert.equal(diag.ok, true);
+  assert.equal(diag.telaDetectada, 'agenda');
+  assert.equal(diag.rotaPadrao, '/agenda/:num/:num');
+  assert.equal(diag.counts.dialogs, 1);
+  assert.equal(diag.estruturaModais.length, 1);
+  assert.equal(diag.estruturaModais[0].dataTestId, 'modal-agendamento');
+  assert.ok(diag.estruturaCampos.some(c => c.dataTestId === 'input-telefone' && c.inDialog === true && c.labelTexto === 'Telefone'));
+  assert.ok(diag.estruturaAgenda.testIdsAgenda.includes('agenda-listagem'));
+  assert.ok(diag.estruturaAgenda.headersTabela.includes('Horário'));
+  assert.equal(diag.estruturaAgenda.amostraEstruturaItem.dataTestId, 'agenda-item-1234');
+  assert.ok(diag.estruturaBotoes.some(b => b.textoCurto === 'Agendar' && b.inDialog === true));
+
+  const json = JSON.stringify(diag);
+  assert.equal(json.includes(PII_NOME), false);
+  assert.equal(json.includes(PII_TEL), false);
+  assert.equal(json.includes(PII_CNS), false);
+  assert.equal(json.includes(PII_CPF), false);
+  assert.equal(json.includes(PII_OBS), false);
+  assert.equal(json.includes('733631'), false);
+  assert.equal(json.includes('29122026'), false);
+});
+
+test('Extensão PEC → Fila & WhatsApp v0.1.0: tela /login retorna listas vazias e nunca expõe senha', () => {
+  const win = criarContextoPec('/login', body => {
+    body.appendChild(criarElMock('input', { id: 'usuario', name: 'usuario', type: 'text', value: 'operador.teste' }));
+    body.appendChild(criarElMock('input', { id: 'senha', name: 'senha', type: 'password', value: 'Segredo@123' }));
+    body.appendChild(criarElMock('button', { textContent: 'Entrar' }));
+  });
+  const diag = win.__pecWaColetarDiagnostico();
+  assert.equal(diag.ok, true);
+  assert.equal(diag.telaDetectada, 'login');
+  assert.equal(diag.estruturaCampos.length, 0);
+  assert.equal(diag.estruturaBotoes.length, 0);
+  assert.equal(diag.estruturaModais.length, 0);
+  assert.equal(diag.estruturaAgenda, null);
+  const json = JSON.stringify(diag);
+  assert.equal(json.includes('operador.teste'), false);
+  assert.equal(json.includes('Segredo@123'), false);
+});

@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PEC → Fila &amp; WhatsApp — v0.1.0</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 390px;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px;
+      background: linear-gradient(135deg, #065f46, #0f766e);
+      color: #ffffff;
+    }
+    .header h1 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+    }
+    .header p {
+      margin: 2px 0 0;
+      font-size: 11px;
+      opacity: 0.9;
+    }
+    .badge-ver {
+      font-size: 10.5px;
+      font-weight: 700;
+      background: rgba(255, 255, 255, 0.2);
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      border-radius: 999px;
+      padding: 2px 8px;
+      white-space: nowrap;
+    }
+    .body {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .privacy-pill {
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      color: #065f46;
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+    .steps {
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: #334155;
+    }
+    .steps ol {
+      margin: 4px 0 0;
+      padding-left: 18px;
+    }
+    .actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    button {
+      border: none;
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    #btn-coletar {
+      background: #0f766e;
+      color: #ffffff;
+    }
+    #btn-coletar:hover { background: #0d625c; }
+    #btn-copiar {
+      background: #0f172a;
+      color: #ffffff;
+    }
+    #btn-copiar:hover { background: #1e293b; }
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    #status-msg {
+      min-height: 18px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #334155;
+    }
+    #status-msg.ok { color: #065f46; }
+    #status-msg.err { color: #b91c1c; }
+    #json-preview {
+      margin: 0;
+      max-height: 220px;
+      overflow: auto;
+      background: #0f172a;
+      color: #e2e8f0;
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 10.5px;
+      line-height: 1.38;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>PEC → Fila &amp; WhatsApp</h1>
+      <p>USF Chico Mendes · Coletor Estrutural</p>
+    </div>
+    <span class="badge-ver">v0.1.0</span>
+  </div>
+  <div class="body">
+    <div class="privacy-pill">🔒 Somente leitura · Zero dados de pacientes no JSON</div>
+    <div class="steps">
+      <strong>Como coletar a tela do e-SUS PEC:</strong>
+      <ol>
+        <li>Abra a tela <code>/agenda/...</code> no PEC (pode coletar uma vez na lista e outra com o <strong>card/modal de agendamento aberto</strong>).</li>
+        <li>Clique em <strong>🔍 Coletar estrutura</strong> e depois em <strong>📋 Copiar JSON</strong>.</li>
+      </ol>
+    </div>
+    <div class="actions">
+      <button id="btn-coletar" type="button">🔍 Coletar estrutura</button>
+      <button id="btn-copiar" type="button" disabled>📋 Copiar JSON</button>
+    </div>
+    <div id="status-msg" aria-live="polite">Aguardando coleta...</div>
+    <pre id="json-preview" hidden></pre>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
