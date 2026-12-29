@@ -1,11 +1,11 @@
-// Content script do RegulaAí · SISREG III (v1.7.6)
+// Content script do RegulaAí · SISREG III (v1.7.7)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores no diagnóstico.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.7.6';
+  const MANO_EXT_VERSION = '1.7.7';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -556,6 +556,22 @@
       if (/^\d{15}$/.test(dig)) return dig;
     }
     return '';
+  }
+
+  function formatarCnsBlocos(cnsRaw) {
+    const dig = String(cnsRaw || '').replace(/\D/g, '');
+    if (/^\d{15}$/.test(dig)) {
+      return `${dig.slice(0, 3)} ${dig.slice(3, 7)} ${dig.slice(7, 11)} ${dig.slice(11, 15)}`;
+    }
+    return String(cnsRaw || '').trim();
+  }
+
+  function formatarCpfBlocos(cpfRaw) {
+    const dig = String(cpfRaw || '').replace(/\D/g, '');
+    if (/^\d{11}$/.test(dig)) {
+      return `${dig.slice(0, 3)}.${dig.slice(3, 6)}.${dig.slice(6, 9)}-${dig.slice(9, 11)}`;
+    }
+    return String(cpfRaw || '').trim();
   }
 
   function definirCheckbox(el, marcado, avisos, nomeCampo) {
@@ -2517,6 +2533,163 @@
     });
   }
 
+  function lerTurboSessionDireto() {
+    try {
+      const store = typeof chrome !== 'undefined' && chrome.storage ? chrome.storage.session : null;
+      if (!store || typeof store.get !== 'function') return Promise.resolve(null);
+      return Promise.resolve(store.get('regulaai_turbo_ativo')).then(res => {
+        const atual = res ? res.regulaai_turbo_ativo : null;
+        if (!atual || !atual.ativo) return null;
+        if (atual.expira_em && Date.now() > Number(atual.expira_em)) return null;
+        return atual;
+      }).catch(() => null);
+    } catch (_) {
+      return Promise.resolve(null);
+    }
+  }
+
+  function lerTurboRamSisreg() {
+    return new Promise(resolve => {
+      try {
+        if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {
+          chrome.runtime.sendMessage({ type: 'REGULAAI_BG_TURBO_GET' }, resp => {
+            if (!chrome.runtime.lastError && resp && resp.ok) {
+              resolve(resp.turbo || null);
+              return;
+            }
+            lerTurboSessionDireto().then(resolve);
+          });
+          return;
+        }
+      } catch (_) {}
+      lerTurboSessionDireto().then(resolve);
+    });
+  }
+
+  function salvarTurboSessionDireto(turbo) {
+    try {
+      const store = typeof chrome !== 'undefined' && chrome.storage ? chrome.storage.session : null;
+      if (!store || typeof store.set !== 'function') return Promise.resolve(null);
+      return Promise.resolve(store.set({ regulaai_turbo_ativo: turbo })).then(() => turbo).catch(() => null);
+    } catch (_) {
+      return Promise.resolve(null);
+    }
+  }
+
+  function salvarTurboRamSisreg(turbo) {
+    return new Promise(resolve => {
+      try {
+        if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {
+          chrome.runtime.sendMessage({ type: 'REGULAAI_BG_TURBO_SET', turbo }, resp => {
+            if (!chrome.runtime.lastError && resp && resp.ok) {
+              resolve(resp.turbo || turbo);
+              return;
+            }
+            salvarTurboSessionDireto(turbo).then(resolve);
+          });
+          return;
+        }
+      } catch (_) {}
+      salvarTurboSessionDireto(turbo).then(resolve);
+    });
+  }
+
+  function pararTurboSessionDireto() {
+    try {
+      const store = typeof chrome !== 'undefined' && chrome.storage ? chrome.storage.session : null;
+      if (!store || typeof store.remove !== 'function') return Promise.resolve(true);
+      return Promise.resolve(store.remove('regulaai_turbo_ativo')).then(() => true).catch(() => false);
+    } catch (_) {
+      return Promise.resolve(false);
+    }
+  }
+
+  function pararTurboRamSisreg(motivo) {
+    return new Promise(resolve => {
+      try {
+        if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {
+          chrome.runtime.sendMessage({ type: 'REGULAAI_BG_TURBO_STOP', motivo: String(motivo || '') }, () => {
+            if (!chrome.runtime.lastError) {
+              resolve(true);
+              return;
+            }
+            pararTurboSessionDireto().then(resolve);
+          });
+          return;
+        }
+      } catch (_) {}
+      pararTurboSessionDireto().then(resolve);
+    });
+  }
+
+  function lerUiPrefsSessionDireto() {
+    try {
+      const store = typeof chrome !== 'undefined' && chrome.storage ? chrome.storage.session : null;
+      if (!store || typeof store.get !== 'function') return Promise.resolve({ opacidade: 86, compacto: false });
+      return Promise.resolve(store.get('regulaai_ui_prefs')).then(res => {
+        const raw = res ? res.regulaai_ui_prefs : null;
+        if (!raw || typeof raw !== 'object') return { opacidade: 86, compacto: false };
+        const op = Number(raw.opacidade);
+        return {
+          opacidade: Number.isFinite(op) ? Math.max(35, Math.min(100, Math.round(op))) : 86,
+          compacto: Boolean(raw.compacto)
+        };
+      }).catch(() => ({ opacidade: 86, compacto: false }));
+    } catch (_) {
+      return Promise.resolve({ opacidade: 86, compacto: false });
+    }
+  }
+
+  function lerUiPrefsRamSisreg() {
+    return new Promise(resolve => {
+      try {
+        if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {
+          chrome.runtime.sendMessage({ type: 'REGULAAI_BG_UI_PREFS_GET' }, resp => {
+            if (!chrome.runtime.lastError && resp && resp.ok && resp.prefs) {
+              resolve(resp.prefs);
+              return;
+            }
+            lerUiPrefsSessionDireto().then(resolve);
+          });
+          return;
+        }
+      } catch (_) {}
+      lerUiPrefsSessionDireto().then(resolve);
+    });
+  }
+
+  function salvarUiPrefsSessionDireto(prefs) {
+    try {
+      const store = typeof chrome !== 'undefined' && chrome.storage ? chrome.storage.session : null;
+      if (!store || typeof store.set !== 'function') return Promise.resolve(prefs);
+      return Promise.resolve(store.set({ regulaai_ui_prefs: prefs })).then(() => prefs).catch(() => prefs);
+    } catch (_) {
+      return Promise.resolve(prefs);
+    }
+  }
+
+  function salvarUiPrefsRamSisreg(prefs) {
+    const seguro = {
+      opacidade: Math.max(35, Math.min(100, Math.round(Number(prefs && prefs.opacidade) || 86))),
+      compacto: Boolean(prefs && prefs.compacto)
+    };
+    return new Promise(resolve => {
+      try {
+        if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {
+          chrome.runtime.sendMessage({ type: 'REGULAAI_BG_UI_PREFS_SET', prefs: seguro }, resp => {
+            if (!chrome.runtime.lastError && resp && resp.ok && resp.prefs) {
+              resolve(resp.prefs);
+              return;
+            }
+            salvarUiPrefsSessionDireto(seguro).then(resolve);
+          });
+          return;
+        }
+      } catch (_) {}
+      salvarUiPrefsSessionDireto(seguro).then(resolve);
+    });
+  }
+
   const REGEX_AMB_NEGADO = /\b(neg|negad\w*|indeferid\w*|recusad\w*|rejeitad\w*)\b/;
   const REGEX_AMB_DEVOLVIDA_SIGLA = /\b(dev|devolvid\w*|devoluc\w*)\b/;
   const REGEX_AMB_DEVOLVIDO = /\b(can|neg|dev|devolvid\w*|devoluc\w*|negad\w*|cancelad\w*|indeferid\w*|recusad\w*|rejeitad\w*|estornad\w*)\b/;
@@ -2911,7 +3084,11 @@
     trash: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
     arrowLeft: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>',
     arrowRight: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>',
-    lock: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>'
+    lock: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
+    bolt: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+    stop: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>',
+    drop: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>',
+    check: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>'
   };
 
   const MANO_FLOAT_CSS = `
@@ -2927,14 +3104,14 @@
       bottom: 16px;
       top: auto;
       left: auto;
-      width: 320px;
+      width: 334px;
       height: auto !important;
       max-height: calc(100vh - 20px) !important;
       z-index: 2147483000 !important;
-      background: #ffffff !important;
-      background-color: #ffffff !important;
-      opacity: 1 !important;
-      border: 1px solid #cbd5e1 !important;
+      background: rgba(255, 255, 255, var(--mf-bg-alpha, 0.86)) !important;
+      backdrop-filter: blur(10px) !important;
+      -webkit-backdrop-filter: blur(10px) !important;
+      border: 1px solid rgba(148, 163, 184, 0.65) !important;
       border-radius: 14px !important;
       box-shadow: 0 20px 44px -10px rgba(15, 23, 42, 0.34), 0 0 0 1px rgba(15, 76, 129, 0.14) !important;
       color: #0f172a !important;
@@ -2943,52 +3120,85 @@
       overflow-y: auto !important;
       margin: 0 !important;
       padding: 0 !important;
+      transition: background-color 180ms ease !important;
+    }
+    #mano-float-widget:hover {
+      background: rgba(255, 255, 255, 0.98) !important;
     }
     #mano-float-widget[hidden], #mano-float-reabrir[hidden], #mano-float-body[hidden],
+    #mano-float-compact-bar[hidden], #mano-float-hdr-mini-steps[hidden],
     #mano-float-bairro-status[hidden], #mano-float-exames[hidden],
     #mano-float-btn-preencher[hidden], #mano-float-btn-limpar[hidden],
     #mano-float-btn-voltar[hidden], #mano-float-btn-avancar[hidden],
-    #mano-float-btn-amb-etapa2[hidden],
+    #mano-float-btn-amb-etapa2[hidden], #mano-float-btn-turbo[hidden],
+    #mano-float-cmp-voltar[hidden], #mano-float-cmp-avancar[hidden], #mano-float-cmp-turbo[hidden],
     #mano-float-nav-row[hidden], #mano-float-amb-resumo[hidden],
     #mano-float-trava-final[hidden], #mano-float-feedback[hidden],
-    .mf-stepper-dots[hidden] {
+    #mano-float-resumo-doc[hidden], .mf-stepper-dots[hidden] {
       display: none !important;
     }
     #mano-float-hdr {
-      background: linear-gradient(135deg, #0b3d6b 0%, #0f4c81 60%, #1d4ed8 100%) !important;
+      background: linear-gradient(135deg, #0a2540 0%, #0f4c81 65%, #1d4ed8 100%) !important;
       color: #ffffff !important;
       padding: 9px 11px !important;
       display: flex !important;
       align-items: center !important;
       justify-content: space-between !important;
-      gap: 8px !important;
+      gap: 6px !important;
       cursor: move !important;
       user-select: none !important;
     }
     .mf-hdr-brand {
       display: inline-flex !important;
       align-items: center !important;
-      gap: 7px !important;
-      font-size: 12.5px !important;
-      font-weight: 700 !important;
+      gap: 6px !important;
+      font-size: 13px !important;
+      font-weight: 800 !important;
+      color: #ffffff !important;
+      min-width: 0 !important;
+    }
+    .mf-hdr-brand-name {
+      white-space: nowrap !important;
       color: #ffffff !important;
     }
     .mf-hdr-badge {
       font-size: 10px !important;
       font-weight: 700 !important;
-      background: rgba(255, 255, 255, 0.18) !important;
+      background: rgba(255, 255, 255, 0.2) !important;
       padding: 1px 6px !important;
       border-radius: 999px !important;
-      color: #e0f2fe !important;
+      color: #fde68a !important;
+      flex-shrink: 0 !important;
     }
+    #mano-float-hdr-mini-steps {
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 3px !important;
+      margin-left: 4px !important;
+    }
+    .mf-mini-step {
+      width: 17px !important;
+      height: 17px !important;
+      border-radius: 999px !important;
+      background: rgba(255, 255, 255, 0.2) !important;
+      color: #dbeafe !important;
+      font-size: 9.5px !important;
+      font-weight: 800 !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+    }
+    .mf-mini-step.done { background: #10b981 !important; color: #ffffff !important; }
+    .mf-mini-step.active { background: #facc15 !important; color: #0a2540 !important; }
     .mf-hdr-btns {
       display: flex !important;
       align-items: center !important;
-      gap: 5px !important;
+      gap: 4px !important;
+      flex-shrink: 0 !important;
     }
     .mf-icon-btn {
-      width: 26px !important;
-      height: 26px !important;
+      width: 25px !important;
+      height: 25px !important;
       padding: 0 !important;
       margin: 0 !important;
       display: inline-flex !important;
@@ -2996,66 +3206,144 @@
       justify-content: center !important;
       background: rgba(255, 255, 255, 0.16) !important;
       color: #ffffff !important;
-      border: 1px solid rgba(255, 255, 255, 0.18) !important;
+      border: 1px solid rgba(255, 255, 255, 0.2) !important;
       border-radius: 7px !important;
       cursor: pointer !important;
       transition: background-color 150ms ease, transform 120ms ease !important;
     }
-    .mf-icon-btn:hover { background: rgba(255, 255, 255, 0.28) !important; }
+    .mf-icon-btn:hover { background: rgba(255, 255, 255, 0.3) !important; }
     .mf-icon-btn-close:hover { background: #dc2626 !important; border-color: #ef4444 !important; }
-    .mf-icon-btn:focus-visible, .mf-btn:focus-visible, #mano-float-reabrir:focus-visible, #mano-float-exames:focus-visible {
+    .mf-icon-btn:focus-visible, .mf-btn:focus-visible, #mano-float-reabrir:focus-visible, #mano-float-exames:focus-visible, #mano-float-opacity-slider:focus-visible {
       outline: 2px solid #2563eb !important;
       outline-offset: 2px !important;
     }
     #mano-float-body {
-      padding: 10px 11px !important;
+      padding: 9px 11px 10px !important;
       display: flex !important;
       flex-direction: column !important;
       gap: 8px !important;
-      background: #ffffff !important;
+      background: transparent !important;
+    }
+    #mano-float-opacity-bar {
+      display: flex !important;
+      align-items: center !important;
+      gap: 6px !important;
+      padding: 3px 6px !important;
+      border-radius: 8px !important;
+      background: rgba(241, 245, 249, 0.85) !important;
+      border: 1px solid rgba(203, 213, 225, 0.8) !important;
+      color: #334155 !important;
+      font-size: 10.5px !important;
+      font-weight: 700 !important;
+    }
+    #mano-float-opacity-bar svg { color: #0f4c81 !important; flex-shrink: 0 !important; }
+    #mano-float-opacity-slider {
+      flex: 1 !important;
+      height: 5px !important;
+      cursor: pointer !important;
+      accent-color: #1d4ed8 !important;
+      margin: 0 !important;
+    }
+    #mano-float-opacity-val {
+      min-width: 30px !important;
+      text-align: right !important;
+      color: #0f4c81 !important;
+      font-variant-numeric: tabular-nums !important;
     }
     #mano-float-stepper {
-      background: #f0f7ff !important;
+      background: rgba(248, 250, 252, 0.9) !important;
       border: 1px solid #bfdbfe !important;
-      border-radius: 9px !important;
-      padding: 6px 8px !important;
+      border-radius: 10px !important;
+      padding: 7px 8px !important;
       display: flex !important;
       flex-direction: column !important;
-      gap: 5px !important;
+      gap: 6px !important;
     }
     .mf-stepper-dots {
-      display: grid !important;
-      grid-template-columns: repeat(5, 1fr) !important;
-      gap: 4px !important;
+      display: flex !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      gap: 0 !important;
+      padding: 0 4px !important;
     }
     .mf-step-bar {
-      height: 4px !important;
+      width: 24px !important;
+      height: 24px !important;
       border-radius: 999px !important;
-      background: #cbd5e1 !important;
-      transition: background-color 160ms ease !important;
+      background: #e2e8f0 !important;
+      color: #64748b !important;
+      font-size: 11px !important;
+      font-weight: 800 !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      flex-shrink: 0 !important;
+      transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease !important;
     }
-    .mf-step-bar.done { background: #10b981 !important; }
-    .mf-step-bar.active { background: #0f4c81 !important; }
+    .mf-step-bar.done { background: #10b981 !important; color: #ffffff !important; }
+    .mf-step-bar.active {
+      background: #1d4ed8 !important;
+      color: #ffffff !important;
+      box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.22) !important;
+    }
+    .mf-step-line {
+      flex: 1 !important;
+      height: 2.5px !important;
+      background: #cbd5e1 !important;
+      margin: 0 3px !important;
+      border-radius: 2px !important;
+    }
+    .mf-step-line.done { background: #10b981 !important; }
     #mano-float-stepper-label {
       font-size: 11px !important;
-      font-weight: 700 !important;
-      color: #1e3a8a !important;
+      font-weight: 800 !important;
+      color: #ffffff !important;
+      background: linear-gradient(135deg, #0f4c81 0%, #1d4ed8 100%) !important;
+      border-radius: 999px !important;
+      padding: 4px 10px !important;
       text-align: center !important;
     }
     #mano-float-resumo {
       display: flex !important;
-      align-items: flex-start !important;
-      gap: 7px !important;
-      font-size: 11.5px !important;
-      font-weight: 600 !important;
-      color: #1e293b !important;
-      background: #f8fafc !important;
-      border: 1px solid #e2e8f0 !important;
-      border-radius: 9px !important;
-      padding: 7px 9px !important;
+      align-items: center !important;
+      gap: 8px !important;
+      background: rgba(255, 255, 255, 0.94) !important;
+      border: 1px solid #cbd5e1 !important;
+      border-radius: 10px !important;
+      padding: 8px 10px !important;
       word-break: break-word !important;
     }
-    .mf-resumo-ico { color: #0f4c81 !important; flex-shrink: 0 !important; margin-top: 1px !important; display: inline-flex !important; }
+    .mf-resumo-ico {
+      width: 28px !important;
+      height: 28px !important;
+      border-radius: 999px !important;
+      background: #eff6ff !important;
+      color: #1d4ed8 !important;
+      flex-shrink: 0 !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+    }
+    .mf-resumo-stack {
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 2px !important;
+      min-width: 0 !important;
+      flex: 1 !important;
+    }
+    #mano-float-resumo-text {
+      font-size: 12.5px !important;
+      font-weight: 800 !important;
+      color: #0f172a !important;
+      line-height: 1.25 !important;
+    }
+    #mano-float-resumo-doc {
+      font-size: 11px !important;
+      font-weight: 700 !important;
+      color: #475569 !important;
+      font-variant-numeric: tabular-nums !important;
+      letter-spacing: 0.3px !important;
+    }
     #mano-float-bairro-status {
       font-size: 11.5px !important;
       font-weight: 700 !important;
@@ -3075,60 +3363,105 @@
       resize: vertical !important;
     }
     #mano-float-actions {
-      display: flex !important;
-      gap: 6px !important;
-      align-items: center !important;
-    }
-    #mano-float-nav-row {
       display: grid !important;
-      grid-template-columns: 1fr 1.3fr !important;
+      grid-template-columns: 1.55fr 1fr !important;
       gap: 6px !important;
       align-items: stretch !important;
     }
+    #mano-float-nav-row {
+      display: grid !important;
+      grid-template-columns: 1fr 1.85fr !important;
+      gap: 6px !important;
+      align-items: stretch !important;
+    }
+    #mano-float-compact-bar {
+      padding: 7px 9px !important;
+      display: flex !important;
+      align-items: center !important;
+      gap: 6px !important;
+      background: transparent !important;
+    }
     .mf-btn {
-      height: 36px !important;
+      height: 38px !important;
       display: inline-flex !important;
       align-items: center !important;
       justify-content: center !important;
-      gap: 6px !important;
-      border-radius: 8px !important;
+      gap: 5px !important;
+      border-radius: 9px !important;
       padding: 0 10px !important;
       margin: 0 !important;
       font-size: 12px !important;
-      font-weight: 700 !important;
+      font-weight: 800 !important;
       cursor: pointer !important;
       border: 1px solid transparent !important;
       text-decoration: none !important;
       transition: background-color 150ms ease, filter 150ms ease, transform 100ms ease !important;
     }
+    .mf-btn-sm {
+      height: 31px !important;
+      font-size: 11.5px !important;
+      padding: 0 8px !important;
+      border-radius: 8px !important;
+    }
     .mf-btn:hover:not(:disabled) { filter: brightness(0.95) !important; }
     .mf-btn:active:not(:disabled) { transform: scale(0.98) !important; }
     .mf-btn:disabled { opacity: 0.48 !important; cursor: not-allowed !important; }
     .mf-btn-fill {
-      flex: 1 !important;
       background: #0f766e !important;
       color: #ffffff !important;
       border-color: #0d9488 !important;
     }
     .mf-btn-clear {
-      width: 36px !important;
-      flex: 0 0 36px !important;
-      padding: 0 !important;
-      background: #fef2f2 !important;
-      color: #b91c1c !important;
-      border-color: #fecaca !important;
+      background: #dc2626 !important;
+      color: #ffffff !important;
+      border-color: #b91c1c !important;
     }
     .mf-btn-back {
       background: #ffffff !important;
-      color: #334155 !important;
+      color: #1e293b !important;
       border-color: #cbd5e1 !important;
     }
     .mf-btn-back:hover:not(:disabled) { background: #f1f5f9 !important; filter: none !important; }
     .mf-btn-next {
-      background: linear-gradient(135deg, #0b3d6b 0%, #1d4ed8 100%) !important;
+      background: linear-gradient(135deg, #0f4c81 0%, #2563eb 100%) !important;
       color: #ffffff !important;
       border-color: #1e40af !important;
       grid-column: auto !important;
+    }
+    .mf-btn-turbo {
+      width: 100% !important;
+      height: 38px !important;
+      background: linear-gradient(135deg, #facc15 0%, #f59e0b 100%) !important;
+      color: #0f172a !important;
+      border: 1.5px solid #d97706 !important;
+      box-shadow: 0 4px 12px rgba(245, 158, 11, 0.34) !important;
+      font-size: 12.5px !important;
+      font-weight: 900 !important;
+    }
+    .mf-btn-turbo.is-running {
+      background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%) !important;
+      color: #ffffff !important;
+      border-color: #991b1b !important;
+      box-shadow: 0 4px 12px rgba(220, 38, 38, 0.34) !important;
+    }
+    .mf-btn-cmp-back {
+      width: 34px !important;
+      flex: 0 0 34px !important;
+      height: 32px !important;
+      padding: 0 !important;
+    }
+    .mf-btn-cmp-next {
+      flex: 1 !important;
+      height: 32px !important;
+      font-size: 11.5px !important;
+      padding: 0 8px !important;
+    }
+    .mf-btn-cmp-turbo {
+      width: auto !important;
+      flex: 0 0 auto !important;
+      height: 32px !important;
+      font-size: 11.5px !important;
+      padding: 0 9px !important;
     }
     .mf-btn-next.mf-span-2 {
       grid-column: 1 / -1 !important;
@@ -3369,9 +3702,14 @@
         fechado: false,
         posLeft: null,
         posTop: null,
+        opacidade: 86,
         payload: null,
         ambPayload: null,
         ambFiltroCat: 'todos',
+        turbo: null,
+        turboTimerId: null,
+        ultimoMotivoTurbo: '',
+        ultimoMotivoTurboSucesso: false,
         ultimoAmbAutoKey: '',
         ultimoAutoPesquisaToken: '',
         ultimoExamesAutoKey: '',
@@ -3379,6 +3717,259 @@
       };
     }
     return window.__manoFloatUiState;
+  }
+
+  function obterPayloadKeyTurbo(p) {
+    if (!p || typeof p !== 'object') return '';
+    return `${p.patient_id || 0}|${p.enviado_em || 0}`;
+  }
+
+  function selectObrigatorioSemEscolha(selName) {
+    if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return false;
+    const sel = document.querySelector(`select[name="${selName}"]`);
+    if (!sel || sel.disabled || ehElementoDoMano(sel)) return false;
+    if (sel.style && sel.style.display === 'none') return false;
+    const opts = Array.from(sel.options || []).filter(o => {
+      const v = String((o && o.value) || '').trim();
+      const t = normTexto((o && o.textContent) || (o && o.text) || '');
+      return v !== '' && !/^(selecione|escolha|--)/.test(t);
+    });
+    const valAtual = String(sel.value || '').trim();
+    return opts.length >= 2 && valAtual === '';
+  }
+
+  function avaliarProntidaoTurboEtapa(telaAtual, payload, resFill, statusBairro) {
+    if (telaAtual === 'marcar_final' || telaAtual === 'marcar_resumo') {
+      return {
+        podeAvancar: false,
+        concluir: true,
+        motivo: '✅ Turbo concluído na Etapa 5/5 — confira os dados e clique manualmente em Enviar no SISREG.'
+      };
+    }
+    if (telaAtual === 'login') {
+      return {
+        podeAvancar: false,
+        concluir: false,
+        motivo: 'Turbo parado: faça login manualmente no SISREG.'
+      };
+    }
+    if (telaAtual === 'cadweb_busca') {
+      const ok = Boolean(payload && resFill && resFill.ok && Array.isArray(resFill.preenchidos) && resFill.preenchidos.length > 0);
+      if (!ok) {
+        return {
+          podeAvancar: false,
+          concluir: false,
+          motivo: 'Turbo parado na Etapa 1/5: faltam dados (CNS, CPF ou Nome) para pesquisar.'
+        };
+      }
+      return { podeAvancar: true };
+    }
+    if (telaAtual === 'cadweb_confirmacao') {
+      if (statusBairro === 'permitido') {
+        return { podeAvancar: true };
+      }
+      return {
+        podeAvancar: false,
+        concluir: false,
+        motivo: 'Turbo parado na Etapa 2/5: confira o bairro (somente Areias, Estância ou Caçote).'
+      };
+    }
+    if (telaAtual === 'marcar_passo1') {
+      const preench = Array.isArray(resFill && resFill.preenchidos) ? resFill.preenchidos : [];
+      const avisos = Array.isArray(resFill && resFill.avisos) ? resFill.avisos : [];
+      if (!preench.includes('pa')) {
+        return {
+          podeAvancar: false,
+          concluir: false,
+          motivo: 'Turbo parado na Etapa 3/5: selecione o procedimento (PA) manualmente.'
+        };
+      }
+      if (!preench.includes('cpfprofsol') && !preench.includes('nomeprofsol')) {
+        return {
+          podeAvancar: false,
+          concluir: false,
+          motivo: 'Turbo parado na Etapa 3/5: selecione ou digite o profissional solicitante.'
+        };
+      }
+      if (avisos.length > 0) {
+        return {
+          podeAvancar: false,
+          concluir: false,
+          motivo: `Turbo parado na Etapa 3/5: ${avisos[0]}`
+        };
+      }
+      if (selectObrigatorioSemEscolha('upsexec') || selectObrigatorioSemEscolha('centralexec')) {
+        return {
+          podeAvancar: false,
+          concluir: false,
+          motivo: 'Turbo parado na Etapa 3/5: escolha a unidade/central executante manualmente.'
+        };
+      }
+      return { podeAvancar: true };
+    }
+    if (telaAtual === 'marcar_procedimentos') {
+      const preench = Array.isArray(resFill && resFill.preenchidos) ? resFill.preenchidos : [];
+      const avisos = Array.isArray(resFill && resFill.avisos) ? resFill.avisos : [];
+      if (preench.length === 0) {
+        return {
+          podeAvancar: false,
+          concluir: false,
+          motivo: 'Turbo parado na Etapa 4/5: nenhum procedimento marcado automaticamente.'
+        };
+      }
+      if (avisos.length > 0) {
+        return {
+          podeAvancar: false,
+          concluir: false,
+          motivo: `Turbo parado na Etapa 4/5: confira os procedimentos (${avisos[0]}).`
+        };
+      }
+      return { podeAvancar: true };
+    }
+    return {
+      podeAvancar: false,
+      concluir: false,
+      motivo: 'Turbo parado: tela fora do fluxo assistido de 5 etapas.'
+    };
+  }
+
+  function pararTurboSisreg(motivo, opcoes) {
+    const st = obterEstadoPainelFlutuante();
+    if (st.turboTimerId !== null && typeof clearTimeout === 'function') {
+      clearTimeout(st.turboTimerId);
+    }
+    st.turboTimerId = null;
+    st.turbo = null;
+    st.ultimoMotivoTurbo = String(motivo || 'Turbo interrompido pelo operador.');
+    st.ultimoMotivoTurboSucesso = Boolean(opcoes && opcoes.sucesso);
+    void pararTurboRamSisreg(st.ultimoMotivoTurbo);
+    try {
+      const fb = typeof document.getElementById === 'function' ? document.getElementById('mano-float-feedback') : null;
+      if (fb) {
+        fb.hidden = false;
+        if (fb.style) fb.style.color = st.ultimoMotivoTurboSucesso ? '#065f46' : '#b45309';
+        fb.textContent = st.ultimoMotivoTurbo;
+      }
+      if (TELAS_PAINEL_FLUTUANTE.has(detectarTelaSisreg())) {
+        montarOuAtualizarPainelFlutuanteSisreg(st.payload, st.ambPayload);
+      }
+    } catch {}
+    return { ok: true, ativo: false, motivo: st.ultimoMotivoTurbo };
+  }
+
+  function executarPassoTurboAtual(opcoes) {
+    const st = obterEstadoPainelFlutuante();
+    const turbo = st.turbo;
+    const telaAtual = detectarTelaSisreg();
+    if (!turbo || !turbo.ativo) {
+      return { ok: false, ativo: false, motivo: 'Turbo inativo.' };
+    }
+    if (turbo.expira_em && Date.now() > Number(turbo.expira_em)) {
+      return pararTurboSisreg('Turbo parado: tempo limite de 2 minutos atingido.');
+    }
+    const chaveAtual = obterPayloadKeyTurbo(st.payload);
+    if (turbo.payload_key && chaveAtual && turbo.payload_key !== chaveAtual) {
+      return pararTurboSisreg('Turbo parado: o paciente em memória foi alterado.');
+    }
+    if (telaAtual === 'marcar_final' || telaAtual === 'marcar_resumo') {
+      if (telaAtual === 'marcar_final' && st.payload) {
+        preencherTelaSisreg(st.payload);
+      }
+      return pararTurboSisreg(
+        '✅ Turbo concluído na Etapa 5/5 — confira data, unidade e clique manualmente em Enviar no SISREG.',
+        { sucesso: true }
+      );
+    }
+    if (Array.isArray(turbo.etapas_avancadas) && turbo.etapas_avancadas.includes(telaAtual)) {
+      return pararTurboSisreg('Turbo pausado: o SISREG manteve a mesma tela (verifique se há aviso ou erro).');
+    }
+
+    let resFill = null;
+    let statusBairro = null;
+    if (telaAtual === 'cadweb_confirmacao') {
+      const vb = aplicarSinalizacaoBairroCadweb();
+      statusBairro = vb ? vb.status : null;
+    } else if (telaAtual === 'cadweb_busca' || telaAtual === 'marcar_passo1' || telaAtual === 'marcar_procedimentos') {
+      resFill = st.payload ? preencherTelaSisreg(st.payload) : { ok: false, preenchidos: [], avisos: ['Sem paciente na memória.'] };
+    }
+
+    const avaliacao = avaliarProntidaoTurboEtapa(telaAtual, st.payload, resFill, statusBairro);
+    if (!avaliacao.podeAvancar) {
+      return pararTurboSisreg(avaliacao.motivo, { sucesso: Boolean(avaliacao.concluir) });
+    }
+
+    const novasEtapas = [...(Array.isArray(turbo.etapas_avancadas) ? turbo.etapas_avancadas : []), telaAtual];
+    const novoTurbo = {
+      ...turbo,
+      ativo: true,
+      etapa_atual: telaAtual,
+      etapas_avancadas: novasEtapas
+    };
+    st.turbo = novoTurbo;
+    void salvarTurboRamSisreg(novoTurbo);
+
+    const dispararAvanco = () => {
+      st.turboTimerId = null;
+      if (!st.turbo || !st.turbo.ativo) return;
+      const resAv = avancarFaseIntermediariaSisreg();
+      if (!resAv || !resAv.ok) {
+        pararTurboSisreg((resAv && resAv.motivo) || 'Turbo parado: não foi possível avançar nesta tela.');
+      }
+    };
+
+    try {
+      const fb = typeof document.getElementById === 'function' ? document.getElementById('mano-float-feedback') : null;
+      if (fb) {
+        fb.hidden = false;
+        if (fb.style) fb.style.color = '#1d4ed8';
+        fb.textContent = `⚡ Turbo avançando (${telaAtual})... para na Etapa 5/5.`;
+      }
+    } catch {}
+
+    if (opcoes && opcoes.imediato === true) {
+      dispararAvanco();
+    } else if (typeof setTimeout === 'function') {
+      if (st.turboTimerId !== null && typeof clearTimeout === 'function') {
+        clearTimeout(st.turboTimerId);
+      }
+      st.turboTimerId = setTimeout(dispararAvanco, 450);
+    } else {
+      dispararAvanco();
+    }
+    return { ok: true, ativo: true, tela: telaAtual };
+  }
+
+  function iniciarTurboSisreg(opcoes) {
+    const st = obterEstadoPainelFlutuante();
+    const telaAtual = detectarTelaSisreg();
+    if (telaAtual === 'marcar_final' || telaAtual === 'marcar_resumo') {
+      if (telaAtual === 'marcar_final' && st.payload) preencherTelaSisreg(st.payload);
+      return pararTurboSisreg(
+        'Você já está na Etapa 5/5 — confira e clique manualmente em Enviar no SISREG.',
+        { sucesso: true }
+      );
+    }
+    if (!['cadweb_busca', 'cadweb_confirmacao', 'marcar_passo1', 'marcar_procedimentos'].includes(telaAtual)) {
+      return pararTurboSisreg('Abra uma das etapas 1 a 4 do SISREG para usar o modo Turbo.');
+    }
+    if (!st.payload && telaAtual !== 'cadweb_confirmacao') {
+      return pararTurboSisreg('Envie um paciente pela Prévia Regulação ou /admin/regulaai antes de usar o Turbo.');
+    }
+    const now = Date.now();
+    st.ultimoMotivoTurbo = '';
+    st.ultimoMotivoTurboSucesso = false;
+    st.turbo = {
+      ativo: true,
+      iniciado_em: now,
+      expira_em: now + 120000,
+      payload_key: obterPayloadKeyTurbo(st.payload),
+      etapa_atual: telaAtual,
+      etapas_avancadas: [],
+      ultimo_motivo: ''
+    };
+    void salvarTurboRamSisreg(st.turbo);
+    try { montarOuAtualizarPainelFlutuanteSisreg(st.payload, st.ambPayload); } catch {}
+    return executarPassoTurboAtual(opcoes);
   }
 
   function renderizarResumoAmbPainel(container, st) {
@@ -3517,7 +4108,8 @@
       const reabrirIco = document.createElement('span');
       definirConteudoEstaticoSvg(reabrirIco, MANO_SVG.clipboard);
       const reabrirLbl = document.createElement('span');
-      reabrirLbl.textContent = 'Abrir Mano';
+      reabrirLbl.id = 'mano-float-reabrir-lbl';
+      reabrirLbl.textContent = 'RegulaAí · 1/5 ›';
       reabrirBtn.appendChild(reabrirIco);
       reabrirBtn.appendChild(reabrirLbl);
       if (typeof reabrirBtn.addEventListener === 'function') {
@@ -3546,14 +4138,26 @@
       const hdrIco = document.createElement('span');
       definirConteudoEstaticoSvg(hdrIco, MANO_SVG.clipboard);
       const hdrName = document.createElement('span');
+      hdrName.className = 'mf-hdr-brand-name';
       hdrName.textContent = 'RegulaAí SISREG';
       const hdrBadge = document.createElement('span');
       hdrBadge.className = 'mf-hdr-badge';
       hdrBadge.textContent = `v${MANO_EXT_VERSION}`;
+      const hdrMiniSteps = document.createElement('div');
+      hdrMiniSteps.id = 'mano-float-hdr-mini-steps';
+      hdrMiniSteps.hidden = true;
+      for (let i = 1; i <= 5; i++) {
+        const ms = document.createElement('span');
+        ms.id = `mano-float-mini-step-${i}`;
+        ms.className = 'mf-mini-step';
+        ms.textContent = String(i);
+        hdrMiniSteps.appendChild(ms);
+      }
       hdrTitle.appendChild(hdrGrip);
       hdrTitle.appendChild(hdrIco);
       hdrTitle.appendChild(hdrName);
       hdrTitle.appendChild(hdrBadge);
+      hdrTitle.appendChild(hdrMiniSteps);
 
       const hdrBtns = document.createElement('div');
       hdrBtns.className = 'mf-hdr-btns';
@@ -3582,6 +4186,27 @@
       const corpo = document.createElement('div');
       corpo.id = 'mano-float-body';
 
+      const opacityBar = document.createElement('div');
+      opacityBar.id = 'mano-float-opacity-bar';
+      const opacityIco = document.createElement('span');
+      definirConteudoEstaticoSvg(opacityIco, MANO_SVG.drop);
+      const opacityLbl = document.createElement('span');
+      opacityLbl.textContent = 'Transparência';
+      const opacitySlider = document.createElement('input');
+      opacitySlider.id = 'mano-float-opacity-slider';
+      opacitySlider.type = 'range';
+      opacitySlider.min = '35';
+      opacitySlider.max = '100';
+      opacitySlider.value = String(st.opacidade || 86);
+      opacitySlider.setAttribute?.('aria-label', 'Ajustar transparência do painel');
+      const opacityVal = document.createElement('span');
+      opacityVal.id = 'mano-float-opacity-val';
+      opacityVal.textContent = `${st.opacidade || 86}%`;
+      opacityBar.appendChild(opacityIco);
+      opacityBar.appendChild(opacityLbl);
+      opacityBar.appendChild(opacitySlider);
+      opacityBar.appendChild(opacityVal);
+
       const stepperEl = document.createElement('div');
       stepperEl.id = 'mano-float-stepper';
       const stepperDots = document.createElement('div');
@@ -3590,7 +4215,14 @@
         const bar = document.createElement('span');
         bar.id = `mano-float-step-bar-${i}`;
         bar.className = 'mf-step-bar';
+        bar.textContent = String(i);
         stepperDots.appendChild(bar);
+        if (i < 5) {
+          const ln = document.createElement('span');
+          ln.id = `mano-float-step-line-${i}`;
+          ln.className = 'mf-step-line';
+          stepperDots.appendChild(ln);
+        }
       }
       const stepperLabel = document.createElement('div');
       stepperLabel.id = 'mano-float-stepper-label';
@@ -3602,10 +4234,17 @@
       const resumoIco = document.createElement('span');
       resumoIco.className = 'mf-resumo-ico';
       definirConteudoEstaticoSvg(resumoIco, MANO_SVG.user);
+      const resumoStack = document.createElement('div');
+      resumoStack.className = 'mf-resumo-stack';
       const resumoText = document.createElement('span');
       resumoText.id = 'mano-float-resumo-text';
+      const resumoDoc = document.createElement('span');
+      resumoDoc.id = 'mano-float-resumo-doc';
+      resumoDoc.hidden = true;
+      resumoStack.appendChild(resumoText);
+      resumoStack.appendChild(resumoDoc);
       resumoEl.appendChild(resumoIco);
-      resumoEl.appendChild(resumoText);
+      resumoEl.appendChild(resumoStack);
 
       const bairroStatusEl = document.createElement('div');
       bairroStatusEl.id = 'mano-float-bairro-status';
@@ -3623,7 +4262,7 @@
       const btnPreencher = document.createElement('button');
       btnPreencher.id = 'mano-float-btn-preencher';
       btnPreencher.type = 'button';
-      btnPreencher.className = 'mf-btn mf-btn-fill';
+      btnPreencher.className = 'mf-btn mf-btn-sm mf-btn-fill';
       const btnPreencherIco = document.createElement('span');
       definirConteudoEstaticoSvg(btnPreencherIco, MANO_SVG.fill);
       const btnPreencherLbl = document.createElement('span');
@@ -3634,10 +4273,15 @@
       const btnLimpar = document.createElement('button');
       btnLimpar.id = 'mano-float-btn-limpar';
       btnLimpar.type = 'button';
-      btnLimpar.className = 'mf-btn mf-btn-clear';
-      btnLimpar.title = 'Limpar paciente da memória RAM';
-      btnLimpar.setAttribute?.('aria-label', 'Limpar memória RAM');
-      definirConteudoEstaticoSvg(btnLimpar, MANO_SVG.trash);
+      btnLimpar.className = 'mf-btn mf-btn-sm mf-btn-clear';
+      btnLimpar.title = 'Descartar paciente da memória RAM';
+      btnLimpar.setAttribute?.('aria-label', 'Descartar paciente da memória RAM');
+      const btnLimparIco = document.createElement('span');
+      definirConteudoEstaticoSvg(btnLimparIco, MANO_SVG.trash);
+      const btnLimparLbl = document.createElement('span');
+      btnLimparLbl.textContent = 'Descartar';
+      btnLimpar.appendChild(btnLimparIco);
+      btnLimpar.appendChild(btnLimparLbl);
 
       acoesRow.appendChild(btnPreencher);
       acoesRow.appendChild(btnLimpar);
@@ -3711,6 +4355,50 @@
       btnAmbEtapa2Lbl.textContent = '🔎 Pesquisar AMB';
       btnAmbEtapa2.appendChild(btnAmbEtapa2Lbl);
 
+      const btnTurbo = document.createElement('button');
+      btnTurbo.id = 'mano-float-btn-turbo';
+      btnTurbo.type = 'button';
+      btnTurbo.className = 'mf-btn mf-btn-turbo';
+      btnTurbo.hidden = true;
+      const btnTurboIco = document.createElement('span');
+      btnTurboIco.id = 'mano-float-turbo-ico';
+      definirConteudoEstaticoSvg(btnTurboIco, MANO_SVG.bolt);
+      const btnTurboLbl = document.createElement('span');
+      btnTurboLbl.id = 'mano-float-turbo-lbl';
+      btnTurboLbl.textContent = 'Turbo · Ir até a Etapa 5';
+      btnTurbo.appendChild(btnTurboIco);
+      btnTurbo.appendChild(btnTurboLbl);
+
+      const compactBar = document.createElement('div');
+      compactBar.id = 'mano-float-compact-bar';
+      compactBar.hidden = true;
+      const cmpVoltar = document.createElement('button');
+      cmpVoltar.id = 'mano-float-cmp-voltar';
+      cmpVoltar.type = 'button';
+      cmpVoltar.className = 'mf-btn mf-btn-back mf-btn-cmp-back';
+      cmpVoltar.title = 'Voltar etapa';
+      definirConteudoEstaticoSvg(cmpVoltar, MANO_SVG.arrowLeft);
+      const cmpAvancar = document.createElement('button');
+      cmpAvancar.id = 'mano-float-cmp-avancar';
+      cmpAvancar.type = 'button';
+      cmpAvancar.className = 'mf-btn mf-btn-next mf-btn-cmp-next';
+      const cmpAvLbl = document.createElement('span');
+      cmpAvLbl.id = 'mano-float-cmp-avancar-lbl';
+      cmpAvLbl.textContent = 'Pesquisar →';
+      cmpAvancar.appendChild(cmpAvLbl);
+      const cmpTurbo = document.createElement('button');
+      cmpTurbo.id = 'mano-float-cmp-turbo';
+      cmpTurbo.type = 'button';
+      cmpTurbo.className = 'mf-btn mf-btn-turbo mf-btn-cmp-turbo';
+      const cmpTurboLbl = document.createElement('span');
+      cmpTurboLbl.id = 'mano-float-cmp-turbo-lbl';
+      cmpTurboLbl.textContent = '⚡ Turbo';
+      cmpTurbo.appendChild(cmpTurboLbl);
+      compactBar.appendChild(cmpVoltar);
+      compactBar.appendChild(cmpAvancar);
+      compactBar.appendChild(cmpTurbo);
+
+      corpo.appendChild(opacityBar);
       corpo.appendChild(stepperEl);
       corpo.appendChild(resumoEl);
       corpo.appendChild(bairroStatusEl);
@@ -3718,10 +4406,57 @@
       corpo.appendChild(acoesRow);
       corpo.appendChild(btnAmbEtapa2);
       corpo.appendChild(navRow);
+      corpo.appendChild(btnTurbo);
       corpo.appendChild(ambResumoEl);
       corpo.appendChild(travaFinalEl);
       corpo.appendChild(feedbackEl);
       corpo.appendChild(rodapeEl);
+
+      if (typeof opacitySlider.addEventListener === 'function') {
+        opacitySlider.addEventListener('input', () => {
+          const val = Math.max(35, Math.min(100, Math.round(Number(opacitySlider.value) || 86)));
+          st.opacidade = val;
+          opacityVal.textContent = `${val}%`;
+          if (box.style && typeof box.style.setProperty === 'function') {
+            box.style.setProperty('--mf-bg-alpha', String((val / 100).toFixed(2)));
+          }
+          void salvarUiPrefsRamSisreg({ opacidade: val, compacto: Boolean(st.minimizado) });
+        });
+      }
+
+      const acionarToggleTurbo = () => {
+        if (st.turbo && st.turbo.ativo) {
+          pararTurboSisreg('Turbo parado pelo operador.');
+        } else {
+          iniciarTurboSisreg();
+        }
+      };
+      if (typeof btnTurbo.addEventListener === 'function') {
+        btnTurbo.addEventListener('click', acionarToggleTurbo);
+      }
+      if (typeof cmpTurbo.addEventListener === 'function') {
+        cmpTurbo.addEventListener('click', acionarToggleTurbo);
+      }
+      if (typeof cmpVoltar.addEventListener === 'function') {
+        cmpVoltar.addEventListener('click', () => {
+          const resVol = voltarFaseSisreg();
+          feedbackEl.hidden = false;
+          if (resVol && resVol.ok) {
+            if (feedbackEl.style) feedbackEl.style.color = '#334155';
+            feedbackEl.textContent = `Voltando (${resVol.acao || 'Voltar'})...`;
+          }
+        });
+      }
+      if (typeof cmpAvancar.addEventListener === 'function') {
+        cmpAvancar.addEventListener('click', () => {
+          const resAv = avancarFaseIntermediariaSisreg();
+          feedbackEl.hidden = false;
+          if (resAv && resAv.ok) {
+            if (feedbackEl.style) feedbackEl.style.color = '#1d4ed8';
+            feedbackEl.textContent = `Avançando (${resAv.acao || 'Continuar'})...`;
+          }
+        });
+      }
 
       if (typeof btnAmbEtapa2.addEventListener === 'function') {
         btnAmbEtapa2.addEventListener('click', () => {
@@ -3754,12 +4489,14 @@
       }
 
       box.appendChild(hdr);
+      box.appendChild(compactBar);
       box.appendChild(corpo);
       document.body.appendChild(box);
 
       if (typeof btnMin.addEventListener === 'function') {
         btnMin.addEventListener('click', () => {
           st.minimizado = !st.minimizado;
+          void salvarUiPrefsRamSisreg({ opacidade: st.opacidade || 86, compacto: Boolean(st.minimizado) });
           montarOuAtualizarPainelFlutuanteSisreg(st.payload);
         });
       }
@@ -3851,6 +4588,7 @@
           }
           void limparPayloadRamSisreg().then(() => {
             st.payload = null;
+            if (st.turbo) pararTurboSisreg('Paciente descartado.');
             feedbackEl.hidden = false;
             if (feedbackEl.style) feedbackEl.style.color = '#475569';
             feedbackEl.textContent = 'Memória RAM limpa.';
@@ -3924,10 +4662,16 @@
     }
 
     const corpoEl = typeof document.getElementById === 'function' ? document.getElementById('mano-float-body') : null;
+    const compactBarNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-compact-bar') : null;
+    const hdrMiniStepsNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-hdr-mini-steps') : null;
+    const opacitySliderNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-opacity-slider') : null;
+    const opacityValNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-opacity-val') : null;
     const minEl = typeof document.getElementById === 'function' ? document.getElementById('mano-float-min') : null;
+    const reabrirLblNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-reabrir-lbl') : null;
     const stepperDotsNode = typeof box.querySelector === 'function' ? box.querySelector('.mf-stepper-dots') : null;
     const stepperLblNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-stepper-label') : null;
     const resumoTextNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-resumo-text') : null;
+    const resumoDocNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-resumo-doc') : null;
     const bairroNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-bairro-status') : null;
     const examesNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-exames') : null;
     const btnFillNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-btn-preencher') : null;
@@ -3937,10 +4681,25 @@
     const btnVoltarNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-btn-voltar') : null;
     const btnAvNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-btn-avancar') : null;
     const btnAvLblNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-avancar-lbl') : null;
+    const btnTurboNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-btn-turbo') : null;
+    const btnTurboIcoNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-turbo-ico') : null;
+    const btnTurboLblNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-turbo-lbl') : null;
+    const cmpVoltarNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-cmp-voltar') : null;
+    const cmpAvNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-cmp-avancar') : null;
+    const cmpAvLblNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-cmp-avancar-lbl') : null;
+    const cmpTurboNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-cmp-turbo') : null;
+    const cmpTurboLblNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-cmp-turbo-lbl') : null;
     const ambResumoNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-amb-resumo') : null;
     const travaFinalNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-trava-final') : null;
     const rodapeTxtNode = typeof document.getElementById === 'function' ? document.getElementById('mano-float-footer-txt') : null;
     const ehConsultaAmb = telaAtual === 'consulta_amb';
+
+    const opAtual = Math.max(35, Math.min(100, Math.round(Number(st.opacidade) || 86)));
+    if (box.style && typeof box.style.setProperty === 'function') {
+      box.style.setProperty('--mf-bg-alpha', String((opAtual / 100).toFixed(2)));
+    }
+    if (opacitySliderNode) opacitySliderNode.value = String(opAtual);
+    if (opacityValNode) opacityValNode.textContent = `${opAtual}%`;
 
     if (stepperDotsNode) stepperDotsNode.hidden = ehConsultaAmb;
 
@@ -3957,6 +4716,15 @@
         const bar = typeof document.getElementById === 'function' ? document.getElementById(`mano-float-step-bar-${i}`) : null;
         if (bar) {
           bar.className = `mf-step-bar${i < indiceEtapa ? ' done' : (i === indiceEtapa ? ' active' : '')}`;
+          bar.textContent = i < indiceEtapa ? '✓' : String(i);
+        }
+        const ln = typeof document.getElementById === 'function' ? document.getElementById(`mano-float-step-line-${i}`) : null;
+        if (ln) {
+          ln.className = `mf-step-line${i < indiceEtapa ? ' done' : ''}`;
+        }
+        const ms = typeof document.getElementById === 'function' ? document.getElementById(`mano-float-mini-step-${i}`) : null;
+        if (ms) {
+          ms.className = `mf-mini-step${i < indiceEtapa ? ' done' : (i === indiceEtapa ? ' active' : '')}`;
         }
       }
     }
@@ -3964,13 +4732,17 @@
     if (stepperLblNode) {
       const mapasEtapas = {
         cadweb_busca: 'Etapa 1/5 · Busca CADWEB',
-        cadweb_confirmacao: 'Etapa 2/5 · Conferir Bairro',
+        cadweb_confirmacao: 'Etapa 2/5 · Confirmação CADWEB (Bairro)',
         marcar_passo1: 'Etapa 3/5 · Solicitação Passo 1',
-        marcar_procedimentos: 'Etapa 4/5 · Exames Passo 2',
-        marcar_final: 'Etapa 5/5 · Formulário Final (Trava)',
+        marcar_procedimentos: 'Etapa 4/5 · Procedimentos (Passo 2)',
+        marcar_final: 'Etapa 5/5 · Formulário Final (Conferência)',
         consulta_amb: '🔎 Consulta AMB · Somente CNS'
       };
       stepperLblNode.textContent = mapasEtapas[telaAtual] || 'RegulaAí SISREG';
+    }
+
+    if (reabrirLblNode) {
+      reabrirLblNode.textContent = ehConsultaAmb ? 'RegulaAí · AMB ›' : `RegulaAí · ${indiceEtapa}/5 ›`;
     }
 
     if (rodapeTxtNode) {
@@ -3979,14 +4751,17 @@
         : 'Nunca clica em Enviar/Confirmar final';
     }
 
-    if (corpoEl) corpoEl.hidden = Boolean(st.minimizado);
+    const modoCompacto = Boolean(st.minimizado);
+    if (corpoEl) corpoEl.hidden = modoCompacto;
+    if (compactBarNode) compactBarNode.hidden = !modoCompacto;
+    if (hdrMiniStepsNode) hdrMiniStepsNode.hidden = !modoCompacto || ehConsultaAmb;
     if (minEl) {
-      definirConteudoEstaticoSvg(minEl, st.minimizado ? MANO_SVG.expand : MANO_SVG.minus);
-      minEl.title = st.minimizado ? 'Expandir' : 'Minimizar';
+      definirConteudoEstaticoSvg(minEl, modoCompacto ? MANO_SVG.expand : MANO_SVG.minus);
+      minEl.title = modoCompacto ? 'Expandir painel completo' : 'Modo compacto (etapas + botões)';
     }
     box.hidden = Boolean(st.fechado);
     if (reabrirBtn) reabrirBtn.hidden = !st.fechado;
-    setEstiloBox('width', st.minimizado ? '215px' : '320px');
+    setEstiloBox('width', modoCompacto ? '316px' : '334px');
 
     const p = st.payload;
     const cnsAmbAtivo = extrairCnsConsultaAmb(st.ambPayload) || extrairCnsConsultaAmb(p);
@@ -3996,9 +4771,14 @@
     if (resumoTextNode) {
       if (ehConsultaAmb) {
         if (cnsAmbAtivo) {
-          resumoTextNode.textContent = nomeAmbAtivo ? `CNS ${cnsAmbAtivo} · ${nomeAmbAtivo}` : `CNS ${cnsAmbAtivo}`;
+          resumoTextNode.textContent = nomeAmbAtivo || 'Consulta AMB';
+          if (resumoDocNode) {
+            resumoDocNode.hidden = false;
+            resumoDocNode.textContent = `CNS ${formatarCnsBlocos(cnsAmbAtivo)}`;
+          }
         } else {
-          resumoTextNode.textContent = 'Nenhum CNS (15 dígitos) na memória. Envie pela aba Consultar AMB do RegulaAí.';
+          resumoTextNode.textContent = 'Nenhum CNS (15 dígitos) na memória.';
+          if (resumoDocNode) resumoDocNode.hidden = true;
         }
       } else if (p) {
         const nm = p.nome_paciente || '(Sem nome)';
@@ -4007,11 +4787,26 @@
             ? `CNS ${docsResumo.cns15}`
             : (docsResumo.cpf11 ? `CPF ${docsResumo.cpf11}` : docsResumo.resumoDocs);
           resumoTextNode.textContent = `${nm} · ${docPrincipal}`;
+          if (resumoDocNode) {
+            resumoDocNode.hidden = false;
+            resumoDocNode.textContent = docsResumo.cns15
+              ? `CNS ${formatarCnsBlocos(docsResumo.cns15)}`
+              : (docsResumo.cpf11 ? `CPF ${formatarCpfBlocos(docsResumo.cpf11)}` : '');
+          }
         } else {
           resumoTextNode.textContent = nm;
+          if (resumoDocNode) {
+            if (docsResumo.cns15 && telaAtual !== 'marcar_procedimentos') {
+              resumoDocNode.hidden = false;
+              resumoDocNode.textContent = `CNS ${formatarCnsBlocos(docsResumo.cns15)}`;
+            } else {
+              resumoDocNode.hidden = true;
+            }
+          }
         }
       } else {
-        resumoTextNode.textContent = 'Nenhum paciente na memória. Envie pela Prévia Regulação ou /admin/mano.';
+        resumoTextNode.textContent = 'Nenhum paciente na memória. Envie pela Prévia Regulação ou /admin/regulaai.';
+        if (resumoDocNode) resumoDocNode.hidden = true;
       }
     }
 
@@ -4147,6 +4942,42 @@
       navRowNode.hidden = !podeVoltar && !podeAvancarTela;
     }
 
+    const turboAtivo = Boolean(st.turbo && st.turbo.ativo);
+    const podeExibirTurbo = !ehConsultaAmb && telaAtual !== 'marcar_final';
+    if (btnTurboNode) {
+      btnTurboNode.hidden = !podeExibirTurbo;
+      btnTurboNode.disabled = !turboAtivo && !p && telaAtual !== 'cadweb_confirmacao';
+      btnTurboNode.className = `mf-btn mf-btn-turbo${turboAtivo ? ' is-running' : ''}`;
+      if (btnTurboIcoNode) {
+        definirConteudoEstaticoSvg(btnTurboIcoNode, turboAtivo ? MANO_SVG.stop : MANO_SVG.bolt);
+      }
+      if (btnTurboLblNode) {
+        btnTurboLblNode.textContent = turboAtivo
+          ? `Parar · Turbo (Etapa ${indiceEtapa}/5)`
+          : 'Turbo · Ir até a Etapa 5';
+      }
+    }
+
+    if (cmpVoltarNode) {
+      cmpVoltarNode.hidden = !podeVoltar;
+      cmpVoltarNode.disabled = !podeVoltar;
+    }
+    if (cmpAvNode) {
+      cmpAvNode.hidden = !podeAvancarTela;
+      cmpAvNode.disabled = Boolean(btnAvNode && btnAvNode.disabled);
+      if (cmpAvLblNode && btnAvLblNode) {
+        cmpAvLblNode.textContent = `${btnAvLblNode.textContent} →`;
+      }
+    }
+    if (cmpTurboNode) {
+      cmpTurboNode.hidden = !podeExibirTurbo;
+      cmpTurboNode.disabled = Boolean(btnTurboNode && btnTurboNode.disabled);
+      cmpTurboNode.className = `mf-btn mf-btn-turbo mf-btn-cmp-turbo${turboAtivo ? ' is-running' : ''}`;
+      if (cmpTurboLblNode) {
+        cmpTurboLblNode.textContent = turboAtivo ? `⏹ Parar` : '⚡ Turbo';
+      }
+    }
+
     if (ambResumoNode) {
       ambResumoNode.hidden = !ehConsultaAmb;
       if (ehConsultaAmb) {
@@ -4275,6 +5106,10 @@
   window.__regulaAiExtrairResultadosAmb = extrairResultadosConsultaAmb;
   window.__regulaAiExecutarBuscaAmb = executarBuscaAmbAutomatica;
   window.__regulaAiExtrairCnsCadweb = extrairCnsDaTelaCadwebConfirmacao;
+  window.__regulaAiFormatarCnsBlocos = formatarCnsBlocos;
+  window.__regulaAiIniciarTurbo = iniciarTurboSisreg;
+  window.__regulaAiPararTurbo = pararTurboSisreg;
+  window.__regulaAiExecutarPassoTurbo = executarPassoTurboAtual;
 
   try {
     if (detectarTelaSisreg() === 'cadweb_confirmacao') {
@@ -4286,9 +5121,25 @@
         (chrome.storage && chrome.storage.session && typeof chrome.storage.session.get === 'function')
       );
       if (temChromePayload) {
-        void Promise.all([lerPayloadRamSisreg(), lerConsultaAmbRamSisreg()])
-          .then(([payload, amb]) => {
-            try { montarOuAtualizarPainelFlutuanteSisreg(payload, amb); } catch {}
+        void Promise.all([
+          lerPayloadRamSisreg(),
+          lerConsultaAmbRamSisreg(),
+          lerTurboRamSisreg(),
+          lerUiPrefsRamSisreg()
+        ])
+          .then(([payload, amb, turbo, prefs]) => {
+            try {
+              const stInit = obterEstadoPainelFlutuante();
+              if (prefs && typeof prefs === 'object') {
+                stInit.opacidade = Math.max(35, Math.min(100, Math.round(Number(prefs.opacidade) || 86)));
+                stInit.minimizado = Boolean(prefs.compacto);
+              }
+              stInit.turbo = turbo && turbo.ativo ? turbo : null;
+              montarOuAtualizarPainelFlutuanteSisreg(payload, amb);
+              if (stInit.turbo && stInit.turbo.ativo && detectarTelaSisreg() !== 'consulta_amb') {
+                executarPassoTurboAtual();
+              }
+            } catch {}
           })
           .catch(() => {});
       } else {

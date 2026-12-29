@@ -1,11 +1,14 @@
 // Service Worker da Extensão Mano SISREG III (v1.0.2)
 // Armazena o payload ativo SOMENTE em memória RAM (chrome.storage.session),
 // com expiração automática de 30 minutos e allowlist estrita de campos.
-const EXT_VERSION = '1.7.6';
+const EXT_VERSION = '1.7.7';
 const STORAGE_KEY = 'mano_payload_ativo';
 const AMB_STORAGE_KEY = 'regulaai_amb_cns_ativo';
+const TURBO_STORAGE_KEY = 'regulaai_turbo_ativo';
+const UI_PREFS_STORAGE_KEY = 'regulaai_ui_prefs';
 const SISREG_AMB_URL = 'https://sisregiii.saude.gov.br/cgi-bin/gerenciador_solicitacao';
 const PAYLOAD_TTL_MS = 30 * 60 * 1000;
+const TURBO_TTL_MS = 2 * 60 * 1000;
 
 function habilitarAcessoSessao() {
   try {
@@ -121,6 +124,7 @@ async function salvarPayloadSessao(raw) {
     throw new Error('Preencha ao menos CPF, CNS, Nome, CID-10 ou Observação antes de enviar para a extensão.');
   }
   await store.set({ [STORAGE_KEY]: payload });
+  await pararEstadoTurboSessao('Paciente atualizado.').catch(() => {});
   return payload;
 }
 
@@ -128,6 +132,95 @@ async function limparPayloadSessao() {
   const store = getSessionStore();
   if (!store) return;
   await store.remove(STORAGE_KEY);
+  await pararEstadoTurboSessao('Paciente descartado.').catch(() => {});
+}
+
+function sanitizarEstadoTurbo(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const now = Date.now();
+  const iniciadoRaw = Number(raw.iniciado_em);
+  const iniciado_em = Number.isFinite(iniciadoRaw) && iniciadoRaw > 0 ? iniciadoRaw : now;
+  const expiraRaw = Number(raw.expira_em);
+  const expira_em = Number.isFinite(expiraRaw) && expiraRaw > iniciado_em
+    ? Math.min(expiraRaw, now + TURBO_TTL_MS)
+    : now + TURBO_TTL_MS;
+  const etapasRaw = Array.isArray(raw.etapas_avancadas) ? raw.etapas_avancadas : [];
+  const etapasPermitidas = new Set(['cadweb_busca', 'cadweb_confirmacao', 'marcar_passo1', 'marcar_procedimentos']);
+  const etapas_avancadas = [];
+  for (const et of etapasRaw) {
+    const s = limparStr(et, 30);
+    if (etapasPermitidas.has(s) && !etapas_avancadas.includes(s)) {
+      etapas_avancadas.push(s);
+    }
+    if (etapas_avancadas.length >= 8) break;
+  }
+  return {
+    ativo: Boolean(raw.ativo),
+    iniciado_em,
+    expira_em,
+    payload_key: limparStr(raw.payload_key, 60),
+    etapa_atual: limparStr(raw.etapa_atual, 30),
+    etapas_avancadas,
+    ultimo_motivo: limparStr(raw.ultimo_motivo, 160)
+  };
+}
+
+async function lerEstadoTurboSessao() {
+  const store = getSessionStore();
+  if (!store) return null;
+  const res = await store.get(TURBO_STORAGE_KEY);
+  const atual = res ? res[TURBO_STORAGE_KEY] : null;
+  if (!atual || !atual.ativo) return null;
+  if (!atual.expira_em || Date.now() > Number(atual.expira_em)) {
+    await store.remove(TURBO_STORAGE_KEY).catch(() => {});
+    return null;
+  }
+  return atual;
+}
+
+async function salvarEstadoTurboSessao(raw) {
+  habilitarAcessoSessao();
+  const store = getSessionStore();
+  if (!store) return null;
+  const turbo = sanitizarEstadoTurbo(raw);
+  if (!turbo || !turbo.ativo) {
+    await store.remove(TURBO_STORAGE_KEY).catch(() => {});
+    return null;
+  }
+  await store.set({ [TURBO_STORAGE_KEY]: turbo });
+  return turbo;
+}
+
+async function pararEstadoTurboSessao() {
+  const store = getSessionStore();
+  if (!store) return;
+  await store.remove(TURBO_STORAGE_KEY).catch(() => {});
+}
+
+function sanitizarUiPrefs(raw) {
+  if (!raw || typeof raw !== 'object') return { opacidade: 86, compacto: false };
+  const opRaw = Number(raw.opacidade);
+  const opacidade = Number.isFinite(opRaw) ? Math.max(35, Math.min(100, Math.round(opRaw))) : 86;
+  return {
+    opacidade,
+    compacto: Boolean(raw.compacto)
+  };
+}
+
+async function lerUiPrefsSessao() {
+  const store = getSessionStore();
+  if (!store) return { opacidade: 86, compacto: false };
+  const res = await store.get(UI_PREFS_STORAGE_KEY);
+  return sanitizarUiPrefs(res ? res[UI_PREFS_STORAGE_KEY] : null);
+}
+
+async function salvarUiPrefsSessao(raw) {
+  habilitarAcessoSessao();
+  const store = getSessionStore();
+  const prefs = sanitizarUiPrefs(raw);
+  if (!store) return prefs;
+  await store.set({ [UI_PREFS_STORAGE_KEY]: prefs });
+  return prefs;
 }
 
 function sanitizarConsultaAmb(raw) {
@@ -332,6 +425,7 @@ async function abrirOuFocarSisregAmb(amb, opcoes = {}) {
 globalThis.__manoSanitizarPayload = sanitizarPayloadMano;
 globalThis.__manoCriarResumoPayload = criarResumoPayload;
 globalThis.__regulaAiSanitizarAmb = sanitizarConsultaAmb;
+globalThis.__regulaAiSanitizarTurbo = sanitizarEstadoTurbo;
 globalThis.__regulaAiAbrirOuFocarSisregAmb = abrirOuFocarSisregAmb;
 
 if (typeof chrome !== 'undefined' && chrome.runtime) {
@@ -428,6 +522,41 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
       consumirAutoPesquisaAmbSessao(msg.token)
         .then(amb => sendResponse({ ok: true, amb }))
         .catch(err => sendResponse({ ok: false, amb: null, error: err?.message || 'Erro ao consumir flag AMB.' }));
+      return true;
+    }
+
+    if (msg.type === 'REGULAAI_BG_TURBO_GET') {
+      lerEstadoTurboSessao()
+        .then(turbo => sendResponse({ ok: true, turbo }))
+        .catch(() => sendResponse({ ok: true, turbo: null }));
+      return true;
+    }
+
+    if (msg.type === 'REGULAAI_BG_TURBO_SET') {
+      salvarEstadoTurboSessao(msg.turbo)
+        .then(turbo => sendResponse({ ok: true, turbo }))
+        .catch(err => sendResponse({ ok: false, turbo: null, error: err?.message || 'Falha ao iniciar Turbo.' }));
+      return true;
+    }
+
+    if (msg.type === 'REGULAAI_BG_TURBO_STOP') {
+      pararEstadoTurboSessao(msg.motivo)
+        .then(() => sendResponse({ ok: true, turbo: null }))
+        .catch(() => sendResponse({ ok: true, turbo: null }));
+      return true;
+    }
+
+    if (msg.type === 'REGULAAI_BG_UI_PREFS_GET') {
+      lerUiPrefsSessao()
+        .then(prefs => sendResponse({ ok: true, prefs }))
+        .catch(() => sendResponse({ ok: true, prefs: { opacidade: 86, compacto: false } }));
+      return true;
+    }
+
+    if (msg.type === 'REGULAAI_BG_UI_PREFS_SET') {
+      salvarUiPrefsSessao(msg.prefs)
+        .then(prefs => sendResponse({ ok: true, prefs }))
+        .catch(() => sendResponse({ ok: false, prefs: { opacidade: 86, compacto: false } }));
       return true;
     }
 
