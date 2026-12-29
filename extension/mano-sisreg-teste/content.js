@@ -1,11 +1,11 @@
-// Content script do RegulaAí · SISREG III (v1.7.8)
+// Content script do RegulaAí · SISREG III (v1.7.9)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores no diagnóstico.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.7.8';
+  const MANO_EXT_VERSION = '1.7.9';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -2696,10 +2696,13 @@
   const REGEX_AMB_NEGADO = /\b(neg|negad\w*|indeferid\w*|recusad\w*|rejeitad\w*)\b/;
   const REGEX_AMB_DEVOLVIDA_SIGLA = /\b(dev|devolvid\w*|devoluc\w*)\b/;
   const REGEX_AMB_DEVOLVIDO = /\b(can|neg|dev|devolvid\w*|devoluc\w*|negad\w*|cancelad\w*|indeferid\w*|recusad\w*|rejeitad\w*|estornad\w*)\b/;
-  const REGEX_AMB_AGENDADO = /\b(agendad|autorizad|confirmad|executad|marcad|realizad)\w*/;
-  const REGEX_AMB_PENDENTE = /\b(pendent|aguard|fila|analis|solicitad|reavali)\w*|\bem regulacao\b/;
-  const REGEX_AMB_DATA_HORA = /\b(\d{2}\/\d{2}\/\d{4})(?:\s+(\d{2}:\d{2}))?\b/;
-  const REGEX_AMB_DATA_HORA_GLOBAL = /\b(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}:\d{2}))?\b/g;
+  const REGEX_AMB_SEM_AGENDAMENTO = /\b(sem agendamento|nao regulad\w*)\b/;
+  const REGEX_AMB_AGENDADO = /\b(agendad\w*|agendamento|autorizad\w*|autorizacao|confirmad\w*|confirmacao|executad\w*|execucao|marcad\w*|marcacao|realizad\w*|realizacao|atendid\w*|regulad[oa]s?|recepcionad\w*)\b/;
+  const REGEX_AMB_AGENDADO_SIGLA = /\b(ag|age|agd|agend|aut|autoriz|conf|confirm|exec|marc|realiz|atend)\b/;
+  const REGEX_AMB_PENDENTE = /\b(pendent\w*|aguard\w*|fila|analis\w*|solicitad\w*|reavali\w*|encaminhad\w*|nao regulad\w*)\b|\bem regulacao\b|\bsem agendamento\b/;
+  const REGEX_AMB_PENDENTE_SIGLA = /\b(pen|pend|reav|agu|fil)\b/;
+  const REGEX_AMB_DATA_HORA = /\b(\d{2}\/\d{2}\/\d{4})(?:(?:\s*(?:[-–]|as|às)?\s*)(\d{2}:\d{2})(?::\d{2})?)?\b/i;
+  const REGEX_AMB_DATA_HORA_GLOBAL = /\b(\d{2})\/(\d{2})\/(\d{4})(?:(?:\s*(?:[-–]|as|às)?\s*)(\d{2}:\d{2})(?::\d{2})?)?\b/gi;
   const REGEX_AMB_CABECALHO = /\b(solicitac\w*|situac\w*|status|procedimento|data|paciente|executante|unidade|cns|central)\b/;
   const REGEX_AMB_IGNORAR_LINHA = /\b(nenhum registro|nenhuma solicitac\w*|total de registros|registros encontrados|pagina\s+\d|mostrando\s+\d)\b/;
 
@@ -2816,7 +2819,26 @@
   }
 
   function limparTextoCelulaAmb(el) {
-    return String((el && el.textContent) || '').replace(/\s+/g, ' ').trim();
+    const txt = String((el && el.textContent) || '').replace(/\s+/g, ' ').trim();
+    if (txt) return txt;
+    if (el && typeof el.querySelectorAll === 'function') {
+      const extras = [];
+      const vistos = new Set();
+      for (const node of Array.from(el.querySelectorAll('img[alt], img[title], [title]') || [])) {
+        for (const attr of ['alt', 'title']) {
+          const val = String((node && typeof node.getAttribute === 'function' ? node.getAttribute(attr) : (node && node[attr])) || '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          const key = normTexto(val);
+          if (val && key && !vistos.has(key)) {
+            vistos.add(key);
+            extras.push(val);
+          }
+        }
+      }
+      if (extras.length > 0) return extras.join(' ');
+    }
+    return '';
   }
 
   function ehTabelaDeFiltroAmb(tabela) {
@@ -2829,12 +2851,21 @@
     return false;
   }
 
-  function classificarStatusAmb(textoNorm) {
+  function classificarStatusCelulaAmb(textoNorm, permitirSiglasCurta) {
     if (!textoNorm) return null;
     if (REGEX_AMB_DEVOLVIDO.test(textoNorm)) return 'devolvido';
-    if (REGEX_AMB_AGENDADO.test(textoNorm)) return 'agendado';
-    if (REGEX_AMB_PENDENTE.test(textoNorm)) return 'pendente';
+    if (REGEX_AMB_SEM_AGENDAMENTO.test(textoNorm)) return 'pendente';
+    if (REGEX_AMB_AGENDADO.test(textoNorm) || (permitirSiglasCurta && REGEX_AMB_AGENDADO_SIGLA.test(textoNorm))) {
+      return 'agendado';
+    }
+    if (REGEX_AMB_PENDENTE.test(textoNorm) || (permitirSiglasCurta && REGEX_AMB_PENDENTE_SIGLA.test(textoNorm))) {
+      return 'pendente';
+    }
     return null;
+  }
+
+  function classificarStatusAmb(textoNorm) {
+    return classificarStatusCelulaAmb(textoNorm, false);
   }
 
   function rotuloCategoriaAmb(cat) {
@@ -2844,17 +2875,59 @@
     return 'Outro';
   }
 
-  function destacarLinhaResultadoAmb(tr, categoria) {
+  function destacarLinhaResultadoAmb(tr, categoria, celulasEls, celulas) {
     if (!tr || !tr.style) return;
     const estilos = {
-      agendado: { border: '4px solid #16a34a', bg: '#f0fdf4' },
-      pendente: { border: '4px solid #d97706', bg: '#fffbeb' },
-      devolvido: { border: '4px solid #dc2626', bg: '#fef2f2' },
-      outro: { border: '4px solid #64748b', bg: '#f8fafc' }
+      agendado: {
+        border: '4px solid #16a34a',
+        bg: '#f0fdf4',
+        color: '#14532d',
+        badgeBg: '#bbf7d0',
+        badgeColor: '#14532d',
+        badgeWeight: '800'
+      },
+      pendente: {
+        border: '4px solid #d97706',
+        bg: '#fef3c7',
+        color: '#78350f',
+        badgeBg: '#fde68a',
+        badgeColor: '#78350f',
+        badgeWeight: '800'
+      },
+      devolvido: {
+        border: '4px solid #dc2626',
+        bg: '#fef2f2',
+        color: '#991b1b',
+        badgeBg: '#fee2e2',
+        badgeColor: '#991b1b',
+        badgeWeight: '700'
+      },
+      outro: {
+        border: '4px solid #64748b',
+        bg: '#f8fafc',
+        color: '#334155',
+        badgeBg: '',
+        badgeColor: '',
+        badgeWeight: ''
+      }
     };
     const est = estilos[categoria] || estilos.outro;
-    tr.style.borderLeft = est.border;
-    tr.style.backgroundColor = est.bg;
+    aplicarEstiloImpAmb(tr, 'borderLeft', 'border-left', est.border);
+    aplicarEstiloImpAmb(tr, 'backgroundColor', 'background-color', est.bg);
+    if (Array.isArray(celulasEls)) {
+      celulasEls.forEach((td, idx) => {
+        aplicarEstiloImpAmb(td, 'backgroundColor', 'background-color', est.bg);
+        aplicarEstiloImpAmb(td, 'color', 'color', est.color);
+        if (categoria !== 'outro' && est.badgeBg && Array.isArray(celulas) && celulas[idx]) {
+          const txtCel = normTexto(celulas[idx]);
+          if (txtCel && classificarStatusCelulaAmb(txtCel, txtCel.length <= 30) === categoria) {
+            aplicarEstiloImpAmb(td, 'backgroundColor', 'background-color', est.badgeBg);
+            aplicarEstiloImpAmb(td, 'color', 'color', est.badgeColor);
+            aplicarEstiloImpAmb(td, 'fontWeight', 'font-weight', est.badgeWeight);
+          }
+        }
+      });
+    }
   }
 
   function extrairResultadosConsultaAmb(refDate) {
@@ -2868,18 +2941,29 @@
       return vazio;
     }
 
-    const tabelasListagem = Array.from(document.querySelectorAll('table.table_listagem') || [])
-      .filter(t => !ehTabelaDeFiltroAmb(t));
+    const candidatas = [];
+    const tabelasVistas = new Set();
+    const adicionarTabela = t => {
+      if (!t || tabelasVistas.has(t) || ehTabelaDeFiltroAmb(t)) return;
+      tabelasVistas.add(t);
+      candidatas.push(t);
+    };
 
-    let candidatas = tabelasListagem;
-    if (candidatas.length === 0) {
-      candidatas = Array.from(document.querySelectorAll('table') || []).filter(t => {
-        if (ehTabelaDeFiltroAmb(t)) return false;
-        const trs = Array.from(t.querySelectorAll?.('tr') || []);
-        if (trs.length < 2) return false;
-        const txt = normTexto(t.textContent || '');
-        return Boolean(classificarStatusAmb(txt) || REGEX_AMB_DATA_HORA.test(txt));
-      });
+    const tabelasListagem = Array.from(document.querySelectorAll('table.table_listagem') || []);
+    for (const t of tabelasListagem) adicionarTabela(t);
+
+    for (const t of Array.from(document.querySelectorAll('table') || [])) {
+      if (tabelasVistas.has(t) || ehTabelaDeFiltroAmb(t)) continue;
+      if (typeof t.querySelector === 'function' && t.querySelector('table.table_listagem')) continue;
+      const trs = Array.from(t.querySelectorAll?.('tr') || []);
+      if (trs.length < 2) continue;
+      const txt = normTexto(
+        t.textContent ||
+        trs.slice(0, 20).map(tr => Array.from(tr.querySelectorAll?.('td, th') || []).map(limparTextoCelulaAmb).join(' ')).join(' ')
+      );
+      if (classificarStatusCelulaAmb(txt, true) || REGEX_AMB_DATA_HORA.test(txt)) {
+        adicionarTabela(t);
+      }
     }
 
     const elCnsFiltro = typeof document.querySelector === 'function'
@@ -2890,6 +2974,7 @@
     const contadores = { agendado: 0, pendente: 0, devolvido: 0, outro: 0 };
     const itens = [];
     const vistos = new Set();
+    let rowIdxGlobal = 0;
 
     for (const tabela of candidatas) {
       const linhas = Array.from(tabela.querySelectorAll?.('tr') || []);
@@ -2898,14 +2983,17 @@
         situacao: -1,
         procedimento: -1,
         data: -1,
+        dataSolic: -1,
+        dataAgend: -1,
         paciente: -1,
         unidade: -1
       };
 
       for (const tr of linhas) {
-        if (itens.length >= 60) break;
+        rowIdxGlobal += 1;
+        if (itens.length >= 200) break;
         if (!tr || ehElementoDoMano(tr)) continue;
-        if (typeof tr.querySelector === 'function' && tr.querySelector('input[type="text"], select')) {
+        if (typeof tr.querySelector === 'function' && tr.querySelector('input[type="text"], select, table')) {
           continue;
         }
         const celulasEls = Array.from(tr.querySelectorAll?.('td, th') || []);
@@ -2919,30 +3007,61 @@
 
         const clsTr = String(tr.className || '').toLowerCase();
         const temData = REGEX_AMB_DATA_HORA.test(textoLinha);
-        const catLinha = classificarStatusAmb(textoNorm);
-        const qtdHeaderHits = celulas.filter(c => REGEX_AMB_CABECALHO.test(normTexto(c))).length;
+        const codigosNaLinha = (textoLinha.match(/\b\d{6,15}\b/g) || [])
+          .filter(cod => cod !== cnsFiltro && cod.length !== 15);
+        const temCodigoValido = codigosNaLinha.length > 0;
+
+        let catSituacao = null;
+        if (mapaCols.situacao >= 0 && celulas[mapaCols.situacao]) {
+          catSituacao = classificarStatusCelulaAmb(normTexto(celulas[mapaCols.situacao]), true);
+        }
+        let catCurta = null;
+        if (!catSituacao) {
+          const catsCurtas = [];
+          for (const c of celulas) {
+            if (!c || c.length > 30) continue;
+            const ct = classificarStatusCelulaAmb(normTexto(c), true);
+            if (ct) catsCurtas.push(ct);
+          }
+          if (catsCurtas.includes('devolvido')) catCurta = 'devolvido';
+          else if (catsCurtas.includes('agendado')) catCurta = 'agendado';
+          else if (catsCurtas.includes('pendente')) catCurta = 'pendente';
+        }
+        const catLinha = catSituacao || catCurta || classificarStatusCelulaAmb(textoNorm, false);
+
+        const qtdHeaderHits = celulas.filter(c => c && c.length <= 35 && REGEX_AMB_CABECALHO.test(normTexto(c))).length;
         const ehCabecalho = clsTr.includes('cabecalho') ||
           clsTr.includes('header') ||
-          (qtdHeaderHits >= 2 && !temData && !catLinha);
+          (qtdHeaderHits >= 2 && !temData && !catLinha && !temCodigoValido);
 
         if (ehCabecalho) {
-          mapaCols = { codigo: -1, situacao: -1, procedimento: -1, data: -1, paciente: -1, unidade: -1 };
+          mapaCols = {
+            codigo: -1,
+            situacao: -1,
+            procedimento: -1,
+            data: -1,
+            dataSolic: -1,
+            dataAgend: -1,
+            paciente: -1,
+            unidade: -1
+          };
           celulas.forEach((c, idx) => {
             const cn = normTexto(c);
             if (!cn) return;
             if (mapaCols.codigo < 0 && /\b(solicitac\w*|codigo|cod\.?|num\w*)\b/.test(cn)) mapaCols.codigo = idx;
             else if (mapaCols.situacao < 0 && /\b(situac\w*|status)\b/.test(cn)) mapaCols.situacao = idx;
             else if (mapaCols.procedimento < 0 && /\b(procedimento|exame|especialidade|consulta)\b/.test(cn)) mapaCols.procedimento = idx;
-            else if (mapaCols.data < 0 && /\bdata\b/.test(cn)) mapaCols.data = idx;
+            else if (/\b(data|dt\.?)\b/.test(cn) && /\b(agend\w*|marc\w*|atend\w*|exec\w*|realiz\w*)\b/.test(cn)) {
+              if (mapaCols.dataAgend < 0) mapaCols.dataAgend = idx;
+            } else if (/\b(data|dt\.?)\b/.test(cn) && /\b(solic\w*|pedid\w*|cadas\w*)\b/.test(cn)) {
+              if (mapaCols.dataSolic < 0) mapaCols.dataSolic = idx;
+            } else if (mapaCols.data < 0 && /\b(data|dt\.?)\b/.test(cn)) mapaCols.data = idx;
             else if (mapaCols.paciente < 0 && /\b(paciente|usuario|nome)\b/.test(cn)) mapaCols.paciente = idx;
             else if (mapaCols.unidade < 0 && /\b(executante|unidade|ups|estabelecimento|local)\b/.test(cn)) mapaCols.unidade = idx;
           });
           continue;
         }
 
-        const codigosNaLinha = (textoLinha.match(/\b\d{7,15}\b/g) || [])
-          .filter(cod => cod !== cnsFiltro && cod.length !== 15);
-        const temCodigoValido = codigosNaLinha.length > 0;
         if (!catLinha && !temData && !temCodigoValido) {
           continue;
         }
@@ -2951,7 +3070,7 @@
 
         let codigo = '';
         if (mapaCols.codigo >= 0 && celulas[mapaCols.codigo]) {
-          const mCod = celulas[mapaCols.codigo].match(/\b(\d{7,15})\b/);
+          const mCod = celulas[mapaCols.codigo].match(/\b(\d{6,15})\b/);
           if (mCod && mCod[1] !== cnsFiltro) codigo = mCod[1];
         }
         if (!codigo && codigosNaLinha.length > 0) {
@@ -2973,27 +3092,40 @@
         });
 
         const datasNaoVencidas = datasLinha.filter(d => d.naoVencida);
+        const temDataAgendCol = mapaCols.dataAgend >= 0 && datasLinha.some(d => d.colIdx === mapaCols.dataAgend);
         let dataEscolhida = null;
         if (datasNaoVencidas.length > 0) {
-          dataEscolhida = (mapaCols.data >= 0
+          dataEscolhida = (mapaCols.dataAgend >= 0
+            ? datasNaoVencidas.find(d => d.colIdx === mapaCols.dataAgend)
+            : null) || (mapaCols.data >= 0
             ? datasNaoVencidas.find(d => d.colIdx === mapaCols.data)
             : null) || datasNaoVencidas.reduce((best, cur) => (
             cur.dataObj.getTime() > best.dataObj.getTime() ? cur : best
           ), datasNaoVencidas[0]);
         } else if (datasLinha.length > 0) {
-          dataEscolhida = (mapaCols.data >= 0
+          dataEscolhida = (mapaCols.dataAgend >= 0
+            ? datasLinha.find(d => d.colIdx === mapaCols.dataAgend)
+            : null) || (mapaCols.data >= 0
             ? datasLinha.find(d => d.colIdx === mapaCols.data)
+            : null) || (mapaCols.dataSolic >= 0
+            ? datasLinha.find(d => d.colIdx === mapaCols.dataSolic)
             : null) || datasLinha[datasLinha.length - 1];
         }
 
+        const pendenteSemDataAgend = categoria === 'pendente' && mapaCols.dataAgend >= 0 && !temDataAgendCol;
         const dataHora = dataEscolhida ? dataEscolhida.texto : '';
-        const dataNaoVencida = Boolean(categoria !== 'devolvido' && dataEscolhida && dataEscolhida.naoVencida);
+        const dataNaoVencida = Boolean(
+          categoria !== 'devolvido' &&
+          !pendenteSemDataAgend &&
+          dataEscolhida &&
+          dataEscolhida.naoVencida
+        );
 
         let situacao = '';
         if (mapaCols.situacao >= 0 && celulas[mapaCols.situacao]) {
           situacao = celulas[mapaCols.situacao].slice(0, 48);
         } else {
-          const celStatus = celulas.find(c => Boolean(classificarStatusAmb(normTexto(c))));
+          const celStatus = celulas.find(c => Boolean(classificarStatusCelulaAmb(normTexto(c), c.length <= 30)));
           situacao = celStatus ? celStatus.slice(0, 48) : rotuloCategoriaAmb(categoria);
         }
 
@@ -3008,7 +3140,7 @@
             if (cn === normTexto(situacao)) return false;
             if (nomePacienteRef && cn === nomePacienteRef) return false;
             if (/^[\d\s./:\-]+$/.test(c)) return false;
-            if (REGEX_AMB_DATA_HORA.test(c) && c.length <= 18) return false;
+            if (REGEX_AMB_DATA_HORA.test(c) && c.length <= 22) return false;
             return true;
           }).sort((a, b) => b.length - a.length);
           procedimento = (candidatasProc[0] || '').slice(0, 110);
@@ -3018,12 +3150,15 @@
           ? celulas[mapaCols.unidade].slice(0, 70)
           : '';
 
-        const chaveItem = `${codigo}|${dataHora}|${normTexto(procedimento)}|${categoria}`;
+        const chaveItem = `${codigo || `idx${rowIdxGlobal}`}|${dataHora}|${normTexto(procedimento)}|${normTexto(unidade)}|${categoria}`;
         if (vistos.has(chaveItem)) continue;
         vistos.add(chaveItem);
 
-        const ehNegado = REGEX_AMB_NEGADO.test(textoNorm);
-        const ehDevolvidaLaranja = !ehNegado && REGEX_AMB_DEVOLVIDA_SIGLA.test(textoNorm);
+        const baseStatusNegDev = (mapaCols.situacao >= 0 && catSituacao && celulas[mapaCols.situacao])
+          ? normTexto(celulas[mapaCols.situacao])
+          : textoNorm;
+        const ehNegado = REGEX_AMB_NEGADO.test(baseStatusNegDev);
+        const ehDevolvidaLaranja = !ehNegado && REGEX_AMB_DEVOLVIDA_SIGLA.test(baseStatusNegDev);
         contadores[categoria] = (contadores[categoria] || 0) + 1;
         itens.push({
           codigo,
@@ -3055,7 +3190,7 @@
         } else if (dataNaoVencida) {
           destacarLinhaFuturaTodoVerdeAmb(tr, celulasEls, datasNaoVencidas);
         } else {
-          destacarLinhaResultadoAmb(tr, categoria);
+          destacarLinhaResultadoAmb(tr, categoria, celulasEls, celulas);
         }
       }
     }
@@ -3615,6 +3750,41 @@
       color: #0f172a !important;
       word-break: break-word !important;
     }
+    .mf-amb-item-unidade {
+      font-size: 10px !important;
+      font-weight: 600 !important;
+      color: #475569 !important;
+      word-break: break-word !important;
+    }
+    .mf-amb-item.is-negado .mf-amb-item-unidade {
+      color: #fecaca !important;
+    }
+    .mf-amb-item.is-devolvida-laranja .mf-amb-item-unidade {
+      color: #9a3412 !important;
+    }
+    .mf-amb-item.is-futuro .mf-amb-item-unidade {
+      color: #166534 !important;
+    }
+    .mf-amb-head {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      gap: 6px !important;
+      font-size: 10.5px !important;
+      font-weight: 700 !important;
+      color: #334155 !important;
+    }
+    .mf-amb-refresh-btn {
+      border: 1px solid #cbd5e1 !important;
+      background: #ffffff !important;
+      color: #0f4c81 !important;
+      border-radius: 6px !important;
+      padding: 2px 7px !important;
+      font-size: 10px !important;
+      font-weight: 700 !important;
+      cursor: pointer !important;
+    }
+    .mf-amb-refresh-btn:hover { background: #eff6ff !important; }
     .mf-amb-item-meta {
       display: flex !important;
       align-items: center !important;
@@ -4076,10 +4246,73 @@
     return executarPassoTurboAtual(opcoes);
   }
 
+  function iniciarObservadorResultadosAmb() {
+    try {
+      if (window.__regulaAiAmbObserverAtivo) return;
+      if (typeof MutationObserver !== 'function' || !document.body) return;
+      window.__regulaAiAmbObserverAtivo = true;
+      let timerId = null;
+      const obs = new MutationObserver(mutations => {
+        if (detectarTelaSisreg() !== 'consulta_amb') return;
+        const relevante = Array.isArray(mutations) && mutations.some(m => {
+          const alvo = m && m.target;
+          return alvo && !ehElementoDoMano(alvo);
+        });
+        if (!relevante) return;
+        if (timerId !== null && typeof clearTimeout === 'function') clearTimeout(timerId);
+        const atualizar = () => {
+          timerId = null;
+          if (detectarTelaSisreg() !== 'consulta_amb') return;
+          const node = typeof document.getElementById === 'function'
+            ? document.getElementById('mano-float-amb-resumo')
+            : null;
+          if (node) renderizarResumoAmbPainel(node, obterEstadoPainelFlutuante());
+        };
+        if (typeof setTimeout === 'function') {
+          timerId = setTimeout(atualizar, 260);
+        } else {
+          atualizar();
+        }
+      });
+      obs.observe(document.body, { childList: true, subtree: true });
+    } catch (_) {}
+  }
+
+  function rankPrioridadeItemAmb(item) {
+    if (!item) return 4;
+    if ((item.categoria === 'agendado' || (item.categoria !== 'devolvido' && item.dataNaoVencida)) && item.dataNaoVencida) {
+      return 0;
+    }
+    if (item.categoria === 'agendado') return 1;
+    if (item.categoria === 'pendente') return 2;
+    if (item.categoria === 'devolvido') return 3;
+    return 4;
+  }
+
   function renderizarResumoAmbPainel(container, st) {
     if (!container) return;
     while (container.firstChild) container.removeChild(container.firstChild);
     const res = extrairResultadosConsultaAmb();
+
+    const headRow = document.createElement('div');
+    headRow.className = 'mf-amb-head';
+    const headTxt = document.createElement('span');
+    headTxt.textContent = res && res.total > 0
+      ? `${res.total} solicitação(ões)`
+      : 'Consulta AMB';
+    const btnRefresh = document.createElement('button');
+    btnRefresh.type = 'button';
+    btnRefresh.className = 'mf-amb-refresh-btn';
+    btnRefresh.textContent = '🔄 Atualizar';
+    if (typeof btnRefresh.addEventListener === 'function') {
+      btnRefresh.addEventListener('click', () => {
+        renderizarResumoAmbPainel(container, st);
+      });
+    }
+    headRow.appendChild(headTxt);
+    headRow.appendChild(btnRefresh);
+    container.appendChild(headRow);
+
     if (!res || res.total === 0) {
       const vazioEl = document.createElement('div');
       vazioEl.className = 'mf-amb-empty';
@@ -4114,17 +4347,21 @@
 
     const filtrados = filtroAtual === 'todos'
       ? res.itens
-      : res.itens.filter(item => item.categoria === filtroAtual);
+      : (filtroAtual === 'agendado'
+        ? res.itens.filter(item => item.categoria === 'agendado' || (item.categoria !== 'devolvido' && item.dataNaoVencida))
+        : res.itens.filter(item => item.categoria === filtroAtual));
+
+    const ordenados = filtrados.slice().sort((a, b) => rankPrioridadeItemAmb(a) - rankPrioridadeItemAmb(b));
 
     const listEl = document.createElement('div');
     listEl.className = 'mf-amb-list';
-    if (filtrados.length === 0) {
+    if (ordenados.length === 0) {
       const semEl = document.createElement('div');
       semEl.className = 'mf-amb-empty';
       semEl.textContent = 'Nenhum item nesta categoria.';
       listEl.appendChild(semEl);
     } else {
-      for (const item of filtrados) {
+      for (const item of ordenados) {
         const card = document.createElement('div');
         const catCardVisual = (item.categoria === 'outro' && item.dataNaoVencida) ? 'agendado' : item.categoria;
         const extraCardCls = item.negado
@@ -4134,6 +4371,15 @@
         const procEl = document.createElement('div');
         procEl.className = 'mf-amb-item-proc';
         procEl.textContent = item.procedimento;
+        card.appendChild(procEl);
+
+        if (item.unidade) {
+          const uniEl = document.createElement('div');
+          uniEl.className = 'mf-amb-item-unidade';
+          uniEl.textContent = item.unidade;
+          card.appendChild(uniEl);
+        }
+
         const metaEl = document.createElement('div');
         metaEl.className = 'mf-amb-item-meta';
 
@@ -4167,7 +4413,6 @@
           metaEl.appendChild(btnCod);
         }
 
-        card.appendChild(procEl);
         card.appendChild(metaEl);
         listEl.appendChild(card);
       }
@@ -5103,6 +5348,7 @@
       ambResumoNode.hidden = !ehConsultaAmb;
       if (ehConsultaAmb) {
         renderizarResumoAmbPainel(ambResumoNode, st);
+        iniciarObservadorResultadosAmb();
       }
     }
 

@@ -95,6 +95,9 @@ function criarElementoMock(tag, opts = {}) {
         if (s === 'textarea') return node.tagName === 'TEXTAREA';
         if (s === 'button') return node.tagName === 'BUTTON';
         if (s === '.mf-stepper-dots') return String(node.className).split(/\s+/).includes('mf-stepper-dots');
+        if (s === 'img[alt]') return node.tagName === 'IMG' && Boolean(node.getAttribute('alt'));
+        if (s === 'img[title]') return node.tagName === 'IMG' && Boolean(node.getAttribute('title'));
+        if (s === '[title]') return Boolean(node.getAttribute('title'));
         if (s.startsWith('#')) return node.id === s.slice(1);
         const mTagAttr = s.match(/^([a-z]+)?\[name="([^"]+)"\]$/i);
         if (mTagAttr) {
@@ -377,10 +380,15 @@ test('RegulaAí v1.7.5: exames futuros todo verde, CAN em vermelho e NEG em verm
   assert.equal(rowFutura.tds[3].style.backgroundColor, '#dcfce7');
   assert.equal(rowFutura.tds[4].style.backgroundColor, '#86efac');
 
-  // 3) Vencida -> não fica verde
+  // 3) Vencida (PENDENTE) -> colorida de âmbar (#fef3c7), NÃO fica verde
   assert.equal(res.itens[2].dataHora, '27/12/2026');
   assert.equal(res.itens[2].dataNaoVencida, false);
-  assert.equal(rowVencida.tds[4].style.backgroundColor, undefined);
+  assert.equal(res.itens[2].categoria, 'pendente');
+  assert.equal(rowVencida.tr.style.borderLeft, '4px solid #d97706');
+  assert.equal(rowVencida.tr.style.backgroundColor, '#fef3c7');
+  assert.equal(rowVencida.tds[0].style.backgroundColor, '#fef3c7');
+  assert.equal(rowVencida.tds[4].style.backgroundColor, '#fef3c7');
+  assert.equal(rowVencida.tds[5].style.backgroundColor, '#fde68a');
 
   // 4) CAN (sem NEG) -> vermelho claro, data NÃO fica verde
   assert.equal(res.itens[3].categoria, 'devolvido');
@@ -844,4 +852,110 @@ test('RegulaAí v1.7.6: DEV/DEVOLVIDO em laranja (sem falso positivo em DEVIDO/D
   assert.equal(resBg.modo, 'nova_aba');
   assert.equal(createdTabs.length, 1);
   assert.equal(createdTabs[0].url, 'https://sisregiii.saude.gov.br/cgi-bin/gerenciador_solicitacao');
+});
+
+test('RegulaAí v1.7.9 AMB: reconhece siglas de agendamento/pendência, tabela sem classe, ícone alt, colore pendentes e ordena agendamentos no topo', () => {
+  const ctx = criarContextoSisregAmb({ cnsInicial: '700000000000001', comResultados: false });
+  const refHoje = new Date(2026, 11, 29); // 29/12/2026
+
+  // Tabela 1: table_listagem vazia (sem resultados)
+  const tblVazia = criarElementoMock('table', { className: 'table_listagem' });
+  const trV = criarElementoMock('tr');
+  trV.appendChild(criarElementoMock('td', { textContent: 'Filtros aplicados' }));
+  trV.appendChild(criarElementoMock('td', { textContent: '' }));
+  tblVazia.appendChild(trV);
+  ctx.document.body.appendChild(tblVazia);
+
+  // Tabela 2: SEM classe table_listagem (simulando layout alternativo do SISREG)
+  const tblAlt = criarElementoMock('table');
+  const mkRow = (cels, cls = '') => {
+    const tr = criarElementoMock('tr', { className: cls });
+    const tds = cels.map(item => {
+      if (item && typeof item === 'object' && item.tagName) {
+        tr.appendChild(item);
+        return item;
+      }
+      const td = criarElementoMock('td', { textContent: String(item) });
+      tr.appendChild(td);
+      return td;
+    });
+    tblAlt.appendChild(tr);
+    return { tr, tds };
+  };
+
+  mkRow(['Solicitação', 'Paciente', 'Procedimento', 'Unidade', 'Dt. Solic.', 'Dt. Agend.', 'Situação'], 'cabecalho');
+  // 1) Pendente com sigla SOL/PEN e palavras "UNIDADE" + "CENTRAL", sem data -> NÃO é descartada como cabeçalho e fica âmbar
+  const rowPenSigla = mkRow(['888001', 'SARA TESTE', 'CONSULTA EM GINECOLOGIA', 'UNIDADE CENTRAL DE SAUDE', '', '', 'SOL/PEN']);
+  // 2) Pendente solicitada HOJE com Dt. Agend. vazia -> fica âmbar (pendente), NÃO vira verde
+  const rowPenHoje = mkRow(['888002', 'SARA TESTE', 'CONSULTA EM ENDOCRINOLOGIA', 'USF TESTE', '29/12/2026', '', 'PENDENTE']);
+  // 3) Status exibido em ícone <img alt="Agendado"> com textContent vazio
+  const tdIcone = criarElementoMock('td');
+  const imgAg = criarElementoMock('img', { attrs: { alt: 'Agendado' } });
+  tdIcone.appendChild(imgAg);
+  const rowIcone = mkRow(['888003', 'SARA TESTE', 'EXAME LABORATORIAL', 'LAB CENTRAL', '10/12/2026', '08/01/2027', tdIcone]);
+  // 4) Agendamento com sigla AGD e hora com hífen/segundos
+  const rowAgd = mkRow(['888004', 'SARA TESTE', 'ULTRA-SONOGRAFIA PELVICA', 'CLINICA TESTE', '01/12/2026', '15/01/2027 - 09:30:00', 'AGD']);
+  // 5) AG/CONF, AGENDAMENTO, ATENDIDO e AUT -> todos reconhecidos como agendado
+  const rowAgConf = mkRow(['888005', 'SARA TESTE', 'ELETROCARDIOGRAMA', 'HOSP TESTE', '02/12/2026', '16/01/2027', 'AG/CONF']);
+  const rowAgSubst = mkRow(['888006', 'SARA TESTE', 'CONSULTA OFTALMOLOGIA', 'HOSP TESTE', '03/12/2026', '17/01/2027', 'AGENDAMENTO']);
+  const rowAtend = mkRow(['888007', 'SARA TESTE', 'CONSULTA PEDIATRIA', 'UBS TESTE', '04/12/2026', '18/01/2027', 'ATENDIDO']);
+  const rowAut = mkRow(['888008', 'SARA TESTE', 'RAIO X TORAX', 'CLINICA TESTE', '05/12/2026', '19/01/2027', 'AUT']);
+  // 6) AGENDADO com palavra ambígua no procedimento (NÃO pode virar devolvido/negado!)
+  const rowAmbProc = mkRow(['888009', 'SARA TESTE', 'REAVALIACAO DE EXAME NEGADO ANTERIOR', 'HOSP TESTE', '06/12/2026', '20/01/2027', 'AGENDADO']);
+
+  ctx.document.body.appendChild(tblAlt);
+
+  const res = ctx.window.__regulaAiExtrairResultadosAmb(refHoje);
+  assert.equal(res.total, 9);
+  assert.equal(res.contadores.pendente, 2);
+  assert.equal(res.contadores.agendado, 7);
+  assert.equal(res.contadores.devolvido, 0);
+
+  // Pendente com sigla SOL/PEN + "UNIDADE CENTRAL": lida e colorida em âmbar (#fef3c7 / #fde68a)
+  assert.equal(res.itens[0].codigo, '888001');
+  assert.equal(res.itens[0].categoria, 'pendente');
+  assert.equal(rowPenSigla.tr.style.backgroundColor, '#fef3c7');
+  assert.equal(rowPenSigla.tr.style.borderLeft, '4px solid #d97706');
+  assert.equal(rowPenSigla.tds[0].style.backgroundColor, '#fef3c7');
+  assert.equal(rowPenSigla.tds[6].style.backgroundColor, '#fde68a');
+
+  // Pendente solicitada hoje sem Dt. Agend.: NÃO fica verde!
+  assert.equal(res.itens[1].categoria, 'pendente');
+  assert.equal(res.itens[1].dataNaoVencida, false);
+  assert.equal(rowPenHoje.tr.style.backgroundColor, '#fef3c7');
+  assert.equal(rowPenHoje.tds[4].style.backgroundColor, '#fef3c7');
+
+  // Ícone <img alt="Agendado"> lido como agendado
+  assert.equal(res.itens[2].categoria, 'agendado');
+  assert.equal(res.itens[2].situacao, 'Agendado');
+  assert.equal(res.itens[2].dataNaoVencida, true);
+
+  // Siglas AGD (com hora "- 09:30:00"), AG/CONF, AGENDAMENTO, ATENDIDO e AUT
+  assert.equal(res.itens[3].categoria, 'agendado');
+  assert.equal(res.itens[3].dataHora, '15/01/2027 09:30');
+  assert.equal(res.itens[4].categoria, 'agendado');
+  assert.equal(res.itens[5].categoria, 'agendado');
+  assert.equal(res.itens[6].categoria, 'agendado');
+  assert.equal(res.itens[7].categoria, 'agendado');
+
+  // Procedimento com palavra "NEGADO" mas coluna Situação = "AGENDADO" -> continua AGENDADO (verde)!
+  assert.equal(res.itens[8].categoria, 'agendado');
+  assert.equal(res.itens[8].negado, false);
+  assert.equal(res.itens[8].dataNaoVencida, true);
+  assert.equal(rowAmbProc.tr.style.backgroundColor, '#dcfce7');
+
+  // Painel flutuante: agendamentos aparecem no TOPO antes das pendentes e mostra botão Atualizar
+  ctx.window.__manoMontarPainelFlutuante(null, { cns: '700000000000001' });
+  const ambResumo = ctx.document.getElementById('mano-float-amb-resumo');
+  const coletar = (node, cls, out = []) => {
+    if (String(node.className || '').split(/\s+/).includes(cls)) out.push(node);
+    for (const ch of node.children || []) coletar(ch, cls, out);
+    return out;
+  };
+  const cards = coletar(ambResumo, 'mf-amb-item');
+  assert.equal(cards.length, 9);
+  // Primeiro card no painel deve ser um agendamento (verde), não a linha pendente que veio primeiro na tabela
+  assert.equal(String(cards[0].className).includes('cat-agendado'), true);
+  assert.equal(coletar(ambResumo, 'mf-amb-refresh-btn').length, 1);
+  assert.ok(coletar(ambResumo, 'mf-amb-item-unidade').length >= 1);
 });

@@ -197,7 +197,7 @@ function criarTelaSisreg(pathname, bodyElements = [], chromeMock = undefined) {
   return { window, document, body };
 }
 
-test('RegulaAí v1.7.8: layout translúcido com slider, CNS em blocos, modo compacto, recolhido e botão Turbo', () => {
+test('RegulaAí v1.7.9: layout translúcido com slider, CNS em blocos, modo compacto, recolhido e botão Turbo', () => {
   const inpCns = criarEl('input', { name: 'nu_cns', type: 'text' });
   const btnPesq = criarEl('input', { name: 'btn_pesquisar', type: 'button', value: 'Pesquisar' });
   const ctx = criarTelaSisreg('/cgi-bin/cadweb50', [inpCns, btnPesq]);
@@ -247,7 +247,7 @@ test('RegulaAí v1.7.8: layout translúcido com slider, CNS em blocos, modo comp
   assert.equal(ctx.document.getElementById('mano-float-reabrir-lbl').textContent, 'RegulaAí · 1/5 ›');
 });
 
-test('RegulaAí v1.7.8 Turbo: avança Etapas 1→2→3→4 e para na Etapa 5 sem clicar em Enviar', () => {
+test('RegulaAí v1.7.9 Turbo: avança Etapas 1→2→3→4 e para na Etapa 5 sem clicar em Enviar', () => {
   const payload = {
     patient_id: 42,
     enviado_em: 5000,
@@ -341,7 +341,7 @@ test('RegulaAí v1.7.8 Turbo: avança Etapas 1→2→3→4 e para na Etapa 5 sem
   assert.equal(r5.motivo.includes('Etapa 5/5'), true);
 });
 
-test('RegulaAí v1.7.8 Turbo: para imediatamente em bairro fora da área, unidade pendente, exame não encontrado e anti-loop', () => {
+test('RegulaAí v1.7.9 Turbo: para imediatamente em bairro fora da área, unidade pendente, exame não encontrado e anti-loop', () => {
   // 1) Bairro fora da área (BOA VIAGEM)
   const tblB = criarEl('table');
   const trB = criarEl('tr');
@@ -416,7 +416,7 @@ test('RegulaAí v1.7.8 Turbo: para imediatamente em bairro fora da área, unidad
   assert.equal(rLoop.motivo.includes('mesma tela'), true);
 });
 
-test('RegulaAí v1.7.8 background.js: sanitizarEstadoTurbo nunca grava dados de paciente', () => {
+test('RegulaAí v1.7.9 background.js: sanitizarEstadoTurbo nunca grava dados de paciente', () => {
   const sandbox = {
     Date, Math, Number, String, Boolean, Array, Object, Set, RegExp, Promise, console,
     chrome: undefined
@@ -442,7 +442,7 @@ test('RegulaAí v1.7.8 background.js: sanitizarEstadoTurbo nunca grava dados de 
   assert.equal('cpf' in out, false);
 });
 
-test('RegulaAí v1.7.8 regressão: cabeçalho compacto sem sobreposição, transparência real em todas as partes e feedback visível no compacto', () => {
+test('RegulaAí v1.7.9 regressão: cabeçalho compacto sem sobreposição, transparência real em todas as partes e feedback visível no compacto', () => {
   const inpCns = criarEl('input', { name: 'nu_cns', type: 'text' });
   const btnPesq = criarEl('input', { name: 'btn_pesquisar', type: 'button', value: 'Pesquisar' });
   const ctx = criarTelaSisreg('/cgi-bin/cadweb50', [inpCns, btnPesq]);
@@ -492,7 +492,7 @@ test('RegulaAí v1.7.8 regressão: cabeçalho compacto sem sobreposição, trans
   assert.equal(CONTENT_JS.includes('#mano-float-widget:hover:not(.is-adjusting-opacity)'), true);
 });
 
-test('RegulaAí v1.7.8 regressão Turbo: Etapa 4 com max_count=1 após auto-preenchimento avança sem falso limite', () => {
+test('RegulaAí v1.7.9 regressão Turbo: Etapa 4 com max_count=1 após auto-preenchimento avança sem falso limite', () => {
   const payload = {
     patient_id: 99,
     enviado_em: 9900,
@@ -523,7 +523,7 @@ test('RegulaAí v1.7.8 regressão Turbo: Etapa 4 com max_count=1 após auto-pree
   assert.equal(btnAv4._clicks, 1);
 });
 
-test('RegulaAí v1.7.8 regressão Turbo: Etapa 3 com "TODAS" em upsexec/centralexec avança, mas "Selecione" bloqueia', () => {
+test('RegulaAí v1.7.9 regressão Turbo: Etapa 3 com "TODAS" em upsexec/centralexec avança, mas "Selecione" bloqueia', () => {
   const payload = {
     patient_id: 100,
     enviado_em: 10000,
@@ -582,7 +582,7 @@ test('RegulaAí v1.7.8 regressão Turbo: Etapa 3 com "TODAS" em upsexec/centrale
   assert.equal(btnOk2._clicks, 0);
 });
 
-test('RegulaAí v1.7.8 regressão Turbo: feedback de parada aparece no modo compacto fora do corpo oculto', () => {
+test('RegulaAí v1.7.9 regressão Turbo: feedback de parada aparece no modo compacto fora do corpo oculto', () => {
   const tblB = criarEl('table');
   const trB = criarEl('tr');
   const tdBLbl = criarEl('td', { textContent: 'Bairro:' });
