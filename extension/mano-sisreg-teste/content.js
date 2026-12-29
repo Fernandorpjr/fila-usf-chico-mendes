@@ -1,11 +1,11 @@
-// Content script do RegulaAí · SISREG III (v1.8.2)
+// Content script do RegulaAí · SISREG III (v1.8.3)
 // PRIVACIDADE E TRAVA DE SEGURANÇA:
 // 1. Nunca lê valores preenchidos nem textos de pacientes/operadores no diagnóstico.
 // 2. Nunca preenche ou toca na tela de login (usuario/senha).
 // 3. Nunca clica em Enviar/Confirmar nem aciona envio final automático de formulário.
 // 4. Preenche visivelmente apenas os campos mapeados no domínio sisregiii.saude.gov.br.
 (function () {
-  const MANO_EXT_VERSION = '1.8.2';
+  const MANO_EXT_VERSION = '1.8.3';
   const TIPOS_BOTAO = new Set(['button', 'submit', 'reset']);
 
   function ehElementoDoMano(el) {
@@ -3218,13 +3218,18 @@
     table[data-mano-amb-filtros="recolhidos"] {
       display: none !important;
     }
+    table[data-mano-amb-role="resultado"] tr[data-mano-amb-hidden="1"] {
+      display: none !important;
+    }
+    table[data-mano-amb-role="resultado"] tr[data-mano-amb-match="1"] td {
+      box-shadow: inset 0 2px 0 #2563eb, inset 0 -2px 0 #2563eb !important;
+    }
     #mano-amb-toolbar {
       display: flex !important;
-      align-items: center !important;
-      justify-content: space-between !important;
-      flex-wrap: wrap !important;
-      gap: 8px !important;
-      padding: 6px 10px !important;
+      flex-direction: column !important;
+      align-items: stretch !important;
+      gap: 6px !important;
+      padding: 7px 10px !important;
       margin: 6px 0 8px !important;
       background: #f8fafc !important;
       border: 1px solid #cbd5e1 !important;
@@ -3234,6 +3239,76 @@
       font-size: 12px !important;
       color: #0f172a !important;
       box-sizing: border-box !important;
+    }
+    #mano-amb-toolbar .mano-amb-tb-top {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      flex-wrap: wrap !important;
+      gap: 8px !important;
+    }
+    #mano-amb-toolbar .mano-amb-tb-search-row {
+      display: flex !important;
+      align-items: center !important;
+      flex-wrap: wrap !important;
+      gap: 6px !important;
+    }
+    #mano-amb-busca-input {
+      flex: 1 1 220px !important;
+      min-width: 180px !important;
+      padding: 5px 10px !important;
+      border: 1px solid #94a3b8 !important;
+      border-radius: 6px !important;
+      font-family: system-ui, -apple-system, 'Segoe UI', Arial, sans-serif !important;
+      font-size: 12px !important;
+      background: #ffffff !important;
+      color: #0f172a !important;
+      box-sizing: border-box !important;
+    }
+    #mano-amb-busca-input:focus {
+      outline: 2px solid #2563eb !important;
+      outline-offset: 0 !important;
+      border-color: #2563eb !important;
+    }
+    #mano-amb-busca-count {
+      font-size: 11.5px !important;
+      font-weight: 700 !important;
+      color: #1e3a8a !important;
+      padding: 2px 6px !important;
+      border-radius: 999px !important;
+      background: #dbeafe !important;
+      white-space: nowrap !important;
+    }
+    #mano-amb-busca-count.is-empty {
+      color: #b91c1c !important;
+      background: #fee2e2 !important;
+    }
+    #mano-amb-toolbar .mano-amb-tb-chips {
+      display: flex !important;
+      align-items: center !important;
+      flex-wrap: wrap !important;
+      gap: 4px !important;
+    }
+    #mano-amb-toolbar .mano-amb-tb-chip {
+      border: 1px solid #cbd5e1 !important;
+      background: #ffffff !important;
+      color: #334155 !important;
+      border-radius: 999px !important;
+      padding: 3px 9px !important;
+      font-family: system-ui, -apple-system, 'Segoe UI', Arial, sans-serif !important;
+      font-size: 11px !important;
+      font-weight: 700 !important;
+      cursor: pointer !important;
+      line-height: 1.25 !important;
+    }
+    #mano-amb-toolbar .mano-amb-tb-chip:hover {
+      background: #eff6ff !important;
+      border-color: #93c5fd !important;
+    }
+    #mano-amb-toolbar .mano-amb-tb-chip.is-active {
+      background: #0f3a6d !important;
+      color: #ffffff !important;
+      border-color: #0a2540 !important;
     }
     #mano-amb-toolbar .mano-amb-tb-info {
       display: flex !important;
@@ -3416,6 +3491,109 @@
     aplicarVisualPaginaAmb();
   }
 
+  function itemCombinaBuscaAmb(reg, termoRaw, filtroStatus) {
+    if (!reg || typeof reg !== 'object') return false;
+    const filtro = String(filtroStatus || 'todos');
+    if (filtro === 'futuro' && !reg.dataNaoVencida) return false;
+    if (filtro === 'pendente' && !(reg.categoria === 'pendente' && !reg.negado && !reg.devolvidaLaranja)) return false;
+    if (filtro === 'alerta' && !(reg.negado || reg.devolvidaLaranja || reg.categoria === 'devolvido')) return false;
+    if (filtro === 'agendado' && !(reg.categoria === 'agendado' || (reg.categoria !== 'devolvido' && reg.dataNaoVencida))) return false;
+    if (filtro === 'devolvido' && !(reg.categoria === 'devolvido' || reg.negado || reg.devolvidaLaranja)) return false;
+
+    const termoNorm = normTexto(termoRaw);
+    if (!termoNorm) return true;
+    const tokens = termoNorm.split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return true;
+
+    const baseBusca = reg.buscaNorm || normTexto([
+      reg.codigo || '',
+      reg.procedimento || '',
+      reg.unidade || '',
+      reg.situacao || '',
+      reg.dataHora || ''
+    ].join(' '));
+    const codLimpo = String(reg.codigo || '').replace(/\D/g, '');
+    return tokens.every(tok => {
+      if (baseBusca.includes(tok)) return true;
+      const digTok = tok.replace(/\D/g, '');
+      if (digTok.length >= 3 && codLimpo && codLimpo.includes(digTok)) return true;
+      return false;
+    });
+  }
+
+  function aplicarFiltroBuscaPaginaAmb(opcoes) {
+    const st = obterEstadoPainelFlutuante();
+    const termo = String(st.ambBuscaTexto || '').trim();
+    const filtro = st.ambPaginaFiltroStatus || 'todos';
+    const linhas = Array.isArray(st.ambLinhasDom) ? st.ambLinhasDom : [];
+    const temFiltroOuBusca = Boolean(termo) || filtro !== 'todos';
+
+    let visiveis = 0;
+    let primeiroMatch = null;
+    for (const reg of linhas) {
+      if (!reg || !reg.tr) continue;
+      const ok = itemCombinaBuscaAmb(reg, termo, filtro);
+      if (ok) {
+        visiveis += 1;
+        definirAttrAmb(reg.tr, 'data-mano-amb-hidden', '0');
+        definirAttrAmb(reg.tr, 'data-mano-amb-match', termo ? '1' : '0');
+        if (!primeiroMatch) primeiroMatch = reg.tr;
+      } else {
+        definirAttrAmb(reg.tr, 'data-mano-amb-hidden', '1');
+        definirAttrAmb(reg.tr, 'data-mano-amb-match', '0');
+      }
+    }
+
+    if (opcoes && opcoes.rolarParaPrimeiro && primeiroMatch && typeof primeiroMatch.scrollIntoView === 'function') {
+      try { primeiroMatch.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch {}
+    }
+
+    if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+      const inpPag = document.getElementById('mano-amb-busca-input');
+      if (inpPag && inpPag.value !== (st.ambBuscaTexto || '')) {
+        inpPag.value = st.ambBuscaTexto || '';
+      }
+      const countEl = document.getElementById('mano-amb-busca-count');
+      if (countEl) {
+        if (temFiltroOuBusca && linhas.length > 0) {
+          countEl.hidden = false;
+          countEl.textContent = visiveis === 0
+            ? `0 de ${linhas.length} encontrado(s)`
+            : `Mostrando ${visiveis} de ${linhas.length}`;
+          countEl.className = visiveis === 0 ? 'is-empty' : '';
+        } else {
+          countEl.hidden = true;
+          countEl.textContent = '';
+          countEl.className = '';
+        }
+      }
+      const btnLimpar = document.getElementById('mano-amb-busca-limpar');
+      if (btnLimpar) {
+        btnLimpar.hidden = !temFiltroOuBusca;
+      }
+      for (const key of ['todos', 'futuro', 'pendente', 'alerta']) {
+        const chipEl = document.getElementById(`mano-amb-chip-${key}`);
+        if (chipEl) {
+          chipEl.className = `mano-amb-tb-chip${filtro === key ? ' is-active' : ''}`;
+        }
+      }
+    }
+
+    const { uiDoc } = obterHostUiSisreg();
+    if (uiDoc && typeof uiDoc.getElementById === 'function') {
+      const inpPainel = uiDoc.getElementById('mano-float-amb-busca');
+      if (inpPainel && inpPainel.value !== (st.ambBuscaTexto || '')) {
+        inpPainel.value = st.ambBuscaTexto || '';
+      }
+      const listContainer = uiDoc.getElementById('mano-float-amb-list-container');
+      if (listContainer && st.ultimoResultadoAmb) {
+        atualizarListaCardsAmbPainel(listContainer, st.ultimoResultadoAmb, st);
+      }
+    }
+
+    return { total: linhas.length, visiveis, termo, filtro };
+  }
+
   function aplicarVisualPaginaAmb(resOpcional) {
     if (detectarTelaSisreg() !== 'consulta_amb') return null;
     if (typeof document === 'undefined') return null;
@@ -3458,6 +3636,9 @@
       toolbar = document.createElement('div');
       toolbar.id = 'mano-amb-toolbar';
 
+      const topRow = document.createElement('div');
+      topRow.className = 'mano-amb-tb-top';
+
       const info = document.createElement('div');
       info.className = 'mano-amb-tb-info';
       const title = document.createElement('span');
@@ -3490,8 +3671,89 @@
 
       actions.appendChild(btnFiltros);
       actions.appendChild(btnVisual);
-      toolbar.appendChild(info);
-      toolbar.appendChild(actions);
+      topRow.appendChild(info);
+      topRow.appendChild(actions);
+
+      const searchRow = document.createElement('div');
+      searchRow.id = 'mano-amb-search-row';
+      searchRow.className = 'mano-amb-tb-search-row';
+
+      const inpBusca = document.createElement('input');
+      inpBusca.id = 'mano-amb-busca-input';
+      inpBusca.type = 'search';
+      inpBusca.placeholder = '🔎 Buscar código, procedimento, unidade ou data...';
+      inpBusca.value = st.ambBuscaTexto || '';
+      if (typeof inpBusca.setAttribute === 'function') {
+        inpBusca.setAttribute('autocomplete', 'off');
+        inpBusca.setAttribute('aria-label', 'Buscar na tabela de resultados AMB');
+      }
+      if (typeof inpBusca.addEventListener === 'function') {
+        inpBusca.addEventListener('input', () => {
+          st.ambBuscaTexto = String(inpBusca.value || '');
+          aplicarFiltroBuscaPaginaAmb();
+        });
+        inpBusca.addEventListener('keydown', ev => {
+          if (ev && ev.key === 'Enter') {
+            if (typeof ev.preventDefault === 'function') ev.preventDefault();
+            aplicarFiltroBuscaPaginaAmb({ rolarParaPrimeiro: true });
+          } else if (ev && ev.key === 'Escape') {
+            st.ambBuscaTexto = '';
+            inpBusca.value = '';
+            aplicarFiltroBuscaPaginaAmb();
+          }
+        });
+      }
+
+      const btnLimparBusca = document.createElement('button');
+      btnLimparBusca.id = 'mano-amb-busca-limpar';
+      btnLimparBusca.type = 'button';
+      btnLimparBusca.className = 'mano-amb-tb-btn';
+      btnLimparBusca.textContent = '✕ Limpar';
+      btnLimparBusca.hidden = true;
+      if (typeof btnLimparBusca.addEventListener === 'function') {
+        btnLimparBusca.addEventListener('click', () => {
+          st.ambBuscaTexto = '';
+          st.ambPaginaFiltroStatus = 'todos';
+          inpBusca.value = '';
+          aplicarFiltroBuscaPaginaAmb();
+        });
+      }
+
+      const countEl = document.createElement('span');
+      countEl.id = 'mano-amb-busca-count';
+      countEl.hidden = true;
+
+      const chipsWrap = document.createElement('div');
+      chipsWrap.className = 'mano-amb-tb-chips';
+      const chipDefs = [
+        { key: 'todos', label: 'Todos' },
+        { key: 'futuro', label: '🟢 Futuros' },
+        { key: 'pendente', label: '🟡 Pendentes' },
+        { key: 'alerta', label: '🔴 Alertas' }
+      ];
+      for (const def of chipDefs) {
+        const chipBtn = document.createElement('button');
+        chipBtn.id = `mano-amb-chip-${def.key}`;
+        chipBtn.type = 'button';
+        chipBtn.className = `mano-amb-tb-chip${(st.ambPaginaFiltroStatus || 'todos') === def.key ? ' is-active' : ''}`;
+        chipBtn.textContent = def.label;
+        definirAttrAmb(chipBtn, 'data-amb-chip', def.key);
+        if (typeof chipBtn.addEventListener === 'function') {
+          chipBtn.addEventListener('click', () => {
+            st.ambPaginaFiltroStatus = def.key;
+            aplicarFiltroBuscaPaginaAmb();
+          });
+        }
+        chipsWrap.appendChild(chipBtn);
+      }
+
+      searchRow.appendChild(inpBusca);
+      searchRow.appendChild(btnLimparBusca);
+      searchRow.appendChild(countEl);
+      searchRow.appendChild(chipsWrap);
+
+      toolbar.appendChild(topRow);
+      toolbar.appendChild(searchRow);
 
       if (primeiraTabelaFiltro && primeiraTabelaFiltro.parentNode && typeof primeiraTabelaFiltro.parentNode.insertBefore === 'function') {
         primeiraTabelaFiltro.parentNode.insertBefore(toolbar, primeiraTabelaFiltro);
@@ -3517,8 +3779,14 @@
         btnVisual.textContent = visualLimpo ? '✨ Visual melhorado' : '📄 Visual original';
         btnVisual.className = `mano-amb-tb-btn${visualLimpo ? ' is-active' : ''}`;
       }
+      const searchRowEl = typeof document.getElementById === 'function' ? document.getElementById('mano-amb-search-row') : null;
+      if (searchRowEl) {
+        const temResultados = Array.isArray(st.ambLinhasDom) && st.ambLinhasDom.length > 0;
+        searchRowEl.hidden = !temResultados;
+      }
     }
 
+    aplicarFiltroBuscaPaginaAmb();
     sincronizarBotoesAmbPainel(st);
     return { visualLimpo, filtrosRecolhidos };
   }
@@ -3577,6 +3845,7 @@
 
     const contadores = { agendado: 0, pendente: 0, devolvido: 0, outro: 0 };
     const itens = [];
+    const linhasDom = [];
     const vistos = new Set();
     let rowIdxGlobal = 0;
 
@@ -3775,7 +4044,17 @@
           situacao,
           categoria,
           procedimento: procedimento || 'Solicitação ambulatorial',
-          unidade
+          unidade,
+          _rowIdx: linhasDom.length
+        });
+        linhasDom.push({
+          tr,
+          codigo,
+          categoria,
+          dataNaoVencida,
+          negado: ehNegado,
+          devolvidaLaranja: ehDevolvidaLaranja,
+          buscaNorm: normTexto(`${codigo} ${procedimento} ${unidade} ${situacao} ${dataHora} ${textoLinha}`)
         });
         if (ehNegado) {
           destacarLinhaNegadaEscuraAmb(tr, celulasEls);
@@ -3823,6 +4102,9 @@
       itens
     };
     if (detectarTelaSisreg() === 'consulta_amb') {
+      const stAmbDom = obterEstadoPainelFlutuante();
+      stAmbDom.ambLinhasDom = linhasDom;
+      stAmbDom.ultimoResultadoAmb = resultado;
       aplicarVisualPaginaAmb(resultado);
     }
     return resultado;
@@ -4449,6 +4731,35 @@
       color: #ffffff !important;
       border-color: #0a2540 !important;
     }
+    .mf-amb-search-wrap {
+      margin: 2px 0 !important;
+    }
+    #mano-float-amb-busca {
+      width: 100% !important;
+      padding: 4px 8px !important;
+      border: 1px solid #94a3b8 !important;
+      border-radius: 6px !important;
+      font-size: 11px !important;
+      background: #ffffff !important;
+      color: #0f172a !important;
+      box-sizing: border-box !important;
+    }
+    #mano-float-amb-busca:focus {
+      outline: 2px solid #2563eb !important;
+      outline-offset: 0 !important;
+      border-color: #2563eb !important;
+    }
+    .mf-amb-jump-btn {
+      border: 1px solid #93c5fd !important;
+      background: #eff6ff !important;
+      color: #1e40af !important;
+      border-radius: 5px !important;
+      padding: 1px 6px !important;
+      font-size: 10px !important;
+      font-weight: 700 !important;
+      cursor: pointer !important;
+    }
+    .mf-amb-jump-btn:hover { background: #dbeafe !important; }
     .mf-amb-item-meta {
       display: flex !important;
       align-items: center !important;
@@ -4707,6 +5018,10 @@
         opacidade: 86,
         ambVisualLimpo: true,
         ambFiltrosRecolhidos: false,
+        ambBuscaTexto: '',
+        ambPaginaFiltroStatus: 'todos',
+        ambLinhasDom: [],
+        ultimoResultadoAmb: null,
         ultimoResumoAmbVisual: null,
         payload: null,
         ambPayload: null,
@@ -5101,92 +5416,17 @@
     return 4;
   }
 
-  function renderizarResumoAmbPainel(container, st) {
-    if (!container) return;
-    while (container.firstChild) container.removeChild(container.firstChild);
-    const res = extrairResultadosConsultaAmb();
+  function atualizarListaCardsAmbPainel(listContainer, res, st) {
+    if (!listContainer) return;
+    while (listContainer.firstChild) listContainer.removeChild(listContainer.firstChild);
+    const containerDoc = (listContainer && listContainer.ownerDocument) || obterHostUiSisreg().uiDoc || document;
+    const filtroAtual = (st && st.ambFiltroCat) || 'todos';
+    const termoBusca = (st && st.ambBuscaTexto) || '';
+    const linhasDom = (st && Array.isArray(st.ambLinhasDom)) ? st.ambLinhasDom : [];
 
-    const containerDoc = (container && container.ownerDocument) || obterHostUiSisreg().uiDoc || document;
-    const headRow = containerDoc.createElement('div');
-    headRow.className = 'mf-amb-head';
-    const headTxt = containerDoc.createElement('span');
-    headTxt.textContent = res && res.total > 0
-      ? `${res.total} solicitação(ões)`
-      : 'Consulta AMB';
-    const btnRefresh = containerDoc.createElement('button');
-    btnRefresh.type = 'button';
-    btnRefresh.className = 'mf-amb-refresh-btn';
-    btnRefresh.textContent = '🔄 Atualizar';
-    if (typeof btnRefresh.addEventListener === 'function') {
-      btnRefresh.addEventListener('click', () => {
-        renderizarResumoAmbPainel(container, st);
-      });
-    }
-    headRow.appendChild(headTxt);
-    headRow.appendChild(btnRefresh);
-    container.appendChild(headRow);
-
-    const toolsRow = containerDoc.createElement('div');
-    toolsRow.className = 'mf-amb-tools';
-    const btnFiltrosPainel = containerDoc.createElement('button');
-    btnFiltrosPainel.id = 'mano-float-amb-btn-filtros';
-    btnFiltrosPainel.type = 'button';
-    btnFiltrosPainel.className = `mf-amb-tool-btn${st && st.ambFiltrosRecolhidos ? ' is-active' : ''}`;
-    btnFiltrosPainel.textContent = st && st.ambFiltrosRecolhidos ? '🔽 Mostrar filtros' : '🔼 Recolher filtros';
-    if (typeof btnFiltrosPainel.addEventListener === 'function') {
-      btnFiltrosPainel.addEventListener('click', alternarFiltrosPaginaAmb);
-    }
-    const visualAtivo = !st || st.ambVisualLimpo !== false;
-    const btnVisualPainel = containerDoc.createElement('button');
-    btnVisualPainel.id = 'mano-float-amb-btn-visual';
-    btnVisualPainel.type = 'button';
-    btnVisualPainel.className = `mf-amb-tool-btn${visualAtivo ? ' is-active' : ''}`;
-    btnVisualPainel.textContent = visualAtivo ? '✨ Visual melhorado' : '📄 Visual original';
-    if (typeof btnVisualPainel.addEventListener === 'function') {
-      btnVisualPainel.addEventListener('click', alternarVisualLimpoPaginaAmb);
-    }
-    toolsRow.appendChild(btnFiltrosPainel);
-    toolsRow.appendChild(btnVisualPainel);
-    container.appendChild(toolsRow);
-
-    if (!res || res.total === 0) {
-      const vazioEl = containerDoc.createElement('div');
-      vazioEl.className = 'mf-amb-empty';
-      vazioEl.textContent = 'Informe ou preencha o CNS e clique em Pesquisar para ver o resumo colorido aqui.';
-      container.appendChild(vazioEl);
-      return;
-    }
-
-    const filtroAtual = st.ambFiltroCat || 'todos';
-    const chipsRow = containerDoc.createElement('div');
-    chipsRow.className = 'mf-amb-chips';
-    const defs = [
-      { key: 'todos', label: `Todos (${res.total})`, cls: '' },
-      { key: 'agendado', label: `Agendados (${res.contadores.agendado || 0})`, cls: 'cat-agendado' },
-      { key: 'pendente', label: `Pendentes (${res.contadores.pendente || 0})`, cls: 'cat-pendente' },
-      { key: 'devolvido', label: `Devolvidos (${res.contadores.devolvido || 0})`, cls: 'cat-devolvido' }
-    ];
-    for (const def of defs) {
-      const chip = containerDoc.createElement('button');
-      chip.type = 'button';
-      chip.className = `mf-amb-chip${def.cls ? ` ${def.cls}` : ''}${filtroAtual === def.key ? ' active' : ''}`;
-      chip.textContent = def.label;
-      if (typeof chip.addEventListener === 'function') {
-        chip.addEventListener('click', () => {
-          st.ambFiltroCat = def.key;
-          renderizarResumoAmbPainel(container, st);
-        });
-      }
-      chipsRow.appendChild(chip);
-    }
-    container.appendChild(chipsRow);
-
-    const filtrados = filtroAtual === 'todos'
-      ? res.itens
-      : (filtroAtual === 'agendado'
-        ? res.itens.filter(item => item.categoria === 'agendado' || (item.categoria !== 'devolvido' && item.dataNaoVencida))
-        : res.itens.filter(item => item.categoria === filtroAtual));
-
+    const filtrados = (res && Array.isArray(res.itens) ? res.itens : []).filter(item =>
+      itemCombinaBuscaAmb(item, termoBusca, filtroAtual)
+    );
     const ordenados = filtrados.slice().sort((a, b) => rankPrioridadeItemAmb(a) - rankPrioridadeItemAmb(b));
 
     const listEl = containerDoc.createElement('div');
@@ -5194,7 +5434,9 @@
     if (ordenados.length === 0) {
       const semEl = containerDoc.createElement('div');
       semEl.className = 'mf-amb-empty';
-      semEl.textContent = 'Nenhum item nesta categoria.';
+      semEl.textContent = termoBusca
+        ? `Nenhum item encontrado para "${termoBusca}".`
+        : 'Nenhum item nesta categoria.';
       listEl.appendChild(semEl);
     } else {
       for (const item of ordenados) {
@@ -5253,11 +5495,153 @@
           metaEl.appendChild(btnCod);
         }
 
+        const regDom = (typeof item._rowIdx === 'number' && linhasDom[item._rowIdx])
+          ? linhasDom[item._rowIdx]
+          : (item.codigo ? linhasDom.find(r => r && r.codigo === item.codigo) : null);
+        if (regDom && regDom.tr) {
+          const btnVer = containerDoc.createElement('button');
+          btnVer.type = 'button';
+          btnVer.className = 'mf-amb-jump-btn';
+          btnVer.textContent = '📍 Ver';
+          if (typeof btnVer.addEventListener === 'function') {
+            btnVer.addEventListener('click', () => {
+              for (const outro of linhasDom) {
+                if (outro && outro.tr) definirAttrAmb(outro.tr, 'data-mano-amb-match', '0');
+              }
+              definirAttrAmb(regDom.tr, 'data-mano-amb-hidden', '0');
+              definirAttrAmb(regDom.tr, 'data-mano-amb-match', '1');
+              if (typeof regDom.tr.scrollIntoView === 'function') {
+                try { regDom.tr.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch {}
+              }
+            });
+          }
+          metaEl.appendChild(btnVer);
+        }
+
         card.appendChild(metaEl);
         listEl.appendChild(card);
       }
     }
-    container.appendChild(listEl);
+    listContainer.appendChild(listEl);
+  }
+
+  function renderizarResumoAmbPainel(container, st) {
+    if (!container) return;
+    while (container.firstChild) container.removeChild(container.firstChild);
+    const res = extrairResultadosConsultaAmb();
+    if (st && typeof st === 'object') {
+      st.ultimoResultadoAmb = res;
+    }
+
+    const containerDoc = (container && container.ownerDocument) || obterHostUiSisreg().uiDoc || document;
+    const headRow = containerDoc.createElement('div');
+    headRow.className = 'mf-amb-head';
+    const headTxt = containerDoc.createElement('span');
+    headTxt.textContent = res && res.total > 0
+      ? `${res.total} solicitação(ões)`
+      : 'Consulta AMB';
+    const btnRefresh = containerDoc.createElement('button');
+    btnRefresh.type = 'button';
+    btnRefresh.className = 'mf-amb-refresh-btn';
+    btnRefresh.textContent = '🔄 Atualizar';
+    if (typeof btnRefresh.addEventListener === 'function') {
+      btnRefresh.addEventListener('click', () => {
+        renderizarResumoAmbPainel(container, st);
+      });
+    }
+    headRow.appendChild(headTxt);
+    headRow.appendChild(btnRefresh);
+    container.appendChild(headRow);
+
+    const toolsRow = containerDoc.createElement('div');
+    toolsRow.className = 'mf-amb-tools';
+    const btnFiltrosPainel = containerDoc.createElement('button');
+    btnFiltrosPainel.id = 'mano-float-amb-btn-filtros';
+    btnFiltrosPainel.type = 'button';
+    btnFiltrosPainel.className = `mf-amb-tool-btn${st && st.ambFiltrosRecolhidos ? ' is-active' : ''}`;
+    btnFiltrosPainel.textContent = st && st.ambFiltrosRecolhidos ? '🔽 Mostrar filtros' : '🔼 Recolher filtros';
+    if (typeof btnFiltrosPainel.addEventListener === 'function') {
+      btnFiltrosPainel.addEventListener('click', alternarFiltrosPaginaAmb);
+    }
+    const visualAtivo = !st || st.ambVisualLimpo !== false;
+    const btnVisualPainel = containerDoc.createElement('button');
+    btnVisualPainel.id = 'mano-float-amb-btn-visual';
+    btnVisualPainel.type = 'button';
+    btnVisualPainel.className = `mf-amb-tool-btn${visualAtivo ? ' is-active' : ''}`;
+    btnVisualPainel.textContent = visualAtivo ? '✨ Visual melhorado' : '📄 Visual original';
+    if (typeof btnVisualPainel.addEventListener === 'function') {
+      btnVisualPainel.addEventListener('click', alternarVisualLimpoPaginaAmb);
+    }
+    toolsRow.appendChild(btnFiltrosPainel);
+    toolsRow.appendChild(btnVisualPainel);
+    container.appendChild(toolsRow);
+
+    if (!res || res.total === 0) {
+      const vazioEl = containerDoc.createElement('div');
+      vazioEl.className = 'mf-amb-empty';
+      vazioEl.textContent = 'Informe ou preencha o CNS e clique em Pesquisar para ver o resumo colorido aqui.';
+      container.appendChild(vazioEl);
+      return;
+    }
+
+    const searchWrap = containerDoc.createElement('div');
+    searchWrap.className = 'mf-amb-search-wrap';
+    const inpPainelBusca = containerDoc.createElement('input');
+    inpPainelBusca.id = 'mano-float-amb-busca';
+    inpPainelBusca.type = 'search';
+    inpPainelBusca.placeholder = '🔎 Filtrar código, exame ou unidade...';
+    inpPainelBusca.value = (st && st.ambBuscaTexto) || '';
+    if (typeof inpPainelBusca.setAttribute === 'function') {
+      inpPainelBusca.setAttribute('autocomplete', 'off');
+      inpPainelBusca.setAttribute('aria-label', 'Filtrar resultados AMB');
+    }
+    if (typeof inpPainelBusca.addEventListener === 'function') {
+      inpPainelBusca.addEventListener('input', () => {
+        if (st) st.ambBuscaTexto = String(inpPainelBusca.value || '');
+        aplicarFiltroBuscaPaginaAmb();
+      });
+      inpPainelBusca.addEventListener('keydown', ev => {
+        if (ev && ev.key === 'Enter') {
+          if (typeof ev.preventDefault === 'function') ev.preventDefault();
+          aplicarFiltroBuscaPaginaAmb({ rolarParaPrimeiro: true });
+        } else if (ev && ev.key === 'Escape') {
+          if (st) st.ambBuscaTexto = '';
+          inpPainelBusca.value = '';
+          aplicarFiltroBuscaPaginaAmb();
+        }
+      });
+    }
+    searchWrap.appendChild(inpPainelBusca);
+    container.appendChild(searchWrap);
+
+    const filtroAtual = st.ambFiltroCat || 'todos';
+    const chipsRow = containerDoc.createElement('div');
+    chipsRow.className = 'mf-amb-chips';
+    const defs = [
+      { key: 'todos', label: `Todos (${res.total})`, cls: '' },
+      { key: 'agendado', label: `Agendados (${res.contadores.agendado || 0})`, cls: 'cat-agendado' },
+      { key: 'pendente', label: `Pendentes (${res.contadores.pendente || 0})`, cls: 'cat-pendente' },
+      { key: 'devolvido', label: `Devolvidos (${res.contadores.devolvido || 0})`, cls: 'cat-devolvido' }
+    ];
+    for (const def of defs) {
+      const chip = containerDoc.createElement('button');
+      chip.type = 'button';
+      chip.className = `mf-amb-chip${def.cls ? ` ${def.cls}` : ''}${filtroAtual === def.key ? ' active' : ''}`;
+      chip.textContent = def.label;
+      if (typeof chip.addEventListener === 'function') {
+        chip.addEventListener('click', () => {
+          st.ambFiltroCat = def.key;
+          renderizarResumoAmbPainel(container, st);
+        });
+      }
+      chipsRow.appendChild(chip);
+    }
+    container.appendChild(chipsRow);
+
+    const listContainer = containerDoc.createElement('div');
+    listContainer.id = 'mano-float-amb-list-container';
+    container.appendChild(listContainer);
+    atualizarListaCardsAmbPainel(listContainer, res, st);
   }
 
   function montarOuAtualizarPainelFlutuanteSisreg(payloadForcado, ambPayloadForcado) {
@@ -6458,6 +6842,7 @@
   window.__regulaAiExtrairDataAvisos = extrairDataRecenteAvisosSisreg;
   window.__regulaAiVerificarSisregMonitor = inspecionarMudancaSisregTela;
   window.__regulaAiAplicarVisualAmb = aplicarVisualPaginaAmb;
+  window.__regulaAiFiltrarTabelaAmb = aplicarFiltroBuscaPaginaAmb;
 
   try {
     const telaInit = detectarTelaSisreg();

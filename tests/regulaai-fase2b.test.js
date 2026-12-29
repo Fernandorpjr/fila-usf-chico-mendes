@@ -1148,3 +1148,110 @@ test('RegulaAí v1.8.2 AMB: visual limpo da página, zebra sem bloco cinza, tabe
   assert.equal(resGet.prefs.ambVisualLimpo, false);
   assert.equal(resGet.prefs.ambFiltrosRecolhidos, true);
 });
+
+test('RegulaAí v1.8.3 AMB: busca rápida por código/exame e chips de status filtram a tabela e sincronizam com o painel flutuante', () => {
+  const ctx = criarContextoSisregAmb({ cnsInicial: '700000000000001', comResultados: false });
+  const refHoje = new Date(2026, 11, 29);
+
+  const tblRes = criarElementoMock('table', { className: 'table_listagem' });
+  const mkRow = (cels, cls = '') => {
+    const tr = criarElementoMock('tr', { className: cls });
+    for (const txt of cels) tr.appendChild(criarElementoMock('td', { textContent: txt }));
+    tblRes.appendChild(tr);
+    return tr;
+  };
+  mkRow(['Solicitação', 'Paciente', 'Procedimento', 'Dt. Solic.', 'Dt. Agend.', 'Situação'], 'cabecalho');
+  const trPassado = mkRow(['920001', 'ANA TESTE', 'CONSULTA ANTIGA', '01/10/2026', '10/11/2026', 'AGENDADO']);
+  const trFuturo = mkRow(['920002', 'ANA TESTE', 'ULTRA-SONOGRAFIA DE ABDÔMEN TOTAL', '10/12/2026', '20/01/2027', 'AGENDADO']);
+  const trPendente = mkRow(['920003', 'ANA TESTE', 'CONSULTA EM CARDIOLOGIA', '12/12/2026', '', 'PENDENTE']);
+  const trNegado = mkRow(['920004', 'ANA TESTE', 'RESSONÂNCIA DE CRÂNIO', '05/12/2026', '', 'NEG']);
+  ctx.document.body.appendChild(tblRes);
+
+  const res = ctx.window.__regulaAiExtrairResultadosAmb(refHoje);
+  assert.equal(res.total, 4);
+  ctx.window.__manoMontarPainelFlutuante(null, { cns: '700000000000001' });
+
+  const inpPag = ctx.document.getElementById('mano-amb-busca-input');
+  const inpPainel = ctx.document.getElementById('mano-float-amb-busca');
+  const countEl = ctx.document.getElementById('mano-amb-busca-count');
+  const btnLimpar = ctx.document.getElementById('mano-amb-busca-limpar');
+  const chipFuturo = ctx.document.getElementById('mano-amb-chip-futuro');
+  const chipAlerta = ctx.document.getElementById('mano-amb-chip-alerta');
+  const listContainer = ctx.document.getElementById('mano-float-amb-list-container');
+  assert.ok(inpPag && inpPainel && countEl && btnLimpar && chipFuturo && chipAlerta && listContainer);
+
+  // Input da busca é ignorado no diagnóstico
+  const diag = ctx.window.__manoColetarDiagnosticoSisreg();
+  assert.equal(diag.ok, true);
+  assert.equal(diag.estruturaCampos.some(c => c.id === 'mano-amb-busca-input'), false);
+
+  const contarCards = () => {
+    const acc = [];
+    const vis = n => {
+      if (String(n.className || '').split(/\s+/).includes('mf-amb-item')) acc.push(n);
+      for (const ch of n.children || []) vis(ch);
+    };
+    vis(listContainer);
+    return acc.length;
+  };
+  assert.equal(contarCards(), 4);
+
+  // 1) Busca por código parcial -> mostra somente 920002 com destaque e sincroniza painel
+  inpPag.value = '920002';
+  (inpPag._events.input || []).forEach(fn => fn());
+  assert.equal(trFuturo.getAttribute('data-mano-amb-hidden'), '0');
+  assert.equal(trFuturo.getAttribute('data-mano-amb-match'), '1');
+  assert.equal(trPassado.getAttribute('data-mano-amb-hidden'), '1');
+  assert.equal(trPendente.getAttribute('data-mano-amb-hidden'), '1');
+  assert.equal(trNegado.getAttribute('data-mano-amb-hidden'), '1');
+  assert.equal(countEl.hidden, false);
+  assert.equal(countEl.textContent, 'Mostrando 1 de 4');
+  assert.equal(btnLimpar.hidden, false);
+  assert.equal(inpPainel.value, '920002');
+  assert.equal(contarCards(), 1);
+
+  // 2) Busca pelo painel flutuante sem acento e múltiplas palavras ("ultra abdomen")
+  inpPainel.value = 'ultra abdomen';
+  (inpPainel._events.input || []).forEach(fn => fn());
+  assert.equal(inpPag.value, 'ultra abdomen');
+  assert.equal(trFuturo.getAttribute('data-mano-amb-hidden'), '0');
+  assert.equal(trPassado.getAttribute('data-mano-amb-hidden'), '1');
+  assert.equal(contarCards(), 1);
+
+  // 3) Limpar restaura todas as 4 linhas
+  (btnLimpar._events.click || []).forEach(fn => fn());
+  assert.equal(inpPag.value, '');
+  assert.equal(inpPainel.value, '');
+  assert.equal(countEl.hidden, true);
+  assert.equal(btnLimpar.hidden, true);
+  assert.equal(trPassado.getAttribute('data-mano-amb-hidden'), '0');
+  assert.equal(trFuturo.getAttribute('data-mano-amb-hidden'), '0');
+  assert.equal(trPendente.getAttribute('data-mano-amb-hidden'), '0');
+  assert.equal(trNegado.getAttribute('data-mano-amb-hidden'), '0');
+  assert.equal(contarCards(), 4);
+
+  // 4) Chip Futuros -> só agendamento futuro
+  (chipFuturo._events.click || []).forEach(fn => fn());
+  assert.equal(trFuturo.getAttribute('data-mano-amb-hidden'), '0');
+  assert.equal(trPassado.getAttribute('data-mano-amb-hidden'), '1');
+  assert.equal(trPendente.getAttribute('data-mano-amb-hidden'), '1');
+  assert.equal(trNegado.getAttribute('data-mano-amb-hidden'), '1');
+  assert.equal(countEl.textContent, 'Mostrando 1 de 4');
+
+  // 5) Chip Alertas -> só NEG/DEV/CAN
+  (chipAlerta._events.click || []).forEach(fn => fn());
+  assert.equal(trNegado.getAttribute('data-mano-amb-hidden'), '0');
+  assert.equal(trFuturo.getAttribute('data-mano-amb-hidden'), '1');
+  assert.equal(trPassado.getAttribute('data-mano-amb-hidden'), '1');
+  assert.equal(trPendente.getAttribute('data-mano-amb-hidden'), '1');
+
+  // 6) Escape no input limpa busca
+  (btnLimpar._events.click || []).forEach(fn => fn());
+  inpPag.value = '920003';
+  (inpPag._events.input || []).forEach(fn => fn());
+  assert.equal(trPendente.getAttribute('data-mano-amb-hidden'), '0');
+  assert.equal(trFuturo.getAttribute('data-mano-amb-hidden'), '1');
+  (inpPag._events.keydown || []).forEach(fn => fn({ key: 'Escape' }));
+  assert.equal(inpPag.value, '');
+  assert.equal(trFuturo.getAttribute('data-mano-amb-hidden'), '0');
+});
