@@ -1,8 +1,8 @@
-// Extensão PEC → Fila & WhatsApp (v0.2.1)
+// Extensão PEC → Fila & WhatsApp (v0.2.2)
 // Injeta botões circulares discretos (Fila e WhatsApp) no estilo do e-SUS PEC
 // e mantém o coletor estrutural somente leitura acessível via popup (zero PII).
 (function () {
-  const PEC_WA_VERSION = '0.2.1';
+  const PEC_WA_VERSION = '0.2.2';
   const POPPER_IGNORAR_TESTIDS = new Set([
     'EventoAgendamentoPopperButton.button',
     'ContainerAgendamentoConsulta.container',
@@ -659,6 +659,32 @@
     return '';
   }
 
+  function coletarBlocosTextoSemPecWa(el, out = []) {
+    if (!el || ehElementoPecWa(el)) return out;
+    const tid = getAttr(el, 'data-testid');
+    if (tid === 'MenuAcoesAgendamento.button') return out;
+    if (el.nodeType === 3) {
+      const t = String(el.nodeValue || '').replace(/\s+/g, ' ').trim();
+      if (t) out.push(t);
+      return out;
+    }
+    const children = el.children || el.childNodes;
+    if (children && children.length > 0) {
+      const tamanhoAntes = out.length;
+      for (const ch of Array.from(children)) {
+        coletarBlocosTextoSemPecWa(ch, out);
+      }
+      if (out.length === tamanhoAntes) {
+        const t = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (t) out.push(t);
+      }
+      return out;
+    }
+    const t = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (t) out.push(t);
+    return out;
+  }
+
   function lerTextoSemPecWa(el) {
     if (!el || ehElementoPecWa(el)) return '';
     if (el.nodeType === 3) return String(el.nodeValue || '');
@@ -809,11 +835,27 @@
     return '';
   }
 
+  const REGEX_CORTE_METADATA_PEC = [
+    /\b(?:observa[cç][oõ]es?|obs\.?)\s*[:\-]?[\s\S]*$/i,
+    /\be-?mail\s+(?:n[aã]o\s+)?enviado[\s\S]*$/i,
+    /\b(?:atendimento\s+(?:realizado|em\s+andamento|cancelado|finalizado)|aguardando\s+atendimento|n[aã]o\s+compareceu|n[aã]o\s+aguardando|cidad[aã]o\s+faltou|escuta\s+inicial|em\s+escuta|em\s+atendimento|consulta\s+agendada|agendamento\s+confirmado|agendamento\s+cancelado|demanda\s+espont[aâ]nea)[\s\S]*$/i,
+    /\b(?:telefone|celular|contato|cns|cpf|prontu[aá]rio|data\s+de\s+nascimento|nascimento|idade|sexo|m[aã]e|motivo|profissional|equipe)\s*[:\-][\s\S]*$/i
+  ];
+
   function limparNomePacientePec(textoBruto, matchTelRaw) {
     let s = String(textoBruto || '').replace(/\s+/g, ' ').trim();
     if (!s) return '';
+    // Corta tudo a partir de observações, status de atendimento, e-mail ou rótulos de campo do PEC
+    for (const rx of REGEX_CORTE_METADATA_PEC) {
+      s = s.replace(rx, ' ');
+    }
     if (matchTelRaw) {
-      s = s.replace(matchTelRaw, ' ');
+      const idxTel = s.indexOf(matchTelRaw);
+      if (idxTel > 2) {
+        s = s.slice(0, idxTel);
+      } else {
+        s = s.replace(matchTelRaw, ' ');
+      }
     }
     // Remove telefones residuais, horários, datas, CNS/CPF, idades e status curtos
     s = s.replace(/(?:\+?\s*55[\s-]*)?(?:\(\s*\d{2}\s*\)|\b\d{2}\b)?[\s.-]*9?\d{4}[\s.-]*\d{4}\b/g, ' ');
@@ -828,6 +870,13 @@
     return s.slice(0, 160);
   }
 
+  function pareceNomePacienteValidoPec(candidato) {
+    const s = String(candidato || '').trim();
+    if (s.length < 3) return false;
+    const letras = s.match(/[A-Za-zÀ-ÿ]/g) || [];
+    return letras.length >= 3;
+  }
+
   function extrairDadosCardAgendamentoPec(container) {
     if (!container) {
       return { nome: '', telefone: '', data: '', horario: '', profissional: '' };
@@ -835,10 +884,25 @@
     const btnPopper = typeof container.querySelector === 'function'
       ? container.querySelector('[data-testid="EventoAgendamentoPopperButton.button"]')
       : null;
-    const textoBase = lerTextoSemPecWa(btnPopper || container);
+    const alvoLeitura = btnPopper || container;
+    const textoBase = lerTextoSemPecWa(alvoLeitura);
     const mTel = textoBase.match(REGEX_TEL_CARD_PEC);
-    const telefone = mTel ? formatarTelefonePec(mTel[0]) : '';
-    const nome = limparNomePacientePec(textoBase, mTel ? mTel[0] : '');
+    const telRaw = mTel ? mTel[0] : '';
+    const telefone = telRaw ? formatarTelefonePec(telRaw) : '';
+
+    let nome = '';
+    const blocos = coletarBlocosTextoSemPecWa(alvoLeitura);
+    for (const bloco of blocos) {
+      const limpo = limparNomePacientePec(bloco, telRaw);
+      if (pareceNomePacienteValidoPec(limpo)) {
+        nome = limpo;
+        break;
+      }
+    }
+    if (!nome) {
+      nome = limparNomePacientePec(textoBase, telRaw);
+    }
+
     const data = extrairDataCardAgendamentoPec(container);
     const horario = extrairHorarioCardAgendamentoPec(container);
     const profissional = extrairProfissionalAgendaPec();

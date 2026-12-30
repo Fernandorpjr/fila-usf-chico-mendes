@@ -174,10 +174,10 @@ function criarContextoPec(pathname, montarDom, chromeMock) {
   return { window, document, head, body };
 }
 
-test('Extensão PEC → Fila & WhatsApp v0.2.1: manifesto restrito e trava estática de segurança', () => {
+test('Extensão PEC → Fila & WhatsApp v0.2.2: manifesto restrito e trava estática de segurança', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'manifest.json'), 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '0.2.1');
+  assert.equal(manifest.version, '0.2.2');
   assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage']);
   assert.deepEqual(manifest.host_permissions, [
     'https://esus.recife.pe.gov.br/*',
@@ -194,7 +194,7 @@ test('Extensão PEC → Fila & WhatsApp v0.2.1: manifesto restrito e trava está
     assert.equal(/XMLHttpRequest/.test(src), false, `${nome} não pode usar XMLHttpRequest`);
     assert.equal(/localStorage|storage\.local/.test(src), false, `${nome} não pode usar storage persistente`);
   }
-  assert.equal(POPUP_HTML.includes('v0.2.1'), true);
+  assert.equal(POPUP_HTML.includes('v0.2.2'), true);
   assert.equal(POPUP_HTML.includes('Somente RAM'), true);
 
   // coletarDiagnosticoPecSomenteLeitura continua sem ler .value
@@ -205,7 +205,7 @@ test('Extensão PEC → Fila & WhatsApp v0.2.1: manifesto restrito e trava está
   assert.equal(/\.value\b/.test(trechoDiag), false, 'coletarDiagnosticoPecSomenteLeitura não pode ler .value');
 });
 
-test('Extensão PEC → Fila & WhatsApp v0.2.1: diagnóstico bloqueia login e nunca vaza PII', () => {
+test('Extensão PEC → Fila & WhatsApp v0.2.2: diagnóstico bloqueia login e nunca vaza PII', () => {
   const { window: winLogin } = criarContextoPec('/', body => {
     body.appendChild(criarElMock('input', { name: 'username', type: 'text', value: 'user.pec' }));
     body.appendChild(criarElMock('input', { name: 'password', type: 'text', value: 'SenhaPEC99' }));
@@ -232,7 +232,7 @@ test('Extensão PEC → Fila & WhatsApp v0.2.1: diagnóstico bloqueia login e nu
     body.appendChild(card);
   });
   const diag = winAg.__pecWaColetarDiagnostico();
-  assert.equal(diag.versao, '0.2.1');
+  assert.equal(diag.versao, '0.2.2');
   assert.equal(diag.estruturaAgenda.amostraContainerAgendamento.temPadraoTelefone, true);
   assert.equal(diag.estruturaAgenda.amostraContainerAgendamento.temPadraoHorario, true);
   const json = JSON.stringify(diag);
@@ -242,7 +242,7 @@ test('Extensão PEC → Fila & WhatsApp v0.2.1: diagnóstico bloqueia login e nu
   assert.equal(diag.estruturaBotoes.some(b => String(b.className || '').includes('pec-wa-btn')), false);
 });
 
-test('Extensão PEC → Fila & WhatsApp v0.2.1: injeta botões ➕ Fila e 📲 WhatsApp, extrai dados do card e envia mensagem ao background', () => {
+test('Extensão PEC → Fila & WhatsApp v0.2.2: injeta botões ➕ Fila e 📲 WhatsApp, extrai dados do card e envia mensagem ao background', () => {
   const msgs = [];
   const chromeMock = {
     runtime: {
@@ -333,7 +333,7 @@ test('Extensão PEC → Fila & WhatsApp v0.2.1: injeta botões ➕ Fila e 📲 W
   assert.equal(window.__pecWaInjetarBotoesAgenda(), 0);
 });
 
-test('Extensão PEC → Fila & WhatsApp v0.2.1: background.js sanitiza payload, consome em RAM e foca/abre aba da Fila', async () => {
+test('Extensão PEC → Fila & WhatsApp v0.2.2: background.js sanitiza payload, consome em RAM e foca/abre aba da Fila', async () => {
   const mkBg = ({ tabs = [], sendOk = true } = {}) => {
     const state = { session: {}, created: [], focused: [], sent: [], listener: null };
     const sb = {
@@ -449,4 +449,54 @@ test('Integração public/app.js: receptor PEC_WA_EXT_BRIDGE casa profissional e
   assert.equal(windowMock.__pecWaDescobrirSetor('Mariana Vaz Enfermeira').setor, 'Enfermagem');
   assert.equal(windowMock.__pecWaDescobrirSetor('Dra Juliana Cavalcante').setor, 'Odontologia');
   assert.equal(windowMock.__pecWaDescobrirSetor('Profissional Desconhecido'), null);
+});
+
+test('Extensão PEC → Fila & WhatsApp v0.2.2: extrai somente o nome limpo sem status, observações ou aviso de e-mail', () => {
+  const { window } = criarContextoPec('/agenda/733631/30122026', () => {});
+
+  // 1) Caso real relatado (texto corrido em um único nó)
+  const cardCorrido = criarElMock('div', {
+    className: 'css-1cfojmp',
+    attrs: { 'data-testid': 'ContainerAgendamentoConsulta.container' }
+  });
+  const btn1 = criarElMock('button', {
+    attrs: { 'data-testid': 'EventoAgendamentoPopperButton.button' }
+  });
+  btn1.appendChild(criarElMock('div', {
+    textContent: 'Allana Adriene Lima de Souza Batista Atendimento realizado Observações: PRE-NATAL/ PATRICIA E-mail não enviado ao cidadão'
+  }));
+  cardCorrido.appendChild(btn1);
+  const d1 = window.__pecWaExtrairDadosCard(cardCorrido);
+  assert.equal(d1.nome, 'Allana Adriene Lima de Souza Batista');
+
+  // 2) Card multi-bloco com nome, telefone, status e observação em divs separados
+  const cardBlocos = criarElMock('div', {
+    className: 'css-1cfojmp',
+    attrs: { 'data-testid': 'ContainerAgendamentoConsulta.container' }
+  });
+  const btn2 = criarElMock('button', {
+    attrs: { 'data-testid': 'EventoAgendamentoPopperButton.button' }
+  });
+  btn2.appendChild(criarElMock('div', { textContent: '08:20' }));
+  btn2.appendChild(criarElMock('div', { textContent: 'Maria Conceição Assunção Mota Silva' }));
+  btn2.appendChild(criarElMock('div', { textContent: '(81) 98888-1234' }));
+  btn2.appendChild(criarElMock('div', { textContent: 'Aguardando atendimento' }));
+  btn2.appendChild(criarElMock('div', { textContent: 'Observações: PUERICULTURA' }));
+  btn2.appendChild(criarElMock('div', { textContent: 'E-mail enviado ao cidadão' }));
+  cardBlocos.appendChild(btn2);
+  const d2 = window.__pecWaExtrairDadosCard(cardBlocos);
+  assert.equal(d2.nome, 'Maria Conceição Assunção Mota Silva');
+  assert.equal(d2.telefone, '+55 81 98888-1234');
+  assert.equal(d2.horario, '08:20');
+
+  // 3) Mesmo com telefone e observação logo após o nome na mesma string
+  const cardMisto = criarElMock('div', {
+    attrs: { 'data-testid': 'ContainerAgendamentoConsulta.container' }
+  });
+  cardMisto.appendChild(criarElMock('div', {
+    textContent: 'Lucas Gabriel Santos - (81) 97777-4321 · Obs: Retorno exames'
+  }));
+  const d3 = window.__pecWaExtrairDadosCard(cardMisto);
+  assert.equal(d3.nome, 'Lucas Gabriel Santos');
+  assert.equal(d3.telefone, '+55 81 97777-4321');
 });
