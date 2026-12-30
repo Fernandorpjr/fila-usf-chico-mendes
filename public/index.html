@@ -4080,6 +4080,8 @@
     .modal-overlay { display: none; position: fixed; inset: 0; z-index: 10010; background: rgba(15, 23, 42, 0.78); align-items: center; justify-content: center; padding: 12px; backdrop-filter: blur(4px); }
     .modal-overlay.show { display: flex; }
     .modal-box { background: #ffffff; color: #0f172a; border-radius: 16px; padding: 20px 22px; max-height: 92vh; overflow-y: auto; overscroll-behavior: contain; box-shadow: 0 24px 60px rgba(0,0,0,0.45); }
+    .modal-box .btn-ghost { background: #f1f5f9; color: #1e293b; border: 1.5px solid #cbd5e1; font-weight: 800; }
+    .modal-box .btn-ghost:hover { background: #e2e8f0; color: #0f172a; }
     .segunda-tela-split { flex: 1; min-height: 0; display: flex; background: #e2e8f0; overflow: hidden; }
     .segunda-tela-side { width: 370px; min-width: 300px; background: #f8fafc; border-right: 1.5px solid #cbd5e1; padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
     .segunda-tela-desk { flex: 1; min-width: 0; padding: 18px; overflow-y: auto; background: #cbd5e1; display: flex; flex-direction: column; align-items: center; }
@@ -7971,11 +7973,11 @@
 </div>
 
 <!-- Modal Conferir Faltosos do Turno -->
-<div class="modal-overlay" id="modal-conferir-faltosos" role="dialog" aria-modal="true" aria-labelledby="modal-faltosos-titulo">
+<div class="modal-overlay" id="modal-conferir-faltosos" role="dialog" aria-modal="true" aria-labelledby="modal-faltosos-titulo" onclick="if(event.target===this)fecharModalConferirFaltosos()">
   <div class="modal-box" style="max-width:620px;width:95%;">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;">
       <h3 id="modal-faltosos-titulo" style="margin:0;font-size:17px;font-weight:900;color:#92400e;">⚠️ Conferir Faltosos do Turno</h3>
-      <button type="button" class="btn-ghost" onclick="fecharModalConferirFaltosos()" style="padding:4px 10px;">✕</button>
+      <button type="button" onclick="fecharModalConferirFaltosos()" style="background:#fee2e2;color:#991b1b;border:1.5px solid #fca5a5;border-radius:8px;padding:6px 12px;font-size:12.5px;font-weight:800;cursor:pointer;">✕ Fechar</button>
     </div>
     <p style="font-size:12.5px;color:#475569;margin:0 0 12px;">
       Pacientes cujo horário já passou há mais de 30 minutos e ainda não entraram na fila. <b>Nada é marcado automaticamente</b> — desmarque quem estiver na unidade ou justificado antes de confirmar.
@@ -7989,24 +7991,30 @@
 </div>
 
 <!-- Modal Importação em Lote do Dia (PEC → Agendamentos) -->
-<div class="modal-overlay" id="modal-pec-lote" role="dialog" aria-modal="true" aria-labelledby="modal-pec-lote-titulo">
-  <div class="modal-box" style="max-width:740px;width:95%;">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+<div class="modal-overlay" id="modal-pec-lote" role="dialog" aria-modal="true" aria-labelledby="modal-pec-lote-titulo" onclick="if(event.target===this)fecharModalPecLote()">
+  <div class="modal-box" style="max-width:780px;width:95%;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
       <h3 id="modal-pec-lote-titulo" style="margin:0;font-size:17px;font-weight:900;color:#0f766e;">📤 Importar Agenda do Dia (PEC)</h3>
-      <button type="button" class="btn-ghost" onclick="fecharModalPecLote()" style="padding:4px 10px;">✕</button>
+      <button type="button" onclick="fecharModalPecLote()" style="background:#fee2e2;color:#991b1b;border:1.5px solid #fca5a5;border-radius:8px;padding:6px 12px;font-size:12.5px;font-weight:800;cursor:pointer;">✕ Fechar</button>
     </div>
     <div id="pec-lote-resumo" style="font-size:12.5px;color:#334155;margin-bottom:10px;font-weight:700;"></div>
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;background:#f1f5f9;padding:8px 10px;border-radius:8px;">
+      <label for="pec-lote-data" style="font-size:12px;font-weight:800;color:#1e293b;">Data:</label>
+      <input type="date" id="pec-lote-data" style="padding:6px 10px;border-radius:7px;border:1px solid #cbd5e1;font-size:12.5px;font-weight:700;">
       <label for="pec-lote-tipo-padrao" style="font-size:12px;font-weight:800;color:#1e293b;">Tipo padrão:</label>
       <select id="pec-lote-tipo-padrao" onchange="aplicarTipoLotePec(this.value)" style="padding:6px 10px;border-radius:7px;border:1px solid #cbd5e1;font-size:12.5px;font-weight:700;">
         <option>Consulta</option><option>Clínico Geral</option><option>Retorno</option><option>Exame</option><option>Pré-Natal</option><option>Puericultura</option><option>Odontologia</option><option>Hiperdia</option><option>Coleta de Sangue</option>
       </select>
-      <span style="font-size:11.5px;color:#64748b;">O aviso de chegar 15 min antes será incluído nas mensagens de WhatsApp.</span>
+      <button type="button" onclick="alternarTodosLotePec(true)" style="background:#ffffff;color:#0f766e;border:1.5px solid #99f6e4;border-radius:7px;padding:5px 9px;font-size:11.5px;font-weight:800;cursor:pointer;">☑ Marcar todos</button>
+      <button type="button" onclick="alternarTodosLotePec(false)" style="background:#ffffff;color:#475569;border:1.5px solid #cbd5e1;border-radius:7px;padding:5px 9px;font-size:11.5px;font-weight:800;cursor:pointer;">☐ Desmarcar todos</button>
     </div>
-    <div id="pec-lote-lista" style="max-height:340px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:6px;"></div>
-    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px;">
-      <button type="button" class="btn btn-ghost" onclick="fecharModalPecLote()">Cancelar</button>
-      <button type="button" class="btn btn-green" id="btn-confirmar-pec-lote" onclick="confirmarImportacaoLotePec()">✅ Salvar Selecionados</button>
+    <div id="pec-lote-lista" style="max-height:360px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:6px;"></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-top:14px;">
+      <span style="font-size:11.5px;color:#64748b;">Pacientes sem WhatsApp podem ser salvos agora e completados depois pelo botão ✏️.</span>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <button type="button" onclick="fecharModalPecLote()" style="background:#f1f5f9;color:#1e293b;border:1.5px solid #cbd5e1;border-radius:10px;padding:10px 16px;font-size:13px;font-weight:800;cursor:pointer;">✖ Fechar sem importar</button>
+        <button type="button" class="btn btn-green" id="btn-confirmar-pec-lote" onclick="confirmarImportacaoLotePec()">✅ Salvar Selecionados</button>
+      </div>
     </div>
   </div>
 </div>
@@ -8020,6 +8028,6 @@
 <script src="receitas-previa.js?v=3.3" defer></script>
 <script src="formularios-pec.js?v=2.8" defer></script>
 <script src="regulacao-sisreg.js?v=2.11" defer></script>
-<script src="app.js?v=9.16" defer></script>
+<script src="app.js?v=9.17" defer></script>
 </body>
 </html>

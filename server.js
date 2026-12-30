@@ -6456,7 +6456,7 @@ app.put('/api/agendamentos/marcar-faltas', async (req, res) => {
   }
 });
 
-// POST – criação em lote de agendamentos vindos do PEC (com deduplicação exata)
+// POST – criação em lote de agendamentos vindos do PEC (com deduplicação exata; permite telefone vazio para preenchimento posterior)
 app.post('/api/agendamentos/lote', async (req, res) => {
   try {
     const rawItens = req.body?.itens;
@@ -6464,15 +6464,17 @@ app.post('/api/agendamentos/lote', async (req, res) => {
       return res.status(400).json({ error: 'Envie uma lista com 1 a 80 agendamentos.' });
     }
     const criados = [];
-    let ignorados = 0;
+    let duplicados = 0;
+    let invalidos = 0;
 
     for (const item of rawItens) {
       const nome = String(item?.nome || '').replace(/\s+/g, ' ').trim().slice(0, 160);
       const telefone = String(item?.telefone || '').trim().slice(0, 30);
       const dataAg = String(item?.data_agendamento || '').trim().slice(0, 10);
-      const horario = String(item?.horario || '').trim().slice(0, 5);
-      if (!nome || !telefone || !/^\d{4}-\d{2}-\d{2}$/.test(dataAg) || !/^\d{2}:\d{2}$/.test(horario)) {
-        ignorados += 1;
+      const horaRaw = String(item?.horario || '').trim().slice(0, 5);
+      const horario = /^\d{2}:\d{2}$/.test(horaRaw) ? horaRaw : '08:00';
+      if (!nome || !/^\d{4}-\d{2}-\d{2}$/.test(dataAg)) {
+        invalidos += 1;
         continue;
       }
       const dupRes = await pool.query(
@@ -6485,7 +6487,7 @@ app.post('/api/agendamentos/lote', async (req, res) => {
         [nome, dataAg, horario]
       );
       if (dupRes.rows.length > 0) {
-        ignorados += 1;
+        duplicados += 1;
         continue;
       }
       const insRes = await pool.query(
@@ -6506,7 +6508,7 @@ app.post('/api/agendamentos/lote', async (req, res) => {
       if (insRes.rows[0]) criados.push(insRes.rows[0]);
     }
 
-    res.status(201).json({ ok: true, criados, ignorados });
+    res.status(201).json({ ok: true, criados, duplicados, invalidos, ignorados: duplicados + invalidos });
   } catch (error) {
     responderErroInterno(res, 'POST /api/agendamentos/lote', error);
   }

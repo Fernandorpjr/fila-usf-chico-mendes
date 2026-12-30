@@ -8269,7 +8269,11 @@ function renderAgendamentos(list) {
     const statusLabel = statusLabels[statusCls] || a.status;
     const atrasadoSemPresenca = isAgendamentoAtrasadoSemPresenca(a);
     const badgeAtrasoHtml = atrasadoSemPresenca ? '<div class="agend-badge-nao-comp">⏳ Não compareceu ainda</div>' : '';
-    const foneExib = (typeof formatarTelefoneExibicao === 'function' ? formatarTelefoneExibicao(a.telefone) : a.telefone) || a.telefone || '-';
+    const foneNormOk = typeof normalizarTelefoneWhatsApp === 'function' ? Boolean(normalizarTelefoneWhatsApp(a.telefone)) : Boolean(String(a.telefone || '').trim());
+    const foneExib = (typeof formatarTelefoneExibicao === 'function' ? formatarTelefoneExibicao(a.telefone) : a.telefone) || a.telefone || 'sem telefone';
+    const foneHtml = foneNormOk
+      ? `<div style="font-size:11.5px;color:#475569;font-weight:700;">📞 ${escapeText(foneExib)}</div>`
+      : `<div style="font-size:11px;color:#92400e;background:#fef3c7;border:1px solid #fcd34d;border-radius:6px;padding:2px 6px;font-weight:800;display:inline-block;margin-top:2px;">📞 Falta WhatsApp — clique em ✏️</div>`;
     const tipoLabel = a.tipo_atendimento || 'Consulta';
     const tipoStyle = tipoBadgeCores[tipoLabel] || 'background:#e2e8f0;color:#1e293b;';
 
@@ -8287,7 +8291,7 @@ function renderAgendamentos(list) {
     return `<tr>
       <td>
         <div style="font-weight:900;color:#0f172a;">${escapeText(a.nome)}</div>
-        <div style="font-size:11.5px;color:#475569;font-weight:700;">📞 ${escapeText(foneExib)}</div>
+        ${foneHtml}
         <span style="font-size:10.5px;${tipoStyle}padding:2px 8px;border-radius:999px;font-weight:800;display:inline-block;margin-top:4px;">${escapeText(tipoLabel)}</span>
       </td>
       <td style="font-weight:800;color:#1e293b;white-space:nowrap;">${escapeText(dataFmt)}</td>
@@ -14980,15 +14984,38 @@ document.addEventListener('keydown', (e) => {
     return 'Consulta';
   }
 
+  function atualizarContadorBotaoLotePec() {
+    const btn = document.getElementById('btn-confirmar-pec-lote');
+    if (!btn) return;
+    const qtd = (document.querySelectorAll('.pec-lote-check:checked') || []).length;
+    btn.textContent = qtd > 0 ? `✅ Salvar Selecionados (${qtd})` : '✅ Salvar Selecionados';
+    btn.disabled = qtd === 0;
+  }
+
+  function alternarTodosLotePec(marcar) {
+    const checks = Array.from(document.querySelectorAll('.pec-lote-check') || []);
+    checks.forEach(c => {
+      if (!c.disabled) c.checked = Boolean(marcar);
+    });
+    atualizarContadorBotaoLotePec();
+  }
+
   async function abrirModalImportacaoLotePec(payload) {
     const modal = document.getElementById('modal-pec-lote');
     const resumoEl = document.getElementById('pec-lote-resumo');
     const listaEl = document.getElementById('pec-lote-lista');
     const tipoPadraoEl = document.getElementById('pec-lote-tipo-padrao');
+    const dataEl = document.getElementById('pec-lote-data');
     if (!modal || !listaEl) return;
 
     const itensBrutos = Array.isArray(payload?.itens) ? payload.itens : [];
-    const dataLote = String(payload?.data || (itensBrutos[0] && itensBrutos[0].data) || '').trim().slice(0, 10);
+    const hojeFallback = typeof getDataHojeRecife === 'function'
+      ? getDataHojeRecife()
+      : new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Recife' }).format(new Date());
+    const dataRaw = String(payload?.data || (itensBrutos[0] && itensBrutos[0].data) || '').trim().slice(0, 10);
+    const dataLote = /^\d{4}-\d{2}-\d{2}$/.test(dataRaw) ? dataRaw : hojeFallback;
+    if (dataEl) dataEl.value = dataLote;
+
     const profLote = String(payload?.profissional || (itensBrutos[0] && itensBrutos[0].profissional) || '').trim();
     const equipeLote = String(payload?.equipe || (itensBrutos[0] && itensBrutos[0].equipe) || '').trim();
     const tipoSugerido = inferirTipoAtendimentoPorProf(profLote);
@@ -15011,8 +15038,10 @@ document.addEventListener('keydown', (e) => {
     _pecLoteItensAtuais = itensBrutos.map((item, idx) => {
       const nome = String(item?.nome || '').trim();
       const tel = String(item?.telefone || '').trim();
-      const dataItem = String(item?.data || dataLote || '').trim().slice(0, 10);
-      const horaItem = String(item?.horario || '').trim().slice(0, 5);
+      const dataItemRaw = String(item?.data || dataLote || '').trim().slice(0, 10);
+      const dataItem = /^\d{4}-\d{2}-\d{2}$/.test(dataItemRaw) ? dataItemRaw : dataLote;
+      const horaRaw = String(item?.horario || '').trim().slice(0, 5);
+      const horaItem = /^\d{2}:\d{2}$/.test(horaRaw) ? horaRaw : '08:00';
       const profItem = item?.profissional ? (casarProfissionalFilaPec(item.profissional, opcoesProfSelect) || item.profissional) : profCasado;
       const eqItem = String(item?.equipe || equipeLote || '').trim();
       const normNome = normTextoPecBridge(nome);
@@ -15036,28 +15065,36 @@ document.addEventListener('keydown', (e) => {
       };
     });
 
-    const qtdNovos = _pecLoteItensAtuais.filter(x => !x.jaExiste && !x.semTelefone).length;
+    const qtdProntos = _pecLoteItensAtuais.filter(x => !x.jaExiste).length;
+    const qtdSemTel = _pecLoteItensAtuais.filter(x => !x.jaExiste && x.semTelefone).length;
     if (resumoEl) {
-      resumoEl.textContent = `📅 ${formatarDataBrCurta(dataLote)} · ${profCasado || 'Profissional não identificado'}${equipeLote ? ' · ' + equipeLote : ''} · ${_pecLoteItensAtuais.length} paciente(s) lido(s) (${qtdNovos} pronto(s) para importar)`;
+      resumoEl.textContent = `📅 ${formatarDataBrCurta(dataLote)} · ${profCasado || 'Profissional não identificado'}${equipeLote ? ' · ' + equipeLote : ''} · ${_pecLoteItensAtuais.length} paciente(s) lido(s) (${qtdProntos} para importar${qtdSemTel ? `, ${qtdSemTel} sem WhatsApp visível` : ''})`;
     }
 
     listaEl.innerHTML = _pecLoteItensAtuais.map(it => {
-      const disabled = it.jaExiste || it.semTelefone;
+      const disabled = it.jaExiste;
       const checked = !disabled;
       const badge = it.jaExiste
         ? '<span style="background:#dbeafe;color:#1d4ed8;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;">Já cadastrado</span>'
-        : (it.semTelefone ? '<span style="background:#fee2e2;color:#b91c1c;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;">Sem telefone</span>' : '<span style="background:#dcfce7;color:#166534;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;">Novo</span>');
-      return `<label style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:${disabled ? '#f8fafc' : '#ffffff'};border:1px solid #e2e8f0;border-radius:8px;opacity:${disabled ? '0.7' : '1'};cursor:${disabled ? 'default' : 'pointer'};">
-        <input type="checkbox" class="pec-lote-check" data-idx="${it.idx}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''} style="width:16px;height:16px;">
+        : (it.semTelefone
+          ? '<span style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;">📞 Sem WhatsApp (pode digitar agora ou depois)</span>'
+          : '<span style="background:#dcfce7;color:#166534;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;">Novo</span>');
+      return `<div class="pec-lote-row" style="display:flex;align-items:flex-start;gap:10px;padding:9px 10px;background:${disabled ? '#f8fafc' : '#ffffff'};border:1px solid ${it.semTelefone && !disabled ? '#fcd34d' : '#e2e8f0'};border-radius:8px;opacity:${disabled ? '0.68' : '1'};">
+        <input type="checkbox" class="pec-lote-check" data-idx="${it.idx}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''} onchange="atualizarContadorBotaoLotePec()" style="width:17px;height:17px;margin-top:3px;cursor:${disabled ? 'default' : 'pointer'};">
         <div style="flex:1;min-width:0;">
-          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:5px;">
             <span style="font-weight:900;font-size:13px;color:#0f172a;">${escapeText(it.nome)}</span>
             ${badge}
           </div>
-          <div style="font-size:11.5px;color:#64748b;">⏰ <b>${escapeText(it.horario || '-')}</b> · 📞 ${escapeText(it.telefone || 'sem telefone')}${it.equipe ? ' · ' + escapeText(it.equipe) : ''}</div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <input type="text" class="pec-lote-hora" data-idx="${it.idx}" value="${escapeText(it.horario)}" placeholder="08:00" maxlength="5" ${disabled ? 'disabled' : ''} style="width:74px;padding:4px 7px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;font-weight:700;">
+            <input type="text" class="pec-lote-tel" data-idx="${it.idx}" value="${escapeText(it.telefone)}" placeholder="WhatsApp (opcional agora — pode editar depois)" ${disabled ? 'disabled' : ''} style="flex:1;min-width:190px;padding:4px 8px;border:1px solid ${it.semTelefone && !disabled ? '#f59e0b' : '#cbd5e1'};border-radius:6px;font-size:12px;font-weight:600;">
+            ${it.equipe ? `<span style="font-size:11px;color:#475569;font-weight:700;">${escapeText(it.equipe)}</span>` : ''}
+          </div>
         </div>
-      </label>`;
+      </div>`;
     }).join('');
+    atualizarContadorBotaoLotePec();
     modal.classList.add('show');
   }
 
@@ -15072,22 +15109,47 @@ document.addEventListener('keydown', (e) => {
 
   async function confirmarImportacaoLotePec() {
     const checks = Array.from(document.querySelectorAll('.pec-lote-check:checked') || []);
+    const hojeFallback = typeof getDataHojeRecife === 'function'
+      ? getDataHojeRecife()
+      : new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Recife' }).format(new Date());
+    const dataEscolhida = String(document.getElementById('pec-lote-data')?.value || '').trim().slice(0, 10);
+
     const selecionados = checks
-      .map(c => _pecLoteItensAtuais[Number(c.getAttribute('data-idx'))])
-      .filter(Boolean)
-      .map(it => ({
-        nome: it.nome,
-        telefone: typeof normalizarTelefoneWhatsApp === 'function' ? (normalizarTelefoneWhatsApp(it.telefone) || it.telefone) : it.telefone,
-        data_agendamento: it.data_agendamento,
-        horario: it.horario,
-        profissional: it.profissional,
-        tipo_atendimento: it.tipo_atendimento || 'Consulta',
-        template: 'lembrete_d1',
-        equipe: it.equipe || null
-      }));
+      .map(c => {
+        const idx = Number(c.getAttribute('data-idx'));
+        const it = _pecLoteItensAtuais[idx];
+        if (!it) return null;
+        const telInput = document.querySelector(`.pec-lote-tel[data-idx="${idx}"]`);
+        const horaInput = document.querySelector(`.pec-lote-hora[data-idx="${idx}"]`);
+        const telRaw = telInput ? String(telInput.value || '').trim() : String(it.telefone || '').trim();
+        const telNorm = (typeof normalizarTelefoneWhatsApp === 'function' ? normalizarTelefoneWhatsApp(telRaw) : '') || (telRaw.replace(/\D/g, '').length >= 8 ? telRaw : '');
+        const horaRaw = horaInput ? String(horaInput.value || '').trim().slice(0, 5) : String(it.horario || '').trim().slice(0, 5);
+        const horaFinal = /^\d{2}:\d{2}$/.test(horaRaw) ? horaRaw : '08:00';
+        const dataFinal = /^\d{4}-\d{2}-\d{2}$/.test(dataEscolhida)
+          ? dataEscolhida
+          : (/^\d{4}-\d{2}-\d{2}$/.test(it.data_agendamento) ? it.data_agendamento : hojeFallback);
+        return {
+          nome: it.nome,
+          telefone: telNorm,
+          data_agendamento: dataFinal,
+          horario: horaFinal,
+          profissional: it.profissional,
+          tipo_atendimento: it.tipo_atendimento || 'Consulta',
+          template: 'lembrete_d1',
+          equipe: it.equipe || null
+        };
+      })
+      .filter(Boolean);
+
     if (!selecionados.length) {
-      if (typeof showToast === 'function') showToast('Nenhum agendamento novo selecionado.', true);
+      if (typeof showToast === 'function') showToast('Selecione ao menos um paciente para importar.', true);
       return;
+    }
+
+    const btn = document.getElementById('btn-confirmar-pec-lote');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '⏳ Salvando...';
     }
     try {
       const r = await fetch(`${API_URL}/agendamentos/lote`, {
@@ -15095,15 +15157,48 @@ document.addEventListener('keydown', (e) => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ itens: selecionados })
       });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const json = await r.json();
+      const json = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        if (typeof showToast === 'function') showToast(`❌ ${json.error || 'Erro ao importar lote do PEC.'}`, true);
+        return;
+      }
+      const qtdCriados = Array.isArray(json.criados) ? json.criados.length : 0;
+      const qtdDup = Number(json.duplicados || 0);
+      const qtdInv = Number(json.invalidos || 0);
+      const dataLoteFinal = selecionados[0].data_agendamento;
+
+      if (qtdCriados === 0) {
+        if (typeof showToast === 'function') {
+          showToast(qtdDup > 0
+            ? `ℹ️ Todos os ${qtdDup} paciente(s) selecionados já estavam cadastrados nessa data/horário.`
+            : '⚠️ Nenhum agendamento pôde ser adicionado. Confira a data e os dados dos pacientes.', true);
+        }
+        return;
+      }
+
+      // Atualiza os filtros da lista para exibir imediatamente o dia recém-importado
+      const elFiltroData = document.getElementById('agend-filter-data');
+      const elFiltroStatus = document.getElementById('agend-filter-status');
+      const elFiltroBusca = document.getElementById('agend-filter-busca');
+      if (elFiltroData && dataLoteFinal) elFiltroData.value = dataLoteFinal;
+      if (elFiltroStatus) elFiltroStatus.value = '';
+      if (elFiltroBusca) elFiltroBusca.value = '';
+
       fecharModalPecLote();
       if (typeof showToast === 'function') {
-        showToast(`✅ ${(json.criados || []).length} agendamento(s) importado(s)${json.ignorados ? `, ${json.ignorados} já existia(m)` : ''}.`);
+        const extras = [];
+        if (qtdDup > 0) extras.push(`${qtdDup} já existia(m)`);
+        if (qtdInv > 0) extras.push(`${qtdInv} inválido(s)`);
+        showToast(`✅ ${qtdCriados} agendamento(s) adicionado(s) em ${formatarDataBrCurta(dataLoteFinal)}${extras.length ? ` (${extras.join(', ')})` : ''}!`);
       }
       if (typeof loadAgendamentos === 'function') loadAgendamentos();
     } catch (_) {
-      if (typeof showToast === 'function') showToast('❌ Erro ao importar lote do PEC.', true);
+      if (typeof showToast === 'function') showToast('❌ Erro de conexão ao importar lote do PEC.', true);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        atualizarContadorBotaoLotePec();
+      }
     }
   }
 
@@ -15152,6 +15247,8 @@ document.addEventListener('keydown', (e) => {
   window.abrirModalImportacaoLotePec = abrirModalImportacaoLotePec;
   window.fecharModalPecLote = fecharModalPecLote;
   window.aplicarTipoLotePec = aplicarTipoLotePec;
+  window.atualizarContadorBotaoLotePec = atualizarContadorBotaoLotePec;
+  window.alternarTodosLotePec = alternarTodosLotePec;
   window.confirmarImportacaoLotePec = confirmarImportacaoLotePec;
   window.__pecWaCasarProfissional = casarProfissionalFilaPec;
   window.__pecWaDescobrirSetor = descobrirSetorPorProfissionalPec;

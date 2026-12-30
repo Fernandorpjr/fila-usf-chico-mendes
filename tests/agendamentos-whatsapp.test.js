@@ -245,3 +245,31 @@ test('Agendamentos v0.3.0: aviso de 15 min antes (sem duplicar e fora do cancela
   assert.ok(serverSrc.indexOf("app.put('/api/agendamentos/marcar-faltas'") < idxParam);
   assert.ok(serverSrc.indexOf("app.post('/api/agendamentos/lote'") < idxParam);
 });
+
+test('Agendamentos v0.3.1: modais com botões Fechar visíveis, clique fora e lote PEC sem travar pacientes sem WhatsApp', () => {
+  // Contraste de .btn-ghost dentro de .modal-box
+  assert.equal(indexHtml.includes('.modal-box .btn-ghost { background: #f1f5f9; color: #1e293b;'), true);
+
+  // Botões claros de fechar e clique no backdrop nos 2 modais
+  assert.equal(indexHtml.includes('id="modal-conferir-faltosos" role="dialog" aria-modal="true" aria-labelledby="modal-faltosos-titulo" onclick="if(event.target===this)fecharModalConferirFaltosos()"'), true);
+  assert.equal(indexHtml.includes('id="modal-pec-lote" role="dialog" aria-modal="true" aria-labelledby="modal-pec-lote-titulo" onclick="if(event.target===this)fecharModalPecLote()"'), true);
+  assert.equal(indexHtml.includes('✕ Fechar'), true);
+  assert.equal(indexHtml.includes('✖ Fechar sem importar'), true);
+  assert.equal(indexHtml.includes('id="pec-lote-data"'), true);
+  assert.equal(indexHtml.includes('alternarTodosLotePec(true)'), true);
+  assert.equal(indexHtml.includes('alternarTodosLotePec(false)'), true);
+
+  // Lote PEC: não trava sem telefone, usa .pec-lote-row com inputs editáveis e atualiza filtro de data ao salvar
+  assert.equal(appSrc.includes('const disabled = it.jaExiste;'), true);
+  assert.equal(appSrc.includes('pec-lote-tel'), true);
+  assert.equal(appSrc.includes('pec-lote-hora'), true);
+  assert.equal(appSrc.includes('if (elFiltroData && dataLoteFinal) elFiltroData.value = dataLoteFinal;'), true);
+  assert.equal(appSrc.includes('📞 Falta WhatsApp — clique em ✏️'), true);
+  assert.equal(appSrc.includes('window.alternarTodosLotePec = alternarTodosLotePec;'), true);
+
+  // Backend aceita telefone vazio no lote e usa fallback '08:00'
+  const loteSlice = extractSlice(serverSrc, "app.post('/api/agendamentos/lote'", "app.get('/api/agendamentos/:id'");
+  assert.equal(loteSlice.includes("const horario = /^\\d{2}:\\d{2}$/.test(horaRaw) ? horaRaw : '08:00';"), true);
+  assert.equal(loteSlice.includes('if (!nome || !/^\\d{4}-\\d{2}-\\d{2}$/.test(dataAg))'), true);
+  assert.equal(loteSlice.includes('duplicados, invalidos, ignorados: duplicados + invalidos'), true);
+});
