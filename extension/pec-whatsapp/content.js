@@ -1,8 +1,9 @@
-// Extensão PEC → Fila & WhatsApp (v0.3.0)
+// Extensão PEC → Fila & WhatsApp (v0.3.1)
 // Injeta botões circulares discretos (Fila e WhatsApp) no estilo do e-SUS PEC,
-// botão de envio em lote do dia (D-1) e mantém o coletor estrutural somente leitura (zero PII).
+// botão de envio em lote do dia (D-1) com extração real de horários pela régua do calendário
+// e mantém o coletor estrutural somente leitura (zero PII).
 (function () {
-  const PEC_WA_VERSION = '0.3.0';
+  const PEC_WA_VERSION = '0.3.1';
   const POPPER_IGNORAR_TESTIDS = new Set([
     'EventoAgendamentoPopperButton.button',
     'ContainerAgendamentoConsulta.container',
@@ -615,21 +616,21 @@
     .pec-wa-toolbar-btn {
       display: inline-flex !important;
       align-items: center !important;
-      gap: 5px !important;
-      height: 30px !important;
-      padding: 0 11px !important;
+      gap: 6px !important;
+      height: 32px !important;
+      padding: 0 12px !important;
       margin-left: 8px !important;
-      border-radius: 999px !important;
+      border-radius: 8px !important;
       background: #ecfdf5 !important;
       color: #065f46 !important;
       border: 1.5px solid #10b981 !important;
       font-family: 'Segoe UI', system-ui, sans-serif !important;
-      font-size: 11.5px !important;
+      font-size: 12px !important;
       font-weight: 700 !important;
       cursor: pointer !important;
       white-space: nowrap !important;
-      box-shadow: 0 1px 2px rgba(6, 95, 70, 0.12) !important;
-      transition: background-color 0.12s ease, transform 0.12s ease !important;
+      box-shadow: 0 1px 2px rgba(6, 95, 70, 0.14) !important;
+      transition: background-color 0.12s ease, transform 0.12s ease, box-shadow 0.12s ease !important;
     }
     .pec-wa-toolbar-btn:hover {
       background: #d1fae5 !important;
@@ -825,6 +826,81 @@
     return '';
   }
 
+  function formatarMinutosParaHoraPec(totalMin) {
+    if (!Number.isFinite(totalMin)) return '';
+    const arred = Math.round(totalMin / 5) * 5;
+    const clamped = Math.max(0, Math.min(23 * 60 + 55, arred));
+    const h = Math.floor(clamped / 60);
+    const m = clamped % 60;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+
+  function coletarMarcadoresGutterPec() {
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
+      return { marcadores: [], pxPerMin: 0 };
+    }
+    let candidatos = Array.from(
+      document.querySelectorAll('.rbc-time-gutter .rbc-label, .rbc-time-gutter .rbc-timeslot-group, .rbc-time-gutter .rbc-time-slot') || []
+    );
+    if (!candidatos.length) {
+      candidatos = Array.from(document.querySelectorAll('.rbc-time-content .rbc-label') || []);
+    }
+    const porMin = new Map();
+    for (const el of candidatos) {
+      if (!el || typeof el.getBoundingClientRect !== 'function' || !elementoVisivel(el)) continue;
+      const m = String(el.textContent || '').trim().match(/^([01]?\d|2[0-3]):([0-5]\d)\b/);
+      if (!m) continue;
+      let rect = null;
+      try { rect = el.getBoundingClientRect(); } catch (_) { rect = null; }
+      if (!rect || !Number.isFinite(rect.top)) continue;
+      const min = Number(m[1]) * 60 + Number(m[2]);
+      if (!porMin.has(min)) {
+        porMin.set(min, { min, top: rect.top, height: Number(rect.height || 0) });
+      }
+    }
+    const marcadores = Array.from(porMin.values()).sort((a, b) => a.top - b.top);
+    let pxPerMin = 0;
+    if (marcadores.length >= 2) {
+      const razoes = [];
+      for (let i = 0; i < marcadores.length - 1; i++) {
+        const dMin = marcadores[i + 1].min - marcadores[i].min;
+        const dTop = marcadores[i + 1].top - marcadores[i].top;
+        if (dMin > 0 && dTop > 0) {
+          razoes.push(dTop / dMin);
+        }
+      }
+      if (razoes.length > 0) {
+        razoes.sort((a, b) => a - b);
+        const mid = Math.floor(razoes.length / 2);
+        pxPerMin = razoes.length % 2 === 1 ? razoes[mid] : (razoes[mid - 1] + razoes[mid]) / 2;
+      }
+    } else if (marcadores.length === 1 && marcadores[0].height > 0) {
+      pxPerMin = marcadores[0].height / 60;
+    }
+    return { marcadores, pxPerMin };
+  }
+
+  function inferirHorarioPeloGutterPec(alvoEl) {
+    if (!alvoEl || typeof alvoEl.getBoundingClientRect !== 'function') return '';
+    const { marcadores, pxPerMin } = coletarMarcadoresGutterPec();
+    if (!marcadores.length || !pxPerMin || pxPerMin <= 0) return '';
+    let rectAlvo = null;
+    try { rectAlvo = alvoEl.getBoundingClientRect(); } catch (_) { rectAlvo = null; }
+    if (!rectAlvo || !Number.isFinite(rectAlvo.top)) return '';
+    const cardTop = rectAlvo.top;
+    let ref = marcadores[0];
+    for (const m of marcadores) {
+      if (m.top <= cardTop + 2) {
+        ref = m;
+      } else {
+        break;
+      }
+    }
+    const minEstimado = ref.min + (cardTop - ref.top) / pxPerMin;
+    if (minEstimado < -15 || minEstimado > 24 * 60) return '';
+    return formatarMinutosParaHoraPec(minEstimado);
+  }
+
   function extrairHorarioCardAgendamentoPec(container) {
     let evEl = null;
     let cur = container;
@@ -837,25 +913,55 @@
       cur = cur.parentElement || cur.parentNode || null;
     }
 
+    const tentarRegexHora = txt => {
+      const m = String(txt || '').match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+      return m ? `${m[1].padStart(2, '0')}:${m[2]}` : '';
+    };
+
     if (evEl && typeof evEl.querySelector === 'function') {
       const lbl = evEl.querySelector('.rbc-event-label');
-      const mLbl = lbl ? String(lbl.textContent || '').match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/) : null;
-      if (mLbl) {
-        return `${mLbl[1].padStart(2, '0')}:${mLbl[2]}`;
-      }
-      const titleEv = getAttr(evEl, 'title');
-      const mTitle = titleEv.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
-      if (mTitle) {
-        return `${mTitle[1].padStart(2, '0')}:${mTitle[2]}`;
+      const hLbl = lbl ? tentarRegexHora(lbl.textContent) : '';
+      if (hLbl) return hLbl;
+      const hTitleEv = tentarRegexHora(getAttr(evEl, 'title'));
+      if (hTitleEv) return hTitleEv;
+      const hAriaEv = tentarRegexHora(getAttr(evEl, 'aria-label'));
+      if (hAriaEv) return hAriaEv;
+      const hTidEv = tentarRegexHora(getAttr(evEl, 'data-testid'));
+      if (hTidEv) return hTidEv;
+    }
+    if (container) {
+      const hTitleC = tentarRegexHora(getAttr(container, 'title'));
+      if (hTitleC) return hTitleC;
+      const hAriaC = tentarRegexHora(getAttr(container, 'aria-label'));
+      if (hAriaC) return hAriaC;
+      const hTidC = tentarRegexHora(getAttr(container, 'data-testid'));
+      if (hTidC) return hTidC;
+    }
+
+    const hCard = tentarRegexHora(lerTextoSemPecWa(container));
+    if (hCard) return hCard;
+
+    // 3) Geometria real da régua lateral (.rbc-time-gutter) — resolve cards ocupados sem label
+    const hGutter = inferirHorarioPeloGutterPec(evEl || container);
+    if (hGutter) return hGutter;
+
+    // 4) Fallback percentual pelo style.top do .rbc-event
+    if (evEl && evEl.style && typeof evEl.style.top === 'string') {
+      const mPct = evEl.style.top.trim().match(/^(\d+(?:\.\d+)?)%$/);
+      if (mPct) {
+        const { marcadores } = coletarMarcadoresGutterPec();
+        if (marcadores.length >= 2) {
+          const pct = Number(mPct[1]) / 100;
+          const minIni = marcadores[0].min;
+          const minFim = marcadores[marcadores.length - 1].min + 60;
+          if (pct >= 0 && pct <= 1 && minFim > minIni) {
+            return formatarMinutosParaHoraPec(minIni + pct * (minFim - minIni));
+          }
+        }
       }
     }
 
-    const txtCard = lerTextoSemPecWa(container);
-    const mCard = txtCard.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
-    if (mCard) {
-      return `${mCard[1].padStart(2, '0')}:${mCard[2]}`;
-    }
-
+    // 5) Último fallback: slot disponível próximo
     if (container && typeof container.getBoundingClientRect === 'function' && typeof document.querySelectorAll === 'function') {
       try {
         const rectCard = container.getBoundingClientRect();
@@ -967,18 +1073,35 @@
     if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return [];
     const cards = Array.from(document.querySelectorAll('[data-testid="ContainerAgendamentoConsulta.container"]') || []);
     const vistos = new Set();
-    const itens = [];
-    for (const card of cards) {
+    const coletados = [];
+    for (let i = 0; i < cards.length; i++) {
+      const card = cards[i];
       if (!card || ehElementoPecWa(card)) continue;
       const d = extrairDadosCardAgendamentoPec(card);
       if (!d.nome) continue;
       const chave = `${normSimples(d.nome)}|${d.data}|${d.horario}`;
       if (vistos.has(chave)) continue;
       vistos.add(chave);
-      itens.push(d);
-      if (itens.length >= 80) break;
+      let ordemTop = i;
+      if (typeof card.getBoundingClientRect === 'function') {
+        try {
+          const r = card.getBoundingClientRect();
+          if (r && Number.isFinite(r.top)) ordemTop = r.top;
+        } catch (_) {}
+      }
+      coletados.push({ ...d, _ordemTop: ordemTop, _idxDom: i });
+      if (coletados.length >= 80) break;
     }
-    return itens;
+    coletados.sort((a, b) => {
+      const ha = /^\d{2}:\d{2}$/.test(a.horario) ? a.horario : '';
+      const hb = /^\d{2}:\d{2}$/.test(b.horario) ? b.horario : '';
+      if (ha && hb && ha !== hb) return ha.localeCompare(hb);
+      if (ha && !hb) return -1;
+      if (!ha && hb) return 1;
+      if (a._ordemTop !== b._ordemTop) return a._ordemTop - b._ordemTop;
+      return a._idxDom - b._idxDom;
+    });
+    return coletados.map(({ _ordemTop, _idxDom, ...item }) => item);
   }
 
   function injetarBotaoLoteAgendaPec() {
@@ -1200,6 +1323,7 @@
     window.__pecWaExtrairDadosCard = extrairDadosCardAgendamentoPec;
     window.__pecWaExtrairEquipe = extrairEquipeAgendaPec;
     window.__pecWaExtrairTodosCards = extrairTodosCardsAgendaPec;
+    window.__pecWaInferirHorarioGutter = inferirHorarioPeloGutterPec;
     window.__pecWaInjetarBotoesAgenda = injetarBotoesNosCardsAgendaPec;
     window.__pecWaInjetarBotaoLote = injetarBotaoLoteAgendaPec;
     injetarBotoesNosCardsAgendaPec();

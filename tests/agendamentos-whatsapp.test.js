@@ -273,3 +273,22 @@ test('Agendamentos v0.3.1: modais com botões Fechar visíveis, clique fora e lo
   assert.equal(loteSlice.includes('if (!nome || !/^\\d{4}-\\d{2}-\\d{2}$/.test(dataAg))'), true);
   assert.equal(loteSlice.includes('duplicados, invalidos, ignorados: duplicados + invalidos'), true);
 });
+
+test('Agendamentos v0.3.2: layout organizado do modal em lote e controle/distribuição de horários', () => {
+  // Layout estruturado em seções claras
+  for (const cls of ['.pec-lote-box', '.pec-lote-header', '.pec-lote-toolbar', '.pec-lote-list-head', '.pec-lote-footer']) {
+    assert.equal(indexHtml.includes(cls), true, `CSS deve definir ${cls}`);
+  }
+  assert.equal(indexHtml.includes('id="pec-lote-hora-inicio"'), true);
+  assert.equal(indexHtml.includes('id="pec-lote-hora-intervalo"'), true);
+  assert.equal(indexHtml.includes('id="btn-distribuir-horarios-lote"'), true);
+  assert.equal(indexHtml.includes('id="pec-lote-alerta-horarios"'), true);
+
+  // Não força 08:00 mudo no modal e valida horários antes de salvar
+  assert.equal(appSrc.includes('function distribuirHorariosLotePec()'), true);
+  assert.equal(appSrc.includes('function atualizarEstadoHorariosLotePec()'), true);
+  assert.equal(appSrc.includes('const horaItem = /^\\d{2}:\\d{2}$/.test(horaRaw) ? horaRaw : \'\';'), true);
+  assert.equal(appSrc.includes('type="time" class="pec-lote-hora pec-lote-input"'), true);
+  assert.equal(appSrc.includes('if (primeiroInputSemHora)'), true);
+  assert.equal(appSrc.includes('window.distribuirHorariosLotePec = distribuirHorariosLotePec;'), true);
+});

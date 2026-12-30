@@ -1,7 +1,7 @@
-// Popup da extensão PEC → Fila & WhatsApp (v0.3.0)
+// Popup da extensão PEC → Fila & WhatsApp (v0.3.1)
 // Somente leitura em https://esus.recife.pe.gov.br/* — zero dados de pacientes.
 const PEC_ORIGIN_PREFIX = 'https://esus.recife.pe.gov.br/';
-const PEC_WA_VERSION = '0.3.0';
+const PEC_WA_VERSION = '0.3.1';
 
 let _ultimoJsonTexto = '';
 

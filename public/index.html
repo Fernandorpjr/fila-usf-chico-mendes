@@ -4082,6 +4082,44 @@
     .modal-box { background: #ffffff; color: #0f172a; border-radius: 16px; padding: 20px 22px; max-height: 92vh; overflow-y: auto; overscroll-behavior: contain; box-shadow: 0 24px 60px rgba(0,0,0,0.45); }
     .modal-box .btn-ghost { background: #f1f5f9; color: #1e293b; border: 1.5px solid #cbd5e1; font-weight: 800; }
     .modal-box .btn-ghost:hover { background: #e2e8f0; color: #0f172a; }
+    /* ====== MODAL IMPORTAÇÃO EM LOTE PEC (LAYOUT ORGANIZADO) ====== */
+    .pec-lote-box { max-width: 860px; width: 96%; padding: 0; overflow: hidden; display: flex; flex-direction: column; max-height: 92vh; }
+    .pec-lote-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 20px; background: linear-gradient(135deg, #065f46, #0f766e); color: #ffffff; }
+    .pec-lote-header h3 { margin: 0; font-size: 17px; font-weight: 900; color: #ffffff; }
+    .pec-lote-header-sub { font-size: 12px; color: rgba(255,255,255,0.9); margin-top: 2px; font-weight: 600; }
+    .pec-lote-btn-close-top { background: rgba(255,255,255,0.18); color: #ffffff; border: 1.5px solid rgba(255,255,255,0.45); border-radius: 9px; padding: 7px 13px; font-size: 12.5px; font-weight: 800; cursor: pointer; white-space: nowrap; transition: background-color 0.15s ease; }
+    .pec-lote-btn-close-top:hover { background: rgba(255,255,255,0.3); }
+    .pec-lote-body { padding: 16px 20px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 12px; }
+    .pec-lote-toolbar { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+    .pec-lote-toolbar-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .pec-lote-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .pec-lote-divider { height: 1px; background: #e2e8f0; width: 100%; }
+    .pec-lote-lbl { font-size: 11.5px; font-weight: 800; color: #334155; text-transform: uppercase; letter-spacing: 0.3px; }
+    .pec-lote-input { padding: 6px 10px; border-radius: 8px; border: 1.5px solid #cbd5e1; background: #ffffff; color: #0f172a; font-size: 12.5px; font-weight: 700; min-height: 34px; }
+    .pec-lote-input:focus { outline: none; border-color: #0f766e; box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.14); }
+    .pec-lote-chip-btn { background: #ffffff; color: #0f766e; border: 1.5px solid #99f6e4; border-radius: 8px; padding: 6px 11px; font-size: 12px; font-weight: 800; cursor: pointer; min-height: 34px; transition: background-color 0.15s ease; }
+    .pec-lote-chip-btn:hover { background: #ecfdf5; }
+    .pec-lote-chip-btn--neutral { color: #475569; border-color: #cbd5e1; }
+    .pec-lote-chip-btn--neutral:hover { background: #f1f5f9; }
+    .pec-lote-btn-distribuir { background: linear-gradient(135deg, #2563eb, #1d4ed8); color: #ffffff; border: none; border-radius: 8px; padding: 7px 13px; font-size: 12px; font-weight: 800; cursor: pointer; min-height: 34px; box-shadow: 0 2px 6px rgba(29, 78, 216, 0.25); transition: transform 0.12s ease, background-color 0.15s ease; }
+    .pec-lote-btn-distribuir:hover { background: #1e40af; transform: translateY(-1px); }
+    .pec-lote-alerta { background: #fffbeb; border: 1.5px solid #f59e0b; color: #92400e; border-radius: 10px; padding: 9px 12px; font-size: 12.5px; font-weight: 800; line-height: 1.4; }
+    .pec-lote-list-wrap { border: 1px solid #cbd5e1; border-radius: 12px; overflow: hidden; background: #ffffff; }
+    .pec-lote-list-head { display: grid; grid-template-columns: 32px 104px minmax(180px, 1.3fr) minmax(185px, 1fr); gap: 10px; padding: 8px 12px; background: #f1f5f9; border-bottom: 1px solid #e2e8f0; font-size: 11px; font-weight: 900; color: #475569; text-transform: uppercase; letter-spacing: 0.35px; align-items: center; }
+    .pec-lote-list { max-height: 330px; overflow-y: auto; display: flex; flex-direction: column; }
+    .pec-lote-row { display: grid; grid-template-columns: 32px 104px minmax(180px, 1.3fr) minmax(185px, 1fr); gap: 10px; align-items: center; padding: 9px 12px; border-bottom: 1px solid #f1f5f9; background: #ffffff; transition: background-color 0.12s ease; }
+    .pec-lote-row:last-child { border-bottom: none; }
+    .pec-lote-row:hover { background: #f8fafc; }
+    .pec-lote-row--warn { background: #fffbeb; }
+    .pec-lote-row--dup { background: #f8fafc; opacity: 0.68; }
+    .pec-lote-footer { padding: 12px 20px; background: #f8fafc; border-top: 1px solid #e2e8f0; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .pec-lote-btn-cancelar { background: #f1f5f9; color: #1e293b; border: 1.5px solid #cbd5e1; border-radius: 10px; padding: 10px 16px; font-size: 13px; font-weight: 800; cursor: pointer; }
+    .pec-lote-btn-cancelar:hover { background: #e2e8f0; }
+    @media (max-width: 680px) {
+      .pec-lote-list-head { display: none; }
+      .pec-lote-row { grid-template-columns: 28px 1fr; gap: 6px 10px; }
+      .pec-lote-cell-hora, .pec-lote-cell-tel { grid-column: 2; }
+    }
     .segunda-tela-split { flex: 1; min-height: 0; display: flex; background: #e2e8f0; overflow: hidden; }
     .segunda-tela-side { width: 370px; min-width: 300px; background: #f8fafc; border-right: 1.5px solid #cbd5e1; padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
     .segunda-tela-desk { flex: 1; min-width: 0; padding: 18px; overflow-y: auto; background: #cbd5e1; display: flex; flex-direction: column; align-items: center; }
@@ -7751,9 +7789,6 @@
           <span id="sisreg-med-footer-meta">Carregando tabela SISREG...</span>
         </div>
       </div>
-
-      <div id="sm-pane-leitor" style="display:none;">
-        <div class="sisreg-toolbar">
           <input type="file" id="sm-file-cam" accept="image/*" capture="environment" style="display:none;" onchange="const fl=this.files?Array.from(this.files):[];this.value='';if(fl.length)processarArquivoModalSisregMedico(fl);">
           <input type="file" id="sm-file-upload" accept="image/*,application/pdf" multiple style="display:none;" onchange="const fl=this.files?Array.from(this.files):[];this.value='';if(fl.length)processarArquivoModalSisregMedico(fl);">
           <button type="button" id="sm-btn-cam" class="btn btn-primary btn-sm" onclick="document.getElementById('sm-file-cam').click()">📸 Tirar Foto</button>
@@ -7992,27 +8027,66 @@
 
 <!-- Modal Importação em Lote do Dia (PEC → Agendamentos) -->
 <div class="modal-overlay" id="modal-pec-lote" role="dialog" aria-modal="true" aria-labelledby="modal-pec-lote-titulo" onclick="if(event.target===this)fecharModalPecLote()">
-  <div class="modal-box" style="max-width:780px;width:95%;">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
-      <h3 id="modal-pec-lote-titulo" style="margin:0;font-size:17px;font-weight:900;color:#0f766e;">📤 Importar Agenda do Dia (PEC)</h3>
-      <button type="button" onclick="fecharModalPecLote()" style="background:#fee2e2;color:#991b1b;border:1.5px solid #fca5a5;border-radius:8px;padding:6px 12px;font-size:12.5px;font-weight:800;cursor:pointer;">✕ Fechar</button>
+  <div class="modal-box pec-lote-box">
+    <div class="pec-lote-header">
+      <div>
+        <h3 id="modal-pec-lote-titulo">📤 Importar Agenda do Dia (PEC)</h3>
+        <div class="pec-lote-header-sub" id="pec-lote-resumo">Confira os horários e dados antes de salvar nos Agendamentos do WhatsApp</div>
+      </div>
+      <button type="button" class="pec-lote-btn-close-top" onclick="fecharModalPecLote()">✕ Fechar</button>
     </div>
-    <div id="pec-lote-resumo" style="font-size:12.5px;color:#334155;margin-bottom:10px;font-weight:700;"></div>
-    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;background:#f1f5f9;padding:8px 10px;border-radius:8px;">
-      <label for="pec-lote-data" style="font-size:12px;font-weight:800;color:#1e293b;">Data:</label>
-      <input type="date" id="pec-lote-data" style="padding:6px 10px;border-radius:7px;border:1px solid #cbd5e1;font-size:12.5px;font-weight:700;">
-      <label for="pec-lote-tipo-padrao" style="font-size:12px;font-weight:800;color:#1e293b;">Tipo padrão:</label>
-      <select id="pec-lote-tipo-padrao" onchange="aplicarTipoLotePec(this.value)" style="padding:6px 10px;border-radius:7px;border:1px solid #cbd5e1;font-size:12.5px;font-weight:700;">
-        <option>Consulta</option><option>Clínico Geral</option><option>Retorno</option><option>Exame</option><option>Pré-Natal</option><option>Puericultura</option><option>Odontologia</option><option>Hiperdia</option><option>Coleta de Sangue</option>
-      </select>
-      <button type="button" onclick="alternarTodosLotePec(true)" style="background:#ffffff;color:#0f766e;border:1.5px solid #99f6e4;border-radius:7px;padding:5px 9px;font-size:11.5px;font-weight:800;cursor:pointer;">☑ Marcar todos</button>
-      <button type="button" onclick="alternarTodosLotePec(false)" style="background:#ffffff;color:#475569;border:1.5px solid #cbd5e1;border-radius:7px;padding:5px 9px;font-size:11.5px;font-weight:800;cursor:pointer;">☐ Desmarcar todos</button>
+
+    <div class="pec-lote-body">
+      <div class="pec-lote-toolbar">
+        <div class="pec-lote-toolbar-row">
+          <div class="pec-lote-group">
+            <label for="pec-lote-data" class="pec-lote-lbl">📅 Data:</label>
+            <input type="date" id="pec-lote-data" class="pec-lote-input">
+            <label for="pec-lote-tipo-padrao" class="pec-lote-lbl">🩺 Tipo:</label>
+            <select id="pec-lote-tipo-padrao" class="pec-lote-input" onchange="aplicarTipoLotePec(this.value)">
+              <option>Consulta</option><option>Clínico Geral</option><option>Retorno</option><option>Exame</option><option>Pré-Natal</option><option>Puericultura</option><option>Odontologia</option><option>Hiperdia</option><option>Coleta de Sangue</option>
+            </select>
+          </div>
+          <div class="pec-lote-group">
+            <button type="button" class="pec-lote-chip-btn" onclick="alternarTodosLotePec(true)">☑ Marcar todos</button>
+            <button type="button" class="pec-lote-chip-btn pec-lote-chip-btn--neutral" onclick="alternarTodosLotePec(false)">☐ Desmarcar todos</button>
+          </div>
+        </div>
+        <div class="pec-lote-divider"></div>
+        <div class="pec-lote-toolbar-row">
+          <div class="pec-lote-group">
+            <label for="pec-lote-hora-inicio" class="pec-lote-lbl">⏰ Início:</label>
+            <input type="time" id="pec-lote-hora-inicio" class="pec-lote-input" value="08:00" style="width:104px;">
+            <label for="pec-lote-hora-intervalo" class="pec-lote-lbl">Intervalo:</label>
+            <select id="pec-lote-hora-intervalo" class="pec-lote-input">
+              <option value="10">10 min</option>
+              <option value="15">15 min</option>
+              <option value="20" selected>20 min</option>
+              <option value="30">30 min</option>
+            </select>
+            <button type="button" id="btn-distribuir-horarios-lote" class="pec-lote-btn-distribuir" onclick="distribuirHorariosLotePec()">⏱️ Distribuir horários</button>
+          </div>
+          <span style="font-size:11.5px;color:#64748b;font-weight:700;">Use se o PEC não trouxe o horário ou para espaçar os atendimentos.</span>
+        </div>
+      </div>
+
+      <div id="pec-lote-alerta-horarios" class="pec-lote-alerta" style="display:none;"></div>
+
+      <div class="pec-lote-list-wrap">
+        <div class="pec-lote-list-head">
+          <div></div>
+          <div>Horário</div>
+          <div>Paciente</div>
+          <div>WhatsApp</div>
+        </div>
+        <div id="pec-lote-lista" class="pec-lote-list"></div>
+      </div>
     </div>
-    <div id="pec-lote-lista" style="max-height:360px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:6px;"></div>
-    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-top:14px;">
-      <span style="font-size:11.5px;color:#64748b;">Pacientes sem WhatsApp podem ser salvos agora e completados depois pelo botão ✏️.</span>
+
+    <div class="pec-lote-footer">
+      <span style="font-size:11.5px;color:#64748b;font-weight:600;">Aviso de chegar 15 min antes vai automático no WhatsApp. Telefones em branco podem ser preenchidos depois em ✏️.</span>
       <div style="display:flex;gap:10px;flex-wrap:wrap;">
-        <button type="button" onclick="fecharModalPecLote()" style="background:#f1f5f9;color:#1e293b;border:1.5px solid #cbd5e1;border-radius:10px;padding:10px 16px;font-size:13px;font-weight:800;cursor:pointer;">✖ Fechar sem importar</button>
+        <button type="button" class="pec-lote-btn-cancelar" onclick="fecharModalPecLote()">✖ Fechar sem importar</button>
         <button type="button" class="btn btn-green" id="btn-confirmar-pec-lote" onclick="confirmarImportacaoLotePec()">✅ Salvar Selecionados</button>
       </div>
     </div>
@@ -8028,6 +8102,6 @@
 <script src="receitas-previa.js?v=3.3" defer></script>
 <script src="formularios-pec.js?v=2.8" defer></script>
 <script src="regulacao-sisreg.js?v=2.11" defer></script>
-<script src="app.js?v=9.17" defer></script>
+<script src="app.js?v=9.18" defer></script>
 </body>
 </html>

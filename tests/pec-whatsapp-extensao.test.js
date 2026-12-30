@@ -113,7 +113,6 @@ function casaSeletor(node, rawSel) {
   if (s === '[data-cy]') return Boolean(node.getAttribute('data-cy'));
   if (s === 'tbody tr') return node.tagName === 'TR' && node.parentElement && node.parentElement.tagName === 'TBODY';
   if (s === 'dialog[open]') return node.tagName === 'DIALOG' && node.getAttribute('open') !== null;
-
   const mAttr = s.match(/^([a-z0-9]+)?\[([a-z-]+)(?:([*^])?="([^"]+)")?\]$/i);
   if (mAttr) {
     const [, tag, attr, op, val] = mAttr;
@@ -124,6 +123,17 @@ function casaSeletor(node, rawSel) {
     if (op === '*') return String(got).toLowerCase().includes(val.toLowerCase());
     if (op === '^') return String(got).startsWith(val);
     return String(got) === val;
+  }
+  if (/\s/.test(s)) {
+    const parts = s.split(/\s+/).filter(Boolean);
+    const tail = parts.pop();
+    if (!casaSeletor(node, tail)) return false;
+    let cur = node.parentElement;
+    while (parts.length > 0 && cur) {
+      if (casaSeletor(cur, parts[parts.length - 1])) parts.pop();
+      cur = cur.parentElement;
+    }
+    return parts.length === 0;
   }
   if (s.startsWith('.')) {
     return String(node.className || '').split(/\s+/).includes(s.slice(1));
@@ -177,7 +187,7 @@ function criarContextoPec(pathname, montarDom, chromeMock) {
 test('Extensão PEC → Fila & WhatsApp v0.3.0: manifesto restrito e trava estática de segurança', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'manifest.json'), 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '0.3.0');
+  assert.equal(manifest.version, '0.3.1');
   assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage']);
   assert.deepEqual(manifest.host_permissions, [
     'https://esus.recife.pe.gov.br/*',
@@ -194,7 +204,7 @@ test('Extensão PEC → Fila & WhatsApp v0.3.0: manifesto restrito e trava está
     assert.equal(/XMLHttpRequest/.test(src), false, `${nome} não pode usar XMLHttpRequest`);
     assert.equal(/localStorage|storage\.local/.test(src), false, `${nome} não pode usar storage persistente`);
   }
-  assert.equal(POPUP_HTML.includes('v0.3.0'), true);
+  assert.equal(POPUP_HTML.includes('v0.3.1'), true);
   assert.equal(POPUP_HTML.includes('Somente RAM'), true);
 
   // coletarDiagnosticoPecSomenteLeitura continua sem ler .value
@@ -232,7 +242,7 @@ test('Extensão PEC → Fila & WhatsApp v0.3.0: diagnóstico bloqueia login e nu
     body.appendChild(card);
   });
   const diag = winAg.__pecWaColetarDiagnostico();
-  assert.equal(diag.versao, '0.3.0');
+  assert.equal(diag.versao, '0.3.1');
   assert.equal(diag.estruturaAgenda.amostraContainerAgendamento.temPadraoTelefone, true);
   assert.equal(diag.estruturaAgenda.amostraContainerAgendamento.temPadraoHorario, true);
   const json = JSON.stringify(diag);
@@ -594,4 +604,49 @@ test('Ponte public/app.js v0.3.0: suporta equipe automática e destino lote_agen
   assert.equal(appJs.includes('selecionarEquipeRecepcao(equipe)'), true);
   assert.equal(appJs.includes("payload.destino === 'lote_agendamento'"), true);
   assert.equal(appJs.includes('verificarHistoricoEReagendamentoPec'), true);
+});
+
+test('Extensão PEC → Fila & WhatsApp v0.3.1: infere horário exato de cards ocupados pela régua .rbc-time-gutter e ordena cronologicamente', () => {
+  const { window } = criarContextoPec('/agenda/733631/30122026', body => {
+    const gutter = criarElMock('div', { className: 'rbc-time-gutter' });
+    const mkLbl = (txt, top) => {
+      const l = criarElMock('div', { className: 'rbc-label', textContent: txt });
+      l.getBoundingClientRect = () => ({ top, height: 60 });
+      gutter.appendChild(l);
+    };
+    // 60 px por hora => 1 px por minuto
+    mkLbl('08:00', 100);
+    mkLbl('09:00', 160);
+    mkLbl('10:00', 220);
+    body.appendChild(gutter);
+
+    const mkCardOcupado = (nome, topPx) => {
+      const ev = criarElMock('div', { className: 'rbc-event' });
+      ev.getBoundingClientRect = () => ({ top: topPx, height: 20 });
+      const card = criarElMock('div', { attrs: { 'data-testid': 'ContainerAgendamentoConsulta.container' } });
+      card.getBoundingClientRect = () => ({ top: topPx, height: 20 });
+      const btn = criarElMock('button', { attrs: { 'data-testid': 'EventoAgendamentoPopperButton.button' } });
+      btn.appendChild(criarElMock('div', { textContent: nome }));
+      card.appendChild(btn);
+      ev.appendChild(card);
+      body.appendChild(ev);
+    };
+
+    // Inseridos propositalmente fora de ordem para testar ordenação cronológica
+    mkCardOcupado('Paciente Nove e Meia', 190); // 09:30
+    mkCardOcupado('Paciente Oito', 100);         // 08:00
+    mkCardOcupado('Paciente Oito e Quarenta', 140); // 08:40
+    mkCardOcupado('Paciente Oito e Vinte', 120); // 08:20
+  });
+
+  const lista = window.__pecWaExtrairTodosCards();
+  assert.equal(
+    JSON.stringify(lista.map(x => [x.horario, x.nome])),
+    JSON.stringify([
+      ['08:00', 'Paciente Oito'],
+      ['08:20', 'Paciente Oito e Vinte'],
+      ['08:40', 'Paciente Oito e Quarenta'],
+      ['09:30', 'Paciente Nove e Meia']
+    ])
+  );
 });
