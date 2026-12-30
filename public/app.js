@@ -7683,15 +7683,17 @@ function updateWaImagePreview(tipoAtendimento, profissionalNome) {
 }
 // ====== FIM MAPA DE IMAGENS ======
 
+const AVISO_CHEGAR_15_MIN = 'Chegar com 15 minutos de antecedência.';
+
 const WA_TEMPLATES = {
-  lembrete: `Lembrete de Consulta – USF Chico Mendes 🏥\n\n👤 Paciente: [NOME]\n📅 Data: [DATA]\n⏰ Horário: [HORARIO]\n👨‍⚕️ Profissional: [PROFISSIONAL]\n📍 Local: Unidade de Saúde da Família Chico Mendes\n\n📋 Orientações importantes:\n* Leve documentos pessoais e cartão do SUS\n[ORIENTACAO_TIPO]\n[OBS]\n\n💬 Em caso de dúvidas, fale com seu agente de saúde.\nEstamos aqui para cuidar de você. 💙`,
-  confirmacao: `Confirmação de Consulta – USF Chico Mendes 🏥\n\n👤 Paciente: [NOME]\n📅 Data: [DATA]\n⏰ Horário: [HORARIO]\n👨‍⚕️ Profissional: [PROFISSIONAL]\n📍 Local: Unidade de Saúde da Família Chico Mendes\n\n📋 Orientações importantes:\n* Leve documentos pessoais e cartão do SUS\n[ORIENTACAO_TIPO]\n[OBS]\n\n💬 Em caso de dúvidas, fale com seu agente de saúde.\nEstamos aqui para cuidar de você. 💙`,
-  reagendamento: `Olá [NOME]! 🔄\n\nInformamos que sua consulta na *USF Chico Mendes* foi *REAGENDADA*:\n\n📅 Nova data: [DATA]\n⏰ Novo horário: [HORARIO]\n👨‍⚕️ [PROFISSIONAL]\n\n[OBS]\n\nPedimos desculpas pelo inconveniente.\n*USF Chico Mendes* 🏥`,
-  preparo_exames: `Lembrete de Coleta – USF Chico Mendes\n\nOlá, [NOME]!\n📅 Data da coleta: [DATA]\n⏰ Horário: [HORARIO]\n👨‍⚕️ Responsável: [PROFISSIONAL]\n\n📋 Checklist dos seus exames:\n[EXAMES]\n\n📍 Local: Unidade de Saúde da Família Chico Mendes\n💬 Em caso de dúvidas, fale com seu agente de saúde. 💙`,
+  lembrete: `Lembrete de Consulta – USF Chico Mendes 🏥\n\n👤 Paciente: [NOME]\n📅 Data: [DATA]\n⏰ Horário: [HORARIO]\n👨‍⚕️ Profissional: [PROFISSIONAL]\n📍 Local: Unidade de Saúde da Família Chico Mendes\n\n📋 Orientações importantes:\n* ${AVISO_CHEGAR_15_MIN}\n* Leve documentos pessoais e cartão do SUS\n[ORIENTACAO_TIPO]\n[OBS]\n\n💬 Em caso de dúvidas, fale com seu agente de saúde.\nEstamos aqui para cuidar de você. 💙`,
+  confirmacao: `Confirmação de Consulta – USF Chico Mendes 🏥\n\n👤 Paciente: [NOME]\n📅 Data: [DATA]\n⏰ Horário: [HORARIO]\n👨‍⚕️ Profissional: [PROFISSIONAL]\n📍 Local: Unidade de Saúde da Família Chico Mendes\n\n📋 Orientações importantes:\n* ${AVISO_CHEGAR_15_MIN}\n* Leve documentos pessoais e cartão do SUS\n[ORIENTACAO_TIPO]\n[OBS]\n\n💬 Em caso de dúvidas, fale com seu agente de saúde.\nEstamos aqui para cuidar de você. 💙`,
+  reagendamento: `Olá [NOME]! 🔄\n\nInformamos que sua consulta na *USF Chico Mendes* foi *REAGENDADA*:\n\n📅 Nova data: [DATA]\n⏰ Novo horário: [HORARIO]\n👨‍⚕️ [PROFISSIONAL]\n⏰ *Importante:* ${AVISO_CHEGAR_15_MIN}\n\n[OBS]\n\nPedimos desculpas pelo inconveniente.\n*USF Chico Mendes* 🏥`,
+  preparo_exames: `Lembrete de Coleta – USF Chico Mendes\n\nOlá, [NOME]!\n📅 Data da coleta: [DATA]\n⏰ Horário: [HORARIO]\n👨‍⚕️ Responsável: [PROFISSIONAL]\n\n📋 Checklist dos seus exames:\n[EXAMES]\n\n⏰ *Importante:* ${AVISO_CHEGAR_15_MIN}\n📍 Local: Unidade de Saúde da Família Chico Mendes\n💬 Em caso de dúvidas, fale com seu agente de saúde. 💙`,
   // === MELHORIA 7: Template de cancelamento de consulta ===
   cancelamento: `Olá, [NOME]! 🏥\n\nInformamos que sua consulta na *USF Chico Mendes* agendada para o dia *[DATA]* às *[HORARIO]* foi *cancelada*.\n\nEm breve entraremos em contato para confirmar o *reagendamento para uma nova data*.\n\nPedimos desculpas pelo transtorno e agradecemos a compreensão. 💙\n\n— *USF Chico Mendes*`,
   // === LEMBRETE D-1: Template de lembrete para o dia anterior à consulta ===
-  lembrete_d1: `Olá, [NOME]! 🏥\n\nLembrando que sua consulta na *USF Chico Mendes* está marcada para *[QUANDO_DIA]*:\n\n📅 Data: [DATA]\n⏰ Horário: [HORARIO]\n👨‍⚕️ Profissional: [PROFISSIONAL]\n📍 Local: Unidade de Saúde da Família Chico Mendes\n\n📋 Orientações importantes:\n* Leve documentos pessoais e cartão do SUS\n[ORIENTACAO_TIPO]\n\n💬 Em caso de dúvidas, fale com seu agente de saúde.\nContamos com a sua presença! 💙\n\n— *USF Chico Mendes*`
+  lembrete_d1: `Olá, [NOME]! 🏥\n\nLembrando que sua consulta na *USF Chico Mendes* está marcada para *[QUANDO_DIA]*:\n\n📅 Data: [DATA]\n⏰ Horário: [HORARIO]\n👨‍⚕️ Profissional: [PROFISSIONAL]\n📍 Local: Unidade de Saúde da Família Chico Mendes\n\n📋 Orientações importantes:\n* ${AVISO_CHEGAR_15_MIN}\n* Leve documentos pessoais e cartão do SUS\n[ORIENTACAO_TIPO]\n\n💬 Em caso de dúvidas, fale com seu agente de saúde.\nContamos com a sua presença! 💙\n\n— *USF Chico Mendes*`
 };
 
 // === MELHORIA 7: Constante de texto para reutilização ===
@@ -7738,14 +7740,22 @@ function buildWaMessage(agend) {
   const horarioCompleto = periodo ? `${agend.horario} – ${periodo}` : agend.horario;
   // Orientação por tipo
   const orientacao = getOrientacaoTipo(agend.tipo_atendimento, agend.profissional);
-  // Observação
-  const obsTexto = agend.observacoes ? `📝 Obs: ${agend.observacoes}` : '';
+  // Observação (evita duplicar o aviso de 15 min se o operador já tiver escrito isso nas observações)
+  const obsLimpa = String(agend.observacoes || '').trim();
+  const obsSemDup15 = obsLimpa
+    .replace(/chegar\s+(?:com\s+)?15\s*min(?:utos?)?(?:\s+de\s+anteced[eê]ncia|\s+antes)?\.?/gi, '')
+    .replace(/^[\s.,;–-]+|[\s.,;–-]+$/g, '')
+    .trim();
+  const obsFinal = (agend.template !== 'cancelamento' && /15\s*min/i.test(obsLimpa)) ? obsSemDup15 : obsLimpa;
+  const obsTexto = obsFinal ? `📝 Obs: ${obsFinal}` : '';
   return tpl.replace(/\[NOME\]/g, agend.nome).replace(/\[DATA\]/g, dataFmt).replace(/\[HORARIO\]/g, horarioCompleto)
     .replace(/\[PROFISSIONAL\]/g, profCompleto).replace(/\[TIPO\]/g, agend.tipo_atendimento||'Consulta')
     .replace(/\[OBS\]/g, obsTexto).replace(/\[EXAMES\]/g, exames||'Consulte a unidade')
     .replace(/\[MAPS_LINK\]/g, MAPS_LINK_USF)
     .replace(/\[QUANDO_DIA\]/g, descreverQuandoDia(dataIsoDate))
-    .replace(/\[ORIENTACAO_TIPO\]/g, orientacao);
+    .replace(/\[ORIENTACAO_TIPO\]/g, orientacao)
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 function handleAgendTipoChange() {
@@ -7872,6 +7882,8 @@ async function criarAgendamento() {
     showToast(`✅ Agendamento criado com sucesso para ${nome}!`);
     document.getElementById('agend-nome').value=''; document.getElementById('agend-telefone').value='+55 ';
     document.getElementById('agend-obs').value='';
+    const bannerPec = document.getElementById('pec-agend-alerta-banner');
+    if (bannerPec) { bannerPec.style.display = 'none'; bannerPec.innerHTML = ''; }
     // Reset border styles
     ['agend-nome','agend-telefone','agend-data','agend-horario'].forEach(id => {
       const el = document.getElementById(id); if (el) el.style.borderColor = '';
@@ -8193,6 +8205,25 @@ async function excluirLembreteD1(id, nomePaciente) {
   }
 }
 
+function isAgendamentoAtrasadoSemPresenca(a) {
+  if (!a || !['pendente', 'lembrete_enviado', 'confirmado', 'reagendado'].includes(a.status)) return false;
+  const dataIso = (a.data_agendamento || '').split('T')[0];
+  if (!dataIso) return false;
+  const hoje = typeof getDataHojeRecife === 'function'
+    ? getDataHojeRecife()
+    : new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Recife' }).format(new Date());
+  if (dataIso < hoje) return true;
+  if (dataIso > hoje) return false;
+  const mHora = String(a.horario || '').trim().match(/^(\d{2}):(\d{2})/);
+  if (!mHora) return false;
+  const minAgend = Number(mHora[1]) * 60 + Number(mHora[2]);
+  const agoraStr = new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Recife', hour: '2-digit', minute: '2-digit' });
+  const mAgora = String(agoraStr).match(/^(\d{2}):(\d{2})/);
+  if (!mAgora) return false;
+  const minAgora = Number(mAgora[1]) * 60 + Number(mAgora[2]);
+  return (minAgora - minAgend) > 30;
+}
+
 function renderAgendamentos(list) {
   const safeList = Array.isArray(list) ? list : [];
   const kpiTotal = document.getElementById('agend-kpi-total');
@@ -8201,8 +8232,14 @@ function renderAgendamentos(list) {
   const kpiAlt = document.getElementById('agend-kpi-alterados');
   if (kpiTotal) kpiTotal.textContent = String(safeList.length);
   if (kpiPend) kpiPend.textContent = String(safeList.filter(x => x.status === 'pendente').length);
-  if (kpiConf) kpiConf.textContent = String(safeList.filter(x => ['confirmado', 'lembrete_enviado', 'realizado'].includes(x.status)).length);
+  if (kpiConf) kpiConf.textContent = String(safeList.filter(x => ['confirmado', 'lembrete_enviado', 'presente', 'realizado'].includes(x.status)).length);
   if (kpiAlt) kpiAlt.textContent = String(safeList.filter(x => ['reagendado', 'cancelado', 'faltou'].includes(x.status)).length);
+
+  const btnFaltosos = document.getElementById('btn-conferir-faltosos');
+  const qtdFaltososEl = document.getElementById('qtd-faltosos-pendentes');
+  const qtdFaltosos = safeList.filter(isAgendamentoAtrasadoSemPresenca).length;
+  if (qtdFaltososEl) qtdFaltososEl.textContent = String(qtdFaltosos);
+  if (btnFaltosos) btnFaltosos.style.display = qtdFaltosos > 0 ? 'inline-flex' : 'none';
 
   const tbody = document.getElementById('agend-tbody'); if (!tbody) return;
   if (!safeList.length) { tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--gray-600);">Nenhum agendamento</td></tr>'; return; }
@@ -8223,12 +8260,15 @@ function renderAgendamentos(list) {
       pendente: '⏳ Pendente',
       lembrete_enviado: '📨 Lembrete Enviado',
       confirmado: '✅ Confirmado',
+      presente: '🏥 Presente na unidade',
       reagendado: '🔄 Reagendado',
       realizado: '🎉 Realizado',
       faltou: '⚠️ Faltou',
       cancelado: '❌ Cancelado'
     };
     const statusLabel = statusLabels[statusCls] || a.status;
+    const atrasadoSemPresenca = isAgendamentoAtrasadoSemPresenca(a);
+    const badgeAtrasoHtml = atrasadoSemPresenca ? '<div class="agend-badge-nao-comp">⏳ Não compareceu ainda</div>' : '';
     const foneExib = (typeof formatarTelefoneExibicao === 'function' ? formatarTelefoneExibicao(a.telefone) : a.telefone) || a.telefone || '-';
     const tipoLabel = a.tipo_atendimento || 'Consulta';
     const tipoStyle = tipoBadgeCores[tipoLabel] || 'background:#e2e8f0;color:#1e293b;';
@@ -8253,7 +8293,7 @@ function renderAgendamentos(list) {
       <td style="font-weight:800;color:#1e293b;white-space:nowrap;">${escapeText(dataFmt)}</td>
       <td style="font-weight:800;color:#1d4ed8;white-space:nowrap;">${escapeText(a.horario || '-')}</td>
       <td style="font-weight:700;color:#334155;">${escapeText(a.profissional || '—')}</td>
-      <td><span class="agend-status ${statusCls}">${escapeText(statusLabel)}</span></td>
+      <td><span class="agend-status ${statusCls}">${escapeText(statusLabel)}</span>${badgeAtrasoHtml}</td>
       <td><div class="agend-actions">
         <div class="agend-actions-primary">
           <button type="button" class="agend-action-btn agend-action-btn--wa" onclick="openWaPreview(${a.id})" title="Enviar WhatsApp">📲 WhatsApp</button>
@@ -8545,14 +8585,15 @@ function gerarMensagemEditarEnvio(agend, novoStatus, motivo, novaData, novoHorar
     }
 
     const orientacao = getOrientacaoTipo(agend.tipo_atendimento, agend.profissional);
-    const orientacaoTexto = orientacao ? `\n\n📋 *Orientações:*\n${orientacao}` : '';
+    const blocoOrientacoes = [`* ${AVISO_CHEGAR_15_MIN}`, orientacao].filter(Boolean).join('\n');
+    const orientacaoTexto = `\n\n📋 *Orientações:*\n${blocoOrientacoes}`;
 
     return `Olá, ${nome}! 🔄\n\nInformamos que sua consulta de *${tipo}* com *${profCompleto}*, originalmente agendada para *${dataOrigFmt}* às *${horaOrigFmt}*, foi *REAGENDADA* e já está confirmada para uma nova data:\n\n📅 *Nova Data:* ${dataNovaFmt}\n⏰ *Novo Horário:* ${horaNovaFmt}\n👨‍⚕️ *Profissional:* ${profCompleto}\n📍 *Local:* Unidade de Saúde da Família Chico Mendes${motivoTexto}${orientacaoTexto}\n\nPedimos desculpas pelo transtorno e contamos com a sua presença! 💙\n\n— *USF Chico Mendes*`;
   }
   return '';
 }
 
-async function abrirModalEditarEnvio(id, acaoPadrao = 'cancelado') {
+async function abrirModalEditarEnvio(id, acaoPadrao = 'cancelado', prefill = null) {
   try {
     const agend = await buscarAgendamentoPorId(id);
     if (!agend) {
@@ -8602,19 +8643,29 @@ async function abrirModalEditarEnvio(id, acaoPadrao = 'cancelado') {
     const outroReag = document.getElementById('ee-motivo-reagendamento-outro');
     if (outroReag) { outroReag.value = ''; outroReag.style.display = 'none'; }
 
-    // Min data para reagendamento (deve ser estritamente posterior à data original)
+    // Data e horário para reagendamento (permite pré-preenchimento vindo do PEC)
     const novaDataEl = document.getElementById('ee-nova-data');
-    if (novaDataEl && dataIso) {
-      const origDateObj = new Date(dataIso + 'T12:00:00');
-      origDateObj.setDate(origDateObj.getDate() + 1);
-      const minIso = origDateObj.toISOString().split('T')[0];
-      novaDataEl.min = minIso;
-      novaDataEl.value = minIso;
+    if (novaDataEl) {
+      if (prefill && prefill.novaData && /^\d{4}-\d{2}-\d{2}$/.test(prefill.novaData)) {
+        novaDataEl.removeAttribute('min');
+        novaDataEl.value = prefill.novaData;
+      } else if (dataIso) {
+        const origDateObj = new Date(dataIso + 'T12:00:00');
+        origDateObj.setDate(origDateObj.getDate() + 1);
+        const minIso = origDateObj.toISOString().split('T')[0];
+        novaDataEl.removeAttribute('min');
+        novaDataEl.value = minIso;
+      }
     }
     const avisoData = document.getElementById('ee-aviso-data-invalida');
     if (avisoData) avisoData.style.display = 'none';
 
-    document.getElementById('ee-novo-horario').value = agend.horario || '08:00';
+    document.getElementById('ee-novo-horario').value = (prefill && prefill.novoHorario) ? prefill.novoHorario : (agend.horario || '08:00');
+    if (isReag && prefill && prefill.motivoPadrao && selReag && outroReag) {
+      selReag.value = 'Outro';
+      outroReag.style.display = 'block';
+      outroReag.value = prefill.motivoPadrao;
+    }
     document.getElementById('ee-aplicar-lote').checked = false;
 
     // Contagem de consultas da categoria e data para o lote (consulta apenas o dia alvo)
@@ -8670,13 +8721,15 @@ function onEditarEnvioMotivoSelectChange(tipo) {
 
 function validarDataReagendamento() {
   const origData = document.getElementById('ee-agend-data-original')?.value || '';
+  const origHora = String(document.getElementById('ee-agend-horario-original')?.value || '').trim().slice(0, 5);
   const novaData = document.getElementById('ee-nova-data')?.value || '';
+  const novoHorario = String(document.getElementById('ee-novo-horario')?.value || '').trim().slice(0, 5);
   const aviso = document.getElementById('ee-aviso-data-invalida');
   if (!novaData || !origData) {
     if (aviso) aviso.style.display = 'none';
     return true;
   }
-  if (novaData <= origData) {
+  if (novaData === origData && novoHorario === origHora) {
     if (aviso) aviso.style.display = 'block';
     return false;
   }
@@ -8782,8 +8835,9 @@ async function salvarEditarEnvio() {
     }
 
     const dataOrig = document.getElementById('ee-agend-data-original').value;
-    if (dataOrig && novaData <= dataOrig) {
-      showToast('⚠️ A nova data deve ser estritamente posterior à data original da consulta!', true);
+    const horaOrig = String(document.getElementById('ee-agend-horario-original').value || '').trim().slice(0, 5);
+    if (dataOrig && novaData === dataOrig && novoHorario.slice(0, 5) === horaOrig) {
+      showToast('⚠️ Informe uma nova data ou um novo horário diferente do agendamento atual!', true);
       const aviso = document.getElementById('ee-aviso-data-invalida');
       if (aviso) aviso.style.display = 'block';
       return;
@@ -14634,8 +14688,26 @@ document.addEventListener('keydown', (e) => {
     }
   }
 
+  function selecionarEquipeNoSelect(selectEl, equipePec) {
+    if (!selectEl || !equipePec) return false;
+    const alvo = normTextoPecBridge(equipePec);
+    for (const opt of Array.from(selectEl.options || [])) {
+      const val = String(opt.value || '').trim();
+      if (!val) continue;
+      if (normTextoPecBridge(val) === alvo || normTextoPecBridge(val).includes(alvo) || alvo.includes(normTextoPecBridge(val))) {
+        selectEl.value = val;
+        return true;
+      }
+    }
+    return false;
+  }
+
   function aplicarDadosPecNaFila(payload) {
-    if (!payload || typeof payload !== 'object' || !String(payload.nome || '').trim()) {
+    if (!payload || typeof payload !== 'object') {
+      return { ok: false, motivo: 'Dados incompletos do PEC.' };
+    }
+    const isLote = payload.destino === 'lote_agendamento' && Array.isArray(payload.itens) && payload.itens.length > 0;
+    if (!isLote && !String(payload.nome || '').trim()) {
       return { ok: false, motivo: 'Dados incompletos do PEC.' };
     }
 
@@ -14663,12 +14735,21 @@ document.addEventListener('keydown', (e) => {
       return { ok: true, aguardandoLogin: true };
     }
 
+    if (isLote) {
+      if (typeof showScreen === 'function') showScreen('agendamentos');
+      if (typeof abrirModalImportacaoLotePec === 'function') {
+        abrirModalImportacaoLotePec(payload);
+      }
+      return { ok: true, destino: 'lote_agendamento', total: payload.itens.length };
+    }
+
     const destino = payload.destino === 'fila' ? 'fila' : 'agendamento';
     const nome = String(payload.nome || '').trim();
     const telefone = String(payload.telefone || '').trim();
     const data = /^\d{4}-\d{2}-\d{2}$/.test(String(payload.data || '')) ? String(payload.data) : '';
     const horario = /^\d{2}:\d{2}$/.test(String(payload.horario || '')) ? String(payload.horario) : '';
     const profissional = String(payload.profissional || '').trim();
+    const equipe = String(payload.equipe || '').trim();
 
     if (destino === 'agendamento') {
       if (typeof showScreen === 'function') showScreen('agendamentos');
@@ -14677,6 +14758,7 @@ document.addEventListener('keydown', (e) => {
       const elData = document.getElementById('agend-data');
       const elHora = document.getElementById('agend-horario');
       const elProf = document.getElementById('agend-profissional');
+      const elEquipe = document.getElementById('agend-equipe');
       const elTipo = document.getElementById('agend-tipo');
 
       if (elNome) elNome.value = nome;
@@ -14687,6 +14769,9 @@ document.addEventListener('keydown', (e) => {
         const opcoes = Array.from(elProf.options || []).map(o => o.value || o.textContent || '');
         const matchProf = casarProfissionalFilaPec(profissional, opcoes);
         if (matchProf) elProf.value = matchProf;
+      }
+      if (elEquipe && equipe) {
+        selecionarEquipeNoSelect(elEquipe, equipe);
       }
 
       if (typeof validarCampoAgend === 'function') {
@@ -14699,9 +14784,12 @@ document.addEventListener('keydown', (e) => {
       if (typeof handleAgendTipoChange === 'function') {
         try { handleAgendTipoChange(); } catch (_) {}
       }
+      if (typeof verificarHistoricoEReagendamentoPec === 'function') {
+        try { verificarHistoricoEReagendamentoPec({ nome, telefone, data, horario, profissional }); } catch (_) {}
+      }
       destacarCampoPec(elTipo || elNome);
       if (typeof showToast === 'function') {
-        showToast('📲 Dados do PEC preenchidos! Escolha o Tipo de Atendimento (ex: Puericultura / Clínico Geral) e clique em Agendar.');
+        showToast('📲 Dados do PEC preenchidos! Confira possíveis avisos, escolha o Tipo e clique em Agendar.');
       }
       return { ok: true, destino: 'agendamento' };
     }
@@ -14709,6 +14797,10 @@ document.addEventListener('keydown', (e) => {
     if (typeof showScreen === 'function') showScreen('recepcao');
     const elRecNome = document.getElementById('input-nome');
     if (elRecNome) elRecNome.value = nome;
+
+    if (equipe && typeof selecionarEquipeRecepcao === 'function') {
+      try { selecionarEquipeRecepcao(equipe); } catch (_) {}
+    }
 
     const matchSetorProf = descobrirSetorPorProfissionalPec(profissional);
     if (matchSetorProf && typeof selecionarSetorRapidoRecepcao === 'function') {
@@ -14739,6 +14831,309 @@ document.addEventListener('keydown', (e) => {
     return { ok: true, destino: 'fila' };
   }
 
+  // ====== CONFERÊNCIA SEGURA DE FALTOSOS ======
+  function abrirModalConferirFaltosos() {
+    const modal = document.getElementById('modal-conferir-faltosos');
+    const listaEl = document.getElementById('lista-faltosos-conferencia');
+    if (!modal || !listaEl) return;
+    const fonte = Array.isArray(_agendamentosFiltrados) ? _agendamentosFiltrados : [];
+    const candidatos = fonte.filter(a => typeof isAgendamentoAtrasadoSemPresenca === 'function' && isAgendamentoAtrasadoSemPresenca(a));
+    if (!candidatos.length) {
+      if (typeof showToast === 'function') showToast('Nenhum agendamento atrasado sem presença no momento.');
+      return;
+    }
+    listaEl.innerHTML = candidatos.map(a => {
+      const dataIso = (a.data_agendamento || '').split('T')[0];
+      const dataFmt = dataIso ? new Date(dataIso + 'T12:00:00').toLocaleDateString('pt-BR') : '';
+      return `<label style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;cursor:pointer;">
+        <input type="checkbox" class="faltoso-check-item" value="${Number(a.id)}" checked style="width:16px;height:16px;cursor:pointer;">
+        <div style="flex:1;min-width:0;">
+          <div style="font-weight:800;font-size:13px;color:#0f172a;">${escapeText(a.nome)}</div>
+          <div style="font-size:11.5px;color:#64748b;">📅 ${escapeText(dataFmt)} às <b>${escapeText(a.horario || '-')}</b> · ${escapeText(a.profissional || '—')} · ${escapeText(a.tipo_atendimento || 'Consulta')}</div>
+        </div>
+      </label>`;
+    }).join('');
+    modal.classList.add('show');
+  }
+
+  function fecharModalConferirFaltosos() {
+    const modal = document.getElementById('modal-conferir-faltosos');
+    if (modal) modal.classList.remove('show');
+  }
+
+  async function confirmarFaltososSelecionados() {
+    const checks = Array.from(document.querySelectorAll('.faltoso-check-item:checked') || []);
+    const ids = checks.map(c => Number(c.value)).filter(n => Number.isInteger(n) && n > 0);
+    if (!ids.length) {
+      if (typeof showToast === 'function') showToast('Selecione ao menos um paciente para marcar falta.', true);
+      return;
+    }
+    try {
+      const r = await fetch(`${API_URL}/agendamentos/marcar-faltas`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids })
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const res = await r.json();
+      fecharModalConferirFaltosos();
+      if (typeof showToast === 'function') showToast(`✅ ${res.atualizados || ids.length} falta(s) registrada(s) com sucesso.`);
+      if (typeof loadAgendamentos === 'function') loadAgendamentos();
+    } catch (_) {
+      if (typeof showToast === 'function') showToast('❌ Erro ao registrar faltas.', true);
+    }
+  }
+
+  // ====== DETECÇÃO DE REAGENDAMENTO, DUPLICIDADE E FALTAS ANTERIORES ======
+  function formatarDataBrCurta(dataIso) {
+    const iso = String(dataIso || '').split('T')[0];
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+    const [a, m, d] = iso.split('-');
+    return `${d}/${m}/${a}`;
+  }
+
+  let _ultimoCheckHistPec = 0;
+  async function verificarHistoricoEReagendamentoPec(dados) {
+    const banner = document.getElementById('pec-agend-alerta-banner');
+    if (!banner || !dados) return;
+    const nome = String(dados.nome || '').trim();
+    const telefone = String(dados.telefone || '').trim();
+    if (nome.length < 3 && telefone.replace(/\D/g, '').length < 8) {
+      banner.style.display = 'none';
+      banner.innerHTML = '';
+      return;
+    }
+    const seq = ++_ultimoCheckHistPec;
+    try {
+      const params = new URLSearchParams();
+      if (nome) params.set('nome', nome);
+      if (telefone) params.set('telefone', telefone);
+      const r = await fetch(`${API_URL}/agendamentos/buscar-paciente?${params.toString()}`);
+      if (!r.ok || seq !== _ultimoCheckHistPec) return;
+      const json = await r.json();
+      const recentes = Array.isArray(json.recentes) ? json.recentes : [];
+      const totalFaltas = Number(json.total_faltas || 0);
+      const dataAlvo = String(dados.data || '').trim().slice(0, 10);
+      const horaAlvo = String(dados.horario || '').trim().slice(0, 5);
+
+      const blocos = [];
+      if (totalFaltas > 0) {
+        blocos.push(`<div style="background:#fef3c7;border:1.5px solid #f59e0b;color:#92400e;border-radius:9px;padding:8px 11px;font-size:12px;font-weight:700;margin-bottom:6px;">
+          ⚠️ Atenção: este paciente tem <b>${totalFaltas} falta(s) anterior(es)</b>. Reforce a confirmação no WhatsApp.
+        </div>`);
+      }
+
+      const exato = dataAlvo && horaAlvo
+        ? recentes.find(x =>
+            x.status !== 'cancelado' &&
+            String(x.data_agendamento || '').split('T')[0] === dataAlvo &&
+            String(x.horario || '').trim().slice(0, 5) === horaAlvo
+          )
+        : null;
+
+      if (exato) {
+        blocos.push(`<div style="background:#eff6ff;border:1.5px solid #60a5fa;color:#1e3a8a;border-radius:9px;padding:9px 11px;font-size:12px;font-weight:700;">
+          <div>ℹ️ Já agendado neste horário (${escapeText(formatarDataBrCurta(dataAlvo))} às ${escapeText(horaAlvo)}).</div>
+          <div style="margin-top:7px;display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" onclick="openWaPreview(${Number(exato.id)})" style="background:#16a34a;color:#fff;border:none;border-radius:7px;padding:5px 11px;font-size:11.5px;font-weight:800;cursor:pointer;">📲 Abrir WhatsApp</button>
+          </div>
+        </div>`);
+      } else {
+        const candidatoReag = recentes.find(x =>
+          ['pendente', 'lembrete_enviado', 'confirmado', 'reagendado', 'faltou'].includes(x.status) &&
+          (String(x.data_agendamento || '').split('T')[0] !== dataAlvo || String(x.horario || '').trim().slice(0, 5) !== horaAlvo)
+        );
+        if (candidatoReag) {
+          const dAnt = formatarDataBrCurta(candidatoReag.data_agendamento);
+          const hAnt = String(candidatoReag.horario || '').trim().slice(0, 5);
+          const pAnt = String(candidatoReag.profissional || '—');
+          const nDataSafe = escapeText(dataAlvo);
+          const nHoraSafe = escapeText(horaAlvo);
+          blocos.push(`<div id="pec-bloco-reagendamento" style="background:#fff7ed;border:1.5px solid #fb923c;color:#9a3412;border-radius:9px;padding:9px 11px;font-size:12px;font-weight:700;">
+            <div>🔄 <b>Possível reagendamento detectado!</b> Consta consulta em <b>${escapeText(dAnt)} às ${escapeText(hAnt)}</b> (${escapeText(pAnt)}).</div>
+            <div style="margin-top:7px;display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" onclick="abrirModalEditarEnvio(${Number(candidatoReag.id)}, 'reagendado', { novaData: '${nDataSafe}', novoHorario: '${nHoraSafe}', motivoPadrao: 'Reagendamento atualizado no PEC' })" style="background:#ea580c;color:#fff;border:none;border-radius:7px;padding:5px 11px;font-size:11.5px;font-weight:800;cursor:pointer;">🔄 Sim, é Reagendamento</button>
+              <button type="button" onclick="const el=document.getElementById('pec-bloco-reagendamento');if(el)el.remove();" style="background:#ffffff;color:#475569;border:1px solid #cbd5e1;border-radius:7px;padding:5px 11px;font-size:11.5px;font-weight:800;cursor:pointer;">➕ Não, é Nova Consulta</button>
+            </div>
+          </div>`);
+        }
+      }
+
+      if (blocos.length > 0) {
+        banner.innerHTML = blocos.join('');
+        banner.style.display = 'block';
+      } else {
+        banner.innerHTML = '';
+        banner.style.display = 'none';
+      }
+    } catch (_) {}
+  }
+
+  // ====== IMPORTAÇÃO EM LOTE DO DIA (PEC → AGENDAMENTOS) ======
+  let _pecLoteItensAtuais = [];
+
+  function inferirTipoAtendimentoPorProf(profNome) {
+    const info = descobrirSetorPorProfissionalPec(profNome);
+    if (!info) return 'Consulta';
+    if (info.setor === 'Odontologia') return 'Odontologia';
+    if (info.setor === 'Médico') return 'Clínico Geral';
+    return 'Consulta';
+  }
+
+  async function abrirModalImportacaoLotePec(payload) {
+    const modal = document.getElementById('modal-pec-lote');
+    const resumoEl = document.getElementById('pec-lote-resumo');
+    const listaEl = document.getElementById('pec-lote-lista');
+    const tipoPadraoEl = document.getElementById('pec-lote-tipo-padrao');
+    if (!modal || !listaEl) return;
+
+    const itensBrutos = Array.isArray(payload?.itens) ? payload.itens : [];
+    const dataLote = String(payload?.data || (itensBrutos[0] && itensBrutos[0].data) || '').trim().slice(0, 10);
+    const profLote = String(payload?.profissional || (itensBrutos[0] && itensBrutos[0].profissional) || '').trim();
+    const equipeLote = String(payload?.equipe || (itensBrutos[0] && itensBrutos[0].equipe) || '').trim();
+    const tipoSugerido = inferirTipoAtendimentoPorProf(profLote);
+    if (tipoPadraoEl) tipoPadraoEl.value = tipoSugerido;
+
+    let existentesDia = [];
+    if (dataLote) {
+      try {
+        const r = await fetch(`${API_URL}/agendamentos?data=${encodeURIComponent(dataLote)}`);
+        if (r.ok) {
+          const arr = await r.json();
+          if (Array.isArray(arr)) existentesDia = arr;
+        }
+      } catch (_) {}
+    }
+
+    const opcoesProfSelect = Array.from(document.getElementById('agend-profissional')?.options || []).map(o => o.value || o.textContent || '');
+    const profCasado = profLote ? (casarProfissionalFilaPec(profLote, opcoesProfSelect) || profLote) : '';
+
+    _pecLoteItensAtuais = itensBrutos.map((item, idx) => {
+      const nome = String(item?.nome || '').trim();
+      const tel = String(item?.telefone || '').trim();
+      const dataItem = String(item?.data || dataLote || '').trim().slice(0, 10);
+      const horaItem = String(item?.horario || '').trim().slice(0, 5);
+      const profItem = item?.profissional ? (casarProfissionalFilaPec(item.profissional, opcoesProfSelect) || item.profissional) : profCasado;
+      const eqItem = String(item?.equipe || equipeLote || '').trim();
+      const normNome = normTextoPecBridge(nome);
+      const jaExiste = existentesDia.some(ex =>
+        ex.status !== 'cancelado' &&
+        normTextoPecBridge(ex.nome) === normNome &&
+        String(ex.horario || '').trim().slice(0, 5) === horaItem
+      );
+      const semTelefone = !tel || (typeof normalizarTelefoneWhatsApp === 'function' && !normalizarTelefoneWhatsApp(tel));
+      return {
+        idx,
+        nome,
+        telefone: tel,
+        data_agendamento: dataItem,
+        horario: horaItem,
+        profissional: profItem,
+        equipe: eqItem,
+        tipo_atendimento: tipoSugerido,
+        jaExiste,
+        semTelefone
+      };
+    });
+
+    const qtdNovos = _pecLoteItensAtuais.filter(x => !x.jaExiste && !x.semTelefone).length;
+    if (resumoEl) {
+      resumoEl.textContent = `📅 ${formatarDataBrCurta(dataLote)} · ${profCasado || 'Profissional não identificado'}${equipeLote ? ' · ' + equipeLote : ''} · ${_pecLoteItensAtuais.length} paciente(s) lido(s) (${qtdNovos} pronto(s) para importar)`;
+    }
+
+    listaEl.innerHTML = _pecLoteItensAtuais.map(it => {
+      const disabled = it.jaExiste || it.semTelefone;
+      const checked = !disabled;
+      const badge = it.jaExiste
+        ? '<span style="background:#dbeafe;color:#1d4ed8;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;">Já cadastrado</span>'
+        : (it.semTelefone ? '<span style="background:#fee2e2;color:#b91c1c;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;">Sem telefone</span>' : '<span style="background:#dcfce7;color:#166534;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;">Novo</span>');
+      return `<label style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:${disabled ? '#f8fafc' : '#ffffff'};border:1px solid #e2e8f0;border-radius:8px;opacity:${disabled ? '0.7' : '1'};cursor:${disabled ? 'default' : 'pointer'};">
+        <input type="checkbox" class="pec-lote-check" data-idx="${it.idx}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''} style="width:16px;height:16px;">
+        <div style="flex:1;min-width:0;">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span style="font-weight:900;font-size:13px;color:#0f172a;">${escapeText(it.nome)}</span>
+            ${badge}
+          </div>
+          <div style="font-size:11.5px;color:#64748b;">⏰ <b>${escapeText(it.horario || '-')}</b> · 📞 ${escapeText(it.telefone || 'sem telefone')}${it.equipe ? ' · ' + escapeText(it.equipe) : ''}</div>
+        </div>
+      </label>`;
+    }).join('');
+    modal.classList.add('show');
+  }
+
+  function fecharModalPecLote() {
+    const modal = document.getElementById('modal-pec-lote');
+    if (modal) modal.classList.remove('show');
+  }
+
+  function aplicarTipoLotePec(novoTipo) {
+    _pecLoteItensAtuais.forEach(it => { it.tipo_atendimento = novoTipo || 'Consulta'; });
+  }
+
+  async function confirmarImportacaoLotePec() {
+    const checks = Array.from(document.querySelectorAll('.pec-lote-check:checked') || []);
+    const selecionados = checks
+      .map(c => _pecLoteItensAtuais[Number(c.getAttribute('data-idx'))])
+      .filter(Boolean)
+      .map(it => ({
+        nome: it.nome,
+        telefone: typeof normalizarTelefoneWhatsApp === 'function' ? (normalizarTelefoneWhatsApp(it.telefone) || it.telefone) : it.telefone,
+        data_agendamento: it.data_agendamento,
+        horario: it.horario,
+        profissional: it.profissional,
+        tipo_atendimento: it.tipo_atendimento || 'Consulta',
+        template: 'lembrete_d1',
+        equipe: it.equipe || null
+      }));
+    if (!selecionados.length) {
+      if (typeof showToast === 'function') showToast('Nenhum agendamento novo selecionado.', true);
+      return;
+    }
+    try {
+      const r = await fetch(`${API_URL}/agendamentos/lote`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ itens: selecionados })
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const json = await r.json();
+      fecharModalPecLote();
+      if (typeof showToast === 'function') {
+        showToast(`✅ ${(json.criados || []).length} agendamento(s) importado(s)${json.ignorados ? `, ${json.ignorados} já existia(m)` : ''}.`);
+      }
+      if (typeof loadAgendamentos === 'function') loadAgendamentos();
+    } catch (_) {
+      if (typeof showToast === 'function') showToast('❌ Erro ao importar lote do PEC.', true);
+    }
+  }
+
+  // Alerta leve de faltas / duplicidade ao digitar manualmente no formulário de Agendamentos
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    let _timerBlurAgend = null;
+    const dispararCheckManual = () => {
+      if (_timerBlurAgend) clearTimeout(_timerBlurAgend);
+      _timerBlurAgend = setTimeout(() => {
+        const elN = document.getElementById('agend-nome');
+        const elT = document.getElementById('agend-telefone');
+        const elD = document.getElementById('agend-data');
+        const elH = document.getElementById('agend-horario');
+        if (!elN) return;
+        verificarHistoricoEReagendamentoPec({
+          nome: elN.value,
+          telefone: elT ? elT.value : '',
+          data: elD ? elD.value : '',
+          horario: elH ? elH.value : ''
+        });
+      }, 350);
+    };
+    ['agend-nome', 'agend-telefone'].forEach(id => {
+      const el = typeof document.getElementById === 'function' ? document.getElementById(id) : null;
+      if (el && typeof el.addEventListener === 'function') {
+        el.addEventListener('blur', dispararCheckManual);
+      }
+    });
+  }
+
   if (!window.__pecWaMessageListenerAtivo && typeof window.addEventListener === 'function') {
     window.__pecWaMessageListenerAtivo = true;
     window.addEventListener('message', event => {
@@ -14750,6 +15145,15 @@ document.addEventListener('keydown', (e) => {
   }
 
   window.aplicarDadosPecNaFila = aplicarDadosPecNaFila;
+  window.abrirModalConferirFaltosos = abrirModalConferirFaltosos;
+  window.fecharModalConferirFaltosos = fecharModalConferirFaltosos;
+  window.confirmarFaltososSelecionados = confirmarFaltososSelecionados;
+  window.verificarHistoricoEReagendamentoPec = verificarHistoricoEReagendamentoPec;
+  window.abrirModalImportacaoLotePec = abrirModalImportacaoLotePec;
+  window.fecharModalPecLote = fecharModalPecLote;
+  window.aplicarTipoLotePec = aplicarTipoLotePec;
+  window.confirmarImportacaoLotePec = confirmarImportacaoLotePec;
   window.__pecWaCasarProfissional = casarProfissionalFilaPec;
   window.__pecWaDescobrirSetor = descobrirSetorPorProfissionalPec;
+  window.__pecWaSelecionarEquipe = selecionarEquipeNoSelect;
 })();

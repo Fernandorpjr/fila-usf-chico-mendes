@@ -1,10 +1,12 @@
-// Ponte segura entre a extensão PEC → Fila & WhatsApp e a página da Fila (v0.2.2).
+// Ponte segura entre a extensão PEC → Fila & WhatsApp e a página da Fila (v0.3.0).
 // Roda exclusivamente em fila-usf-chico-mendes.vercel.app (e localhost/127.0.0.1).
 (function () {
-  const PEC_WA_VERSION = '0.2.2';
+  const PEC_WA_VERSION = '0.3.0';
 
   function entregarPayloadPagina(payload) {
-    if (!payload || typeof payload !== 'object' || !payload.nome) return;
+    if (!payload || typeof payload !== 'object') return;
+    const isLote = payload.destino === 'lote_agendamento' && Array.isArray(payload.itens) && payload.itens.length > 0;
+    if (!isLote && !payload.nome) return;
     const disparar = () => {
       try {
         window.postMessage(

@@ -186,3 +186,62 @@ test('Agendamentos: formulário ajustado (.agend-form-card) e filtros por Profis
   assert.equal(pdfSlice.includes('agend-filter-profissional'), true);
   assert.equal(pdfSlice.includes('agend-filter-categoria'), true);
 });
+
+test('Agendamentos v0.3.0: aviso de 15 min antes (sem duplicar e fora do cancelamento), presença, faltas seguras e rotas novas', () => {
+  // 1) Templates e buildWaMessage
+  const tplSlice = extractSlice(appSrc, 'const AVISO_CHEGAR_15_MIN =', 'const EXAMES_CHECKLIST =');
+  const buildSlice = extractSlice(appSrc, 'function buildWaMessage(agend)', 'function handleAgendTipoChange()');
+  const editMsgSlice = extractSlice(appSrc, 'function gerarMensagemEditarEnvio(', 'async function abrirModalEditarEnvio(');
+
+  const ctx = {
+    getProfissaoProfissional: () => 'Médico',
+    getPeriodoDia: () => 'de manhã ☀️',
+    getOrientacaoTipo: () => '* Leve exames recentes.',
+    formatarProfissionalComProfissao: p => p,
+    descreverQuandoDia: () => 'amanhã',
+    MAPS_LINK_USF: 'https://maps.example',
+    Date
+  };
+  vm.createContext(ctx);
+  vm.runInContext(`${tplSlice}\n${buildSlice}\n${editMsgSlice}`, ctx);
+
+  const base = { nome: 'Maria', data_agendamento: '2026-12-30', horario: '08:00', profissional: 'Dr. Israel', tipo_atendimento: 'Consulta' };
+  for (const tpl of ['lembrete', 'confirmacao', 'reagendamento', 'preparo_exames', 'lembrete_d1']) {
+    const msg = ctx.buildWaMessage({ ...base, template: tpl });
+    assert.equal(msg.includes('15 minutos de antecedência'), true, `Template ${tpl} deve incluir aviso de 15 min`);
+  }
+  const msgCanc = ctx.buildWaMessage({ ...base, template: 'cancelamento' });
+  assert.equal(msgCanc.includes('15 minutos'), false, 'Cancelamento não deve incluir aviso de 15 min');
+
+  // Deduplicação quando observações já mencionam 15 min
+  const msgDup = ctx.buildWaMessage({ ...base, template: 'lembrete', observacoes: 'Chegar com 15 minutos de antecedência.' });
+  const ocorrencias = (msgDup.match(/15 min/gi) || []).length;
+  assert.equal(ocorrencias, 1, 'Não deve duplicar aviso de 15 min se já estiver nas observações');
+
+  // Mensagem de reagendamento do modal Editar Envio inclui 15 min
+  const msgReagModal = ctx.gerarMensagemEditarEnvio(base, 'reagendado', 'Pedido no PEC', '2026-12-31', '09:30');
+  assert.equal(msgReagModal.includes('15 minutos de antecedência'), true);
+
+  // 2) Presença automática, conferência segura de faltosos e modais
+  assert.equal(indexHtml.includes('.agend-status.presente'), true);
+  assert.equal(indexHtml.includes('.agend-badge-nao-comp'), true);
+  assert.equal(indexHtml.includes('id="btn-conferir-faltosos"'), true);
+  assert.equal(indexHtml.includes('id="modal-conferir-faltosos"'), true);
+  assert.equal(indexHtml.includes('id="modal-pec-lote"'), true);
+  assert.equal(indexHtml.includes('id="pec-agend-alerta-banner"'), true);
+  assert.equal(appSrc.includes("presente: '🏥 Presente na unidade'"), true);
+  assert.equal(appSrc.includes('⏳ Não compareceu ainda'), true);
+
+  // 3) Backend: coluna presente_em, sincronização e novas rotas
+  assert.equal(serverSrc.includes('ADD COLUMN IF NOT EXISTS presente_em TIMESTAMPTZ'), true);
+  assert.equal(serverSrc.includes('async function marcarPresencaAgendamentoHoje('), true);
+  assert.equal(serverSrc.includes('marcarPresencaAgendamentoHoje(pool, novoPaciente.nome)'), true);
+  assert.equal(serverSrc.includes("app.get('/api/agendamentos/buscar-paciente'"), true);
+  assert.equal(serverSrc.includes("app.put('/api/agendamentos/marcar-faltas'"), true);
+  assert.equal(serverSrc.includes("app.post('/api/agendamentos/lote'"), true);
+  // As subrotas precisam aparecer ANTES de /api/agendamentos/:id para não serem sombreadas
+  const idxParam = serverSrc.indexOf("app.get('/api/agendamentos/:id'");
+  assert.ok(serverSrc.indexOf("app.get('/api/agendamentos/buscar-paciente'") < idxParam);
+  assert.ok(serverSrc.indexOf("app.put('/api/agendamentos/marcar-faltas'") < idxParam);
+  assert.ok(serverSrc.indexOf("app.post('/api/agendamentos/lote'") < idxParam);
+});

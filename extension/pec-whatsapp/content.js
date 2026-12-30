@@ -1,8 +1,8 @@
-// Extensão PEC → Fila & WhatsApp (v0.2.2)
-// Injeta botões circulares discretos (Fila e WhatsApp) no estilo do e-SUS PEC
-// e mantém o coletor estrutural somente leitura acessível via popup (zero PII).
+// Extensão PEC → Fila & WhatsApp (v0.3.0)
+// Injeta botões circulares discretos (Fila e WhatsApp) no estilo do e-SUS PEC,
+// botão de envio em lote do dia (D-1) e mantém o coletor estrutural somente leitura (zero PII).
 (function () {
-  const PEC_WA_VERSION = '0.2.2';
+  const PEC_WA_VERSION = '0.3.0';
   const POPPER_IGNORAR_TESTIDS = new Set([
     'EventoAgendamentoPopperButton.button',
     'ContainerAgendamentoConsulta.container',
@@ -15,7 +15,7 @@
     while (cur) {
       const id = String(cur.id || '');
       const cls = typeof cur.className === 'string' ? cur.className : '';
-      if (id.startsWith('pec-wa-') || /\b(pec-wa-card-bar|pec-wa-btn)\b/.test(cls)) {
+      if (id.startsWith('pec-wa-') || /\b(pec-wa-card-bar|pec-wa-btn|pec-wa-toolbar-btn)\b/.test(cls)) {
         return true;
       }
       cur = cur.parentElement || cur.parentNode || null;
@@ -612,6 +612,39 @@
       color: #ffffff !important;
       border-color: #991b1b !important;
     }
+    .pec-wa-toolbar-btn {
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 5px !important;
+      height: 30px !important;
+      padding: 0 11px !important;
+      margin-left: 8px !important;
+      border-radius: 999px !important;
+      background: #ecfdf5 !important;
+      color: #065f46 !important;
+      border: 1.5px solid #10b981 !important;
+      font-family: 'Segoe UI', system-ui, sans-serif !important;
+      font-size: 11.5px !important;
+      font-weight: 700 !important;
+      cursor: pointer !important;
+      white-space: nowrap !important;
+      box-shadow: 0 1px 2px rgba(6, 95, 70, 0.12) !important;
+      transition: background-color 0.12s ease, transform 0.12s ease !important;
+    }
+    .pec-wa-toolbar-btn:hover {
+      background: #d1fae5 !important;
+      transform: translateY(-1px) !important;
+    }
+    .pec-wa-toolbar-btn.is-ok {
+      background: #15803d !important;
+      color: #ffffff !important;
+      border-color: #166534 !important;
+    }
+    .pec-wa-toolbar-btn.is-err {
+      background: #b91c1c !important;
+      color: #ffffff !important;
+      border-color: #991b1b !important;
+    }
   `;
 
   const REGEX_TEL_CARD_PEC = /(?:\+?\s*55[\s-]*)?(?:\(\s*(\d{2})\s*\)|\b(\d{2}))?[\s.-]*(9?\d{4})[\s.-]*(\d{4})\b/;
@@ -711,6 +744,18 @@
     if (!raw) return '';
     const limpo = raw.split(/\s*(?:[-–—|\/])\s*/)[0].trim();
     return limpo.slice(0, 140);
+  }
+
+  function extrairEquipeAgendaPec() {
+    if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return '';
+    const inp = document.querySelector('[data-testid="Combobox.LotacaoAgendaSelect"]');
+    if (!inp) return '';
+    const raw = normSimples(String(inp.value || getAttr(inp, 'value') || '').replace(/\s+/g, ' ').trim());
+    if (!raw) return '';
+    if (/chico\s*mendes|\beq(?:uipe)?\.?\s*0?1\b|\besf\s*0?1\b/.test(raw)) return 'Eq 1 Chico Mendes';
+    if (/ximbore|\beq(?:uipe)?\.?\s*0?2\b|\besf\s*0?2\b/.test(raw)) return 'Eq 2 Ximboré';
+    if (/aurora|\beq(?:uipe)?\.?\s*0?3\b|\besf\s*0?3\b/.test(raw)) return 'Eq 3 Aurora';
+    return '';
   }
 
   function parseMesAnoToolbarPec() {
@@ -879,7 +924,7 @@
 
   function extrairDadosCardAgendamentoPec(container) {
     if (!container) {
-      return { nome: '', telefone: '', data: '', horario: '', profissional: '' };
+      return { nome: '', telefone: '', data: '', horario: '', profissional: '', equipe: '' };
     }
     const btnPopper = typeof container.querySelector === 'function'
       ? container.querySelector('[data-testid="EventoAgendamentoPopperButton.button"]')
@@ -906,14 +951,109 @@
     const data = extrairDataCardAgendamentoPec(container);
     const horario = extrairHorarioCardAgendamentoPec(container);
     const profissional = extrairProfissionalAgendaPec();
+    const equipe = extrairEquipeAgendaPec();
 
     return {
       nome,
       telefone,
       data,
       horario,
-      profissional
+      profissional,
+      equipe
     };
+  }
+
+  function extrairTodosCardsAgendaPec() {
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return [];
+    const cards = Array.from(document.querySelectorAll('[data-testid="ContainerAgendamentoConsulta.container"]') || []);
+    const vistos = new Set();
+    const itens = [];
+    for (const card of cards) {
+      if (!card || ehElementoPecWa(card)) continue;
+      const d = extrairDadosCardAgendamentoPec(card);
+      if (!d.nome) continue;
+      const chave = `${normSimples(d.nome)}|${d.data}|${d.horario}`;
+      if (vistos.has(chave)) continue;
+      vistos.add(chave);
+      itens.push(d);
+      if (itens.length >= 80) break;
+    }
+    return itens;
+  }
+
+  function injetarBotaoLoteAgendaPec() {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+    if (window !== window.top || detectarTelaPec() !== 'agenda') return false;
+    if (typeof document.getElementById === 'function' && document.getElementById('pec-wa-toolbar-lote-btn')) {
+      return false;
+    }
+    if (typeof document.querySelector !== 'function' || typeof document.createElement !== 'function') return false;
+    const btnImprimir = document.querySelector('button[title="Imprimir agendamentos"]');
+    const toolbarData = document.querySelector('[data-testid="AgendaToolbar.data"]');
+    const alvoRef = btnImprimir || toolbarData;
+    if (!alvoRef || !alvoRef.parentNode) return false;
+
+    injetarEstilosCardPec();
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'pec-wa-toolbar-lote-btn';
+    btn.className = 'pec-wa-toolbar-btn';
+    btn.title = 'Enviar todos os agendamentos visíveis do dia para conferência na aba Agendamentos / WhatsApp';
+    if (typeof btn.setAttribute === 'function') {
+      btn.setAttribute('aria-label', 'Enviar dia para Agendamentos e WhatsApp');
+    }
+    btn.textContent = '📤 Enviar dia p/ WhatsApp';
+
+    if (typeof btn.addEventListener === 'function') {
+      btn.addEventListener('click', ev => {
+        if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+        if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        const itens = extrairTodosCardsAgendaPec();
+        const resetar = () => {
+          if (typeof setTimeout === 'function') {
+            setTimeout(() => {
+              btn.textContent = '📤 Enviar dia p/ WhatsApp';
+              btn.className = 'pec-wa-toolbar-btn';
+            }, 2500);
+          }
+        };
+        if (!itens.length) {
+          btn.textContent = '⚠️ Nenhum card visível';
+          btn.className = 'pec-wa-toolbar-btn is-err';
+          resetar();
+          return;
+        }
+        const payload = {
+          destino: 'lote_agendamento',
+          itens,
+          data: itens[0].data || '',
+          profissional: extrairProfissionalAgendaPec(),
+          equipe: extrairEquipeAgendaPec()
+        };
+        if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {
+          chrome.runtime.sendMessage({ type: 'PEC_WA_BG_ENVIAR_FILA', payload }, resp => {
+            if (chrome.runtime.lastError || !resp || !resp.ok) {
+              btn.textContent = '❌ Erro ao enviar';
+              btn.className = 'pec-wa-toolbar-btn is-err';
+            } else {
+              btn.textContent = `✓ ${itens.length} enviados`;
+              btn.className = 'pec-wa-toolbar-btn is-ok';
+            }
+            resetar();
+          });
+        } else {
+          btn.textContent = '❌ Erro ao enviar';
+          btn.className = 'pec-wa-toolbar-btn is-err';
+          resetar();
+        }
+      });
+    }
+
+    if (alvoRef.parentNode && typeof alvoRef.parentNode.insertBefore === 'function') {
+      alvoRef.parentNode.insertBefore(btn, alvoRef.nextSibling || null);
+      return true;
+    }
+    return false;
   }
 
   function criarBotaoAcaoCardPec(svgPadrao, classeExtra, titleTxt, destino, container) {
@@ -1015,6 +1155,7 @@
       }
       injetados += 1;
     }
+    injetarBotaoLoteAgendaPec();
     return injetados;
   }
 
@@ -1057,7 +1198,10 @@
   if (typeof window !== 'undefined') {
     window.__pecWaColetarDiagnostico = coletarDiagnosticoPecSomenteLeitura;
     window.__pecWaExtrairDadosCard = extrairDadosCardAgendamentoPec;
+    window.__pecWaExtrairEquipe = extrairEquipeAgendaPec;
+    window.__pecWaExtrairTodosCards = extrairTodosCardsAgendaPec;
     window.__pecWaInjetarBotoesAgenda = injetarBotoesNosCardsAgendaPec;
+    window.__pecWaInjetarBotaoLote = injetarBotaoLoteAgendaPec;
     injetarBotoesNosCardsAgendaPec();
     iniciarObservadorAgendaPec();
   }

@@ -174,10 +174,10 @@ function criarContextoPec(pathname, montarDom, chromeMock) {
   return { window, document, head, body };
 }
 
-test('Extensão PEC → Fila & WhatsApp v0.2.2: manifesto restrito e trava estática de segurança', () => {
+test('Extensão PEC → Fila & WhatsApp v0.3.0: manifesto restrito e trava estática de segurança', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'manifest.json'), 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '0.2.2');
+  assert.equal(manifest.version, '0.3.0');
   assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage']);
   assert.deepEqual(manifest.host_permissions, [
     'https://esus.recife.pe.gov.br/*',
@@ -194,7 +194,7 @@ test('Extensão PEC → Fila & WhatsApp v0.2.2: manifesto restrito e trava está
     assert.equal(/XMLHttpRequest/.test(src), false, `${nome} não pode usar XMLHttpRequest`);
     assert.equal(/localStorage|storage\.local/.test(src), false, `${nome} não pode usar storage persistente`);
   }
-  assert.equal(POPUP_HTML.includes('v0.2.2'), true);
+  assert.equal(POPUP_HTML.includes('v0.3.0'), true);
   assert.equal(POPUP_HTML.includes('Somente RAM'), true);
 
   // coletarDiagnosticoPecSomenteLeitura continua sem ler .value
@@ -205,7 +205,7 @@ test('Extensão PEC → Fila & WhatsApp v0.2.2: manifesto restrito e trava está
   assert.equal(/\.value\b/.test(trechoDiag), false, 'coletarDiagnosticoPecSomenteLeitura não pode ler .value');
 });
 
-test('Extensão PEC → Fila & WhatsApp v0.2.2: diagnóstico bloqueia login e nunca vaza PII', () => {
+test('Extensão PEC → Fila & WhatsApp v0.3.0: diagnóstico bloqueia login e nunca vaza PII', () => {
   const { window: winLogin } = criarContextoPec('/', body => {
     body.appendChild(criarElMock('input', { name: 'username', type: 'text', value: 'user.pec' }));
     body.appendChild(criarElMock('input', { name: 'password', type: 'text', value: 'SenhaPEC99' }));
@@ -232,7 +232,7 @@ test('Extensão PEC → Fila & WhatsApp v0.2.2: diagnóstico bloqueia login e nu
     body.appendChild(card);
   });
   const diag = winAg.__pecWaColetarDiagnostico();
-  assert.equal(diag.versao, '0.2.2');
+  assert.equal(diag.versao, '0.3.0');
   assert.equal(diag.estruturaAgenda.amostraContainerAgendamento.temPadraoTelefone, true);
   assert.equal(diag.estruturaAgenda.amostraContainerAgendamento.temPadraoHorario, true);
   const json = JSON.stringify(diag);
@@ -242,7 +242,7 @@ test('Extensão PEC → Fila & WhatsApp v0.2.2: diagnóstico bloqueia login e nu
   assert.equal(diag.estruturaBotoes.some(b => String(b.className || '').includes('pec-wa-btn')), false);
 });
 
-test('Extensão PEC → Fila & WhatsApp v0.2.2: injeta botões ➕ Fila e 📲 WhatsApp, extrai dados do card e envia mensagem ao background', () => {
+test('Extensão PEC → Fila & WhatsApp v0.3.0: injeta botões ➕ Fila e 📲 WhatsApp, extrai dados do card e envia mensagem ao background', () => {
   const msgs = [];
   const chromeMock = {
     runtime: {
@@ -333,7 +333,7 @@ test('Extensão PEC → Fila & WhatsApp v0.2.2: injeta botões ➕ Fila e 📲 W
   assert.equal(window.__pecWaInjetarBotoesAgenda(), 0);
 });
 
-test('Extensão PEC → Fila & WhatsApp v0.2.2: background.js sanitiza payload, consome em RAM e foca/abre aba da Fila', async () => {
+test('Extensão PEC → Fila & WhatsApp v0.3.0: background.js sanitiza payload, consome em RAM e foca/abre aba da Fila', async () => {
   const mkBg = ({ tabs = [], sendOk = true } = {}) => {
     const state = { session: {}, created: [], focused: [], sent: [], listener: null };
     const sb = {
@@ -451,7 +451,7 @@ test('Integração public/app.js: receptor PEC_WA_EXT_BRIDGE casa profissional e
   assert.equal(windowMock.__pecWaDescobrirSetor('Profissional Desconhecido'), null);
 });
 
-test('Extensão PEC → Fila & WhatsApp v0.2.2: extrai somente o nome limpo sem status, observações ou aviso de e-mail', () => {
+test('Extensão PEC → Fila & WhatsApp v0.3.0: extrai somente o nome limpo sem status, observações ou aviso de e-mail', () => {
   const { window } = criarContextoPec('/agenda/733631/30122026', () => {});
 
   // 1) Caso real relatado (texto corrido em um único nó)
@@ -499,4 +499,99 @@ test('Extensão PEC → Fila & WhatsApp v0.2.2: extrai somente o nome limpo sem 
   const d3 = window.__pecWaExtrairDadosCard(cardMisto);
   assert.equal(d3.nome, 'Lucas Gabriel Santos');
   assert.equal(d3.telefone, '+55 81 97777-4321');
+});
+
+test('Extensão PEC → Fila & WhatsApp v0.3.0: extrai equipe, injeta botão de lote D-1 e sanitiza lote_agendamento em RAM', async () => {
+  const msgs = [];
+  const chromeMock = {
+    runtime: {
+      lastError: null,
+      sendMessage(msg, cb) {
+        msgs.push(msg);
+        if (cb) cb({ ok: true, modo: 'aba_existente' });
+      }
+    }
+  };
+  const { window, document } = criarContextoPec('/agenda/733631/30122026', body => {
+    body.appendChild(criarElMock('input', {
+      value: 'Dr. Israel Christian - Médico - Eq 2 Ximboré',
+      attrs: { 'data-testid': 'Combobox.LotacaoAgendaSelect' }
+    }));
+    const toolbar = criarElMock('div', { className: 'rbc-toolbar' });
+    toolbar.appendChild(criarElMock('button', { attrs: { title: 'Imprimir agendamentos' } }));
+    body.appendChild(toolbar);
+
+    const makeCard = (hora, nome, tel) => {
+      const ev = criarElMock('div', { className: 'rbc-event' });
+      ev.appendChild(criarElMock('div', { className: 'rbc-event-label', textContent: `${hora} - 10:00` }));
+      const card = criarElMock('div', { attrs: { 'data-testid': 'ContainerAgendamentoConsulta.container' } });
+      const btn = criarElMock('button', { attrs: { 'data-testid': 'EventoAgendamentoPopperButton.button' } });
+      btn.appendChild(criarElMock('div', { textContent: `${nome} · ${tel}` }));
+      card.appendChild(btn);
+      ev.appendChild(card);
+      body.appendChild(ev);
+    };
+    makeCard('08:00', 'João Pedro Lima', '(81) 99111-2222');
+    makeCard('08:00', 'João Pedro Lima', '(81) 99111-2222'); // duplicado
+    makeCard('09:00', 'Clara Mendes', '(81) 99333-4444');
+  }, chromeMock);
+
+  assert.equal(window.__pecWaExtrairEquipe(), 'Eq 2 Ximboré');
+  const todos = window.__pecWaExtrairTodosCards();
+  assert.equal(todos.length, 2);
+  assert.equal(todos[0].equipe, 'Eq 2 Ximboré');
+
+  const btnLote = document.getElementById('pec-wa-toolbar-lote-btn');
+  assert.ok(btnLote, 'Botão de envio em lote deve ser injetado na toolbar');
+  assert.equal(btnLote.className, 'pec-wa-toolbar-btn');
+  // Re-injetar não duplica
+  assert.equal(window.__pecWaInjetarBotaoLote(), false);
+
+  // Diagnóstico ignora o botão de lote e não vaza nomes
+  const diag = window.__pecWaColetarDiagnostico();
+  assert.equal(JSON.stringify(diag).includes('pec-wa-toolbar-lote-btn'), false);
+  assert.equal(JSON.stringify(diag).includes('João Pedro Lima'), false);
+
+  // Clique envia lote_agendamento ao background
+  (btnLote._events.click || []).forEach(fn => fn({ preventDefault() {}, stopPropagation() {} }));
+  assert.equal(msgs.length, 1);
+  assert.equal(msgs[0].payload.destino, 'lote_agendamento');
+  assert.equal(msgs[0].payload.itens.length, 2);
+  assert.equal(msgs[0].payload.equipe, 'Eq 2 Ximboré');
+
+  // Sanitização no background aceita lote_agendamento e descarta itens sem nome/extras
+  const sb = {
+    Date, Math, Number, String, Boolean, Array, Object, Set, RegExp, Promise, console,
+    chrome: {
+      storage: { session: { setAccessLevel: async () => {}, get: async () => ({}), set: async () => {}, remove: async () => {} } },
+      runtime: { onInstalled: { addListener() {} }, onStartup: { addListener() {} }, onMessage: { addListener() {} } }
+    }
+  };
+  sb.globalThis = sb;
+  vm.createContext(sb);
+  vm.runInContext(BG_JS, sb);
+  const sanLote = sb.__pecWaSanitizarPayload({
+    destino: 'lote_agendamento',
+    data: '2026-12-30',
+    equipe: 'Eq 3 Aurora',
+    itens: [
+      { nome: 'Paciente Teste', telefone: '+55 81 98888-0000', data: '2026-12-30', horario: '08:30', profissional: 'Dra. Mirela Mota', equipe: 'Eq 3 Aurora', lixo: 'nao' },
+      { nome: '', telefone: '+55 81 90000-0000' }
+    ]
+  });
+  assert.equal(sanLote.destino, 'lote_agendamento');
+  assert.equal(sanLote.itens.length, 1);
+  assert.equal(Object.prototype.hasOwnProperty.call(sanLote.itens[0], 'lixo'), false);
+  assert.equal(sanLote.itens[0].equipe, 'Eq 3 Aurora');
+
+  // fila-bridge.js aceita lote_agendamento
+  assert.equal(BRIDGE_JS.includes("payload.destino === 'lote_agendamento'"), true);
+});
+
+test('Ponte public/app.js v0.3.0: suporta equipe automática e destino lote_agendamento', () => {
+  const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+  assert.equal(appJs.includes('selecionarEquipeNoSelect(elEquipe, equipe)'), true);
+  assert.equal(appJs.includes('selecionarEquipeRecepcao(equipe)'), true);
+  assert.equal(appJs.includes("payload.destino === 'lote_agendamento'"), true);
+  assert.equal(appJs.includes('verificarHistoricoEReagendamentoPec'), true);
 });

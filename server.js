@@ -723,6 +723,7 @@ async function initDB() {
     await pool.query(`ALTER TABLE agendamentos ADD COLUMN IF NOT EXISTS cancelado_por TEXT`);
     await pool.query(`ALTER TABLE agendamentos ADD COLUMN IF NOT EXISTS arquivado BOOLEAN DEFAULT false`);
     await pool.query(`ALTER TABLE agendamentos ADD COLUMN IF NOT EXISTS equipe TEXT`);
+    await pool.query(`ALTER TABLE agendamentos ADD COLUMN IF NOT EXISTS presente_em TIMESTAMPTZ`);
 
     await pool.query(`
       CREATE TABLE IF NOT EXISTS agendamento_historico (
@@ -2457,6 +2458,17 @@ app.post('/api/patients', async (req, res) => {
 
     io.emit('queueUpdate');
 
+    try {
+      if (typeof marcarPresencaAgendamentoHoje === 'function') {
+        const qtdPresenca = await marcarPresencaAgendamentoHoje(pool, novoPaciente.nome);
+        if (qtdPresenca > 0) {
+          novoPaciente.agendamento_presenca_atualizado = true;
+        }
+      }
+    } catch (presErr) {
+      console.warn('[agendamentos] Aviso ao marcar presença na fila:', presErr.message);
+    }
+
     res.status(201).json(novoPaciente);
   } catch (error) {
     if (inTx) {
@@ -2819,7 +2831,7 @@ app.post('/api/call-next/:setor', async (req, res) => {
              updated_at = CURRENT_TIMESTAMP
          WHERE setor = $1 AND status = 'chamado' AND id != $2
            AND (profissional = $3 OR profissional IS NULL OR profissional = '')
-         RETURNING id`,
+         RETURNING id, nome`,
         [setor, next.id, profissionalFinal]
       );
     } else if (consultorioFinal) {
@@ -2830,7 +2842,7 @@ app.post('/api/call-next/:setor', async (req, res) => {
              updated_at = CURRENT_TIMESTAMP
          WHERE setor = $1 AND status = 'chamado' AND id != $2
            AND (consultorio = $3 OR consultorio IS NULL OR consultorio = '')
-         RETURNING id`,
+         RETURNING id, nome`,
         [setor, next.id, consultorioFinal]
       );
     } else if (etapaFiltroFinal) {
@@ -2841,7 +2853,7 @@ app.post('/api/call-next/:setor', async (req, res) => {
              updated_at = CURRENT_TIMESTAMP
          WHERE setor = $1 AND status = 'chamado' AND id != $2
            AND (etapa_fluxo = $3 OR etapa_fluxo IS NULL OR etapa_fluxo = '')
-         RETURNING id`,
+         RETURNING id, nome`,
         [setor, next.id, etapaFiltroFinal]
       );
     } else {
@@ -2851,7 +2863,7 @@ app.post('/api/call-next/:setor', async (req, res) => {
              finalizado_em = CURRENT_TIMESTAMP,
              updated_at = CURRENT_TIMESTAMP
          WHERE setor = $1 AND status = 'chamado' AND id != $2
-         RETURNING id`,
+         RETURNING id, nome`,
         [setor, next.id]
       );
     }
@@ -2891,6 +2903,14 @@ app.post('/api/call-next/:setor', async (req, res) => {
     );
 
     await client.query('COMMIT');
+
+    if (typeof marcarAgendamentoRealizadoHoje === 'function' && closedRes && Array.isArray(closedRes.rows) && closedRes.rows.length > 0) {
+      for (const rowEnc of closedRes.rows) {
+        if (rowEnc && rowEnc.nome) {
+          await marcarAgendamentoRealizadoHoje(pool, rowEnc.nome);
+        }
+      }
+    }
 
     const updatedResult = await pool.query('SELECT * FROM patients WHERE id = $1', [next.id]);
     await anexarBuscaAtivaDetalhes(updatedResult.rows, pool);
@@ -5161,6 +5181,9 @@ app.post('/api/patients/:id/encaminhar-agendamento', async (req, res) => {
     );
 
     await client.query('COMMIT');
+    if (typeof marcarAgendamentoRealizadoHoje === 'function') {
+      await marcarAgendamentoRealizadoHoje(pool, patient.nome);
+    }
     io.emit('queueUpdate');
     res.json({ message: `Paciente encaminhado para Sala de Agendamento (${motivo})`, patient });
   } catch (error) {
@@ -6289,6 +6312,206 @@ app.get('/api/agendamentos', async (req, res) => {
   }
 });
 
+// Helpers de sincronização automática de presença / realização em agendamentos
+function normalizarNomeComparacao(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function obterDataHojeRecifeIso() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Recife' }).format(new Date());
+}
+
+async function marcarPresencaAgendamentoHoje(dbPool, nomePaciente) {
+  try {
+    const normAlvo = normalizarNomeComparacao(nomePaciente);
+    if (!normAlvo || normAlvo.length < 3) return 0;
+    const hoje = obterDataHojeRecifeIso();
+    const res = await dbPool.query(
+      `SELECT id, nome FROM agendamentos
+       WHERE data_agendamento = $1
+         AND status IN ('pendente', 'lembrete_enviado', 'confirmado', 'reagendado')`,
+      [hoje]
+    );
+    const ids = (res.rows || [])
+      .filter(r => normalizarNomeComparacao(r.nome) === normAlvo)
+      .map(r => Number(r.id))
+      .filter(n => Number.isInteger(n) && n > 0);
+    if (!ids.length) return 0;
+    const upd = await dbPool.query(
+      `UPDATE agendamentos
+       SET status = 'presente',
+           presente_em = COALESCE(presente_em, CURRENT_TIMESTAMP)
+       WHERE id = ANY($1::int[])`,
+      [ids]
+    );
+    return upd.rowCount || ids.length;
+  } catch (err) {
+    console.warn('[agendamentos] marcarPresencaAgendamentoHoje falhou:', err.message);
+    return 0;
+  }
+}
+
+async function marcarAgendamentoRealizadoHoje(dbPool, nomePaciente) {
+  try {
+    const normAlvo = normalizarNomeComparacao(nomePaciente);
+    if (!normAlvo || normAlvo.length < 3) return 0;
+    const hoje = obterDataHojeRecifeIso();
+    const res = await dbPool.query(
+      `SELECT id, nome FROM agendamentos
+       WHERE data_agendamento = $1
+         AND status IN ('presente', 'confirmado', 'lembrete_enviado', 'pendente', 'reagendado')`,
+      [hoje]
+    );
+    const ids = (res.rows || [])
+      .filter(r => normalizarNomeComparacao(r.nome) === normAlvo)
+      .map(r => Number(r.id))
+      .filter(n => Number.isInteger(n) && n > 0);
+    if (!ids.length) return 0;
+    const upd = await dbPool.query(
+      `UPDATE agendamentos
+       SET status = 'realizado',
+           presente_em = COALESCE(presente_em, CURRENT_TIMESTAMP)
+       WHERE id = ANY($1::int[])`,
+      [ids]
+    );
+    return upd.rowCount || ids.length;
+  } catch (err) {
+    console.warn('[agendamentos] marcarAgendamentoRealizadoHoje falhou:', err.message);
+    return 0;
+  }
+}
+
+// GET – buscar histórico recente e faltas de um paciente (para detecção de reagendamento, duplicidade e reincidência)
+app.get('/api/agendamentos/buscar-paciente', async (req, res) => {
+  try {
+    const normNome = normalizarNomeComparacao(req.query?.nome || '');
+    const telDigits = String(req.query?.telefone || '').replace(/\D/g, '');
+    const telUlt8 = telDigits.length >= 8 ? telDigits.slice(-8) : '';
+
+    if (!normNome && !telUlt8) {
+      return res.json({ recentes: [], total_faltas: 0 });
+    }
+
+    const rRec = await pool.query(
+      `SELECT id, nome, telefone, data_agendamento, horario, profissional, tipo_atendimento, status, equipe, data_original, horario_original
+       FROM agendamentos
+       WHERE data_agendamento >= (CURRENT_DATE - INTERVAL '60 days')
+       ORDER BY data_agendamento DESC, horario DESC
+       LIMIT 300`
+    );
+    const casaPaciente = row => {
+      const nRow = normalizarNomeComparacao(row.nome);
+      if (normNome && normNome.length >= 3 && nRow === normNome) return true;
+      if (telUlt8) {
+        const dRow = String(row.telefone || '').replace(/\D/g, '');
+        if (dRow.length >= 8 && dRow.slice(-8) === telUlt8) return true;
+      }
+      return false;
+    };
+    const recentes = (rRec.rows || []).filter(casaPaciente).slice(0, 15);
+
+    const rFaltas = await pool.query(
+      `SELECT id, nome, telefone
+       FROM agendamentos
+       WHERE status = 'faltou'
+         AND data_agendamento >= (CURRENT_DATE - INTERVAL '365 days')
+       LIMIT 1000`
+    );
+    const totalFaltas = (rFaltas.rows || []).filter(casaPaciente).length;
+
+    res.json({ recentes, total_faltas: totalFaltas });
+  } catch (error) {
+    responderErroInterno(res, 'GET /api/agendamentos/buscar-paciente', error);
+  }
+});
+
+// PUT – marcar faltas em lote mediante confirmação explícita do operador
+app.put('/api/agendamentos/marcar-faltas', async (req, res) => {
+  try {
+    const rawIds = req.body?.ids;
+    if (!Array.isArray(rawIds) || rawIds.length === 0) {
+      return res.status(400).json({ error: 'Informe ao menos um ID de agendamento para marcar falta.' });
+    }
+    const ids = [...new Set(rawIds.map(x => Number(x)).filter(n => Number.isInteger(n) && n > 0))].slice(0, 200);
+    if (!ids.length) {
+      return res.status(400).json({ error: 'Nenhum ID válido informado.' });
+    }
+    const result = await pool.query(
+      `UPDATE agendamentos
+       SET status = 'faltou'
+       WHERE id = ANY($1::int[])
+         AND status IN ('pendente', 'lembrete_enviado', 'confirmado', 'reagendado')
+       RETURNING id, nome, status`,
+      [ids]
+    );
+    res.json({ ok: true, atualizados: result.rows.length, itens: result.rows });
+  } catch (error) {
+    responderErroInterno(res, 'PUT /api/agendamentos/marcar-faltas', error);
+  }
+});
+
+// POST – criação em lote de agendamentos vindos do PEC (com deduplicação exata)
+app.post('/api/agendamentos/lote', async (req, res) => {
+  try {
+    const rawItens = req.body?.itens;
+    if (!Array.isArray(rawItens) || rawItens.length === 0 || rawItens.length > 80) {
+      return res.status(400).json({ error: 'Envie uma lista com 1 a 80 agendamentos.' });
+    }
+    const criados = [];
+    let ignorados = 0;
+
+    for (const item of rawItens) {
+      const nome = String(item?.nome || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+      const telefone = String(item?.telefone || '').trim().slice(0, 30);
+      const dataAg = String(item?.data_agendamento || '').trim().slice(0, 10);
+      const horario = String(item?.horario || '').trim().slice(0, 5);
+      if (!nome || !telefone || !/^\d{4}-\d{2}-\d{2}$/.test(dataAg) || !/^\d{2}:\d{2}$/.test(horario)) {
+        ignorados += 1;
+        continue;
+      }
+      const dupRes = await pool.query(
+        `SELECT id FROM agendamentos
+         WHERE LOWER(TRIM(nome)) = LOWER(TRIM($1))
+           AND data_agendamento = $2
+           AND horario = $3
+           AND status <> 'cancelado'
+         LIMIT 1`,
+        [nome, dataAg, horario]
+      );
+      if (dupRes.rows.length > 0) {
+        ignorados += 1;
+        continue;
+      }
+      const insRes = await pool.query(
+        `INSERT INTO agendamentos (nome, telefone, data_agendamento, horario, profissional, tipo_atendimento, template, observacoes, equipe)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+        [
+          nome,
+          telefone,
+          dataAg,
+          horario,
+          item?.profissional ? String(item.profissional).trim().slice(0, 140) : null,
+          item?.tipo_atendimento ? String(item.tipo_atendimento).trim().slice(0, 80) : 'Consulta',
+          item?.template ? String(item.template).trim().slice(0, 40) : 'lembrete_d1',
+          item?.observacoes ? String(item.observacoes).trim().slice(0, 300) : null,
+          item?.equipe ? String(item.equipe).trim().slice(0, 60) : null
+        ]
+      );
+      if (insRes.rows[0]) criados.push(insRes.rows[0]);
+    }
+
+    res.status(201).json({ ok: true, criados, ignorados });
+  } catch (error) {
+    responderErroInterno(res, 'POST /api/agendamentos/lote', error);
+  }
+});
+
 // GET – buscar agendamento específico por ID numérico (sem sombrear subrotas como /historico ou /coletas/stats)
 app.get('/api/agendamentos/:id', async (req, res, next) => {
   const rawId = String(req.params.id || '');
@@ -6383,11 +6606,18 @@ app.put('/api/agendamentos/:id/editar-envio', async (req, res) => {
     }
     const agendAtual = atualRes.rows[0];
 
-    // Validação de regra: nova data maior que a original
-    const dataRefOriginal = agendAtual.data_original || agendAtual.data_agendamento;
-    const dataOrigStr = dataRefOriginal ? new Date(dataRefOriginal).toISOString().split('T')[0] : '';
-    if (status === 'reagendado' && nova_data <= dataOrigStr) {
-      return res.status(400).json({ error: 'A nova data deve ser posterior à data original da consulta.' });
+    // Validação de regra: permite nova data ou novo horário no mesmo dia (bloqueia apenas se ambos forem idênticos)
+    if (status === 'reagendado') {
+      const novaDataStr = String(nova_data || '').trim().slice(0, 10);
+      const novoHorarioStr = String(novo_horario || '').trim().slice(0, 5);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(novaDataStr) || !/^\d{2}:\d{2}$/.test(novoHorarioStr)) {
+        return res.status(400).json({ error: 'Informe uma nova data (AAAA-MM-DD) e novo horário (HH:MM) válidos.' });
+      }
+      const dataAtualStr = agendAtual.data_agendamento ? new Date(agendAtual.data_agendamento).toISOString().split('T')[0] : '';
+      const horaAtualStr = String(agendAtual.horario || '').trim().slice(0, 5);
+      if (novaDataStr === dataAtualStr && novoHorarioStr === horaAtualStr) {
+        return res.status(400).json({ error: 'Informe uma nova data ou um novo horário diferente do agendamento atual.' });
+      }
     }
 
     // Identificação do dispositivo e usuário
@@ -7344,6 +7574,9 @@ async function handleEncaminharIntercorrenciaAcolhimento(req, res) {
       );
 
       await client.query('COMMIT');
+      if (typeof marcarAgendamentoRealizadoHoje === 'function') {
+        await marcarAgendamentoRealizadoHoje(pool, updAgend.rows[0]?.nome);
+      }
       io.emit('queueUpdate');
       io.emit('acolhimentoUpdate');
       return res.json({
@@ -7585,6 +7818,9 @@ app.put('/api/acolhimento/:id/finalizar-escuta1', async (req, res) => {
       );
     }
     await client.query('COMMIT');
+    if (typeof marcarAgendamentoRealizadoHoje === 'function') {
+      await marcarAgendamentoRealizadoHoje(pool, patient.nome);
+    }
     io.emit('queueUpdate');
     io.emit('acolhimentoUpdate');
     res.json({ message: 'Atendimento finalizado na 1ª Escuta', patient });
@@ -7710,6 +7946,9 @@ app.put('/api/acolhimento/:id/finalizar', async (req, res) => {
       );
     }
     await client.query('COMMIT');
+    if (typeof marcarAgendamentoRealizadoHoje === 'function') {
+      await marcarAgendamentoRealizadoHoje(pool, patient.nome);
+    }
     io.emit('queueUpdate');
     io.emit('acolhimentoUpdate');
     res.json({ message: 'Atendimento finalizado', patient });

@@ -1,7 +1,7 @@
-// Service Worker da Extensão PEC → Fila & WhatsApp (v0.2.2)
+// Service Worker da Extensão PEC → Fila & WhatsApp (v0.3.0)
 // Armazena os dados transferidos SOMENTE em memória RAM (chrome.storage.session),
 // com TTL de 5 minutos, allowlist estrita e consumo único pela página da Fila.
-const PEC_WA_VERSION = '0.2.2';
+const PEC_WA_VERSION = '0.3.0';
 const STORAGE_KEY = 'pec_wa_payload_ativo';
 const PAYLOAD_TTL_MS = 5 * 60 * 1000;
 const FILA_URL_PADRAO = 'https://fila-usf-chico-mendes.vercel.app/';
@@ -28,20 +28,23 @@ function limparStr(v, maxLen) {
   return String(v).replace(/\s+/g, ' ').trim().slice(0, maxLen);
 }
 
-function sanitizarPayloadPec(raw) {
+function sanitizarItemUnicoPec(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const nome = limparStr(raw.nome, 160);
   if (!nome) return null;
-
-  const destinoRaw = limparStr(raw.destino, 20).toLowerCase();
-  const destino = destinoRaw === 'fila' ? 'fila' : 'agendamento';
   const telefone = limparStr(raw.telefone, 30);
   const dataRaw = limparStr(raw.data, 12);
   const data = /^\d{4}-\d{2}-\d{2}$/.test(dataRaw) ? dataRaw : '';
   const horaRaw = limparStr(raw.horario, 8);
   const horario = /^\d{2}:\d{2}$/.test(horaRaw) ? horaRaw : '';
   const profissional = limparStr(raw.profissional, 140);
+  const equipe = limparStr(raw.equipe, 60);
+  return { nome, telefone, data, horario, profissional, equipe };
+}
 
+function sanitizarPayloadPec(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const destinoRaw = limparStr(raw.destino, 24).toLowerCase();
   const now = Date.now();
   const enviadoEmRaw = Number(raw.enviado_em);
   const enviado_em = Number.isFinite(enviadoEmRaw) && enviadoEmRaw > 0 ? enviadoEmRaw : now;
@@ -50,13 +53,40 @@ function sanitizarPayloadPec(raw) {
     ? Math.min(expiraEmRaw, now + PAYLOAD_TTL_MS)
     : now + PAYLOAD_TTL_MS;
 
+  if (destinoRaw === 'lote_agendamento') {
+    if (!Array.isArray(raw.itens)) return null;
+    const itens = raw.itens
+      .slice(0, 80)
+      .map(sanitizarItemUnicoPec)
+      .filter(Boolean);
+    if (!itens.length) return null;
+    const dataRaw = limparStr(raw.data, 12);
+    const data = /^\d{4}-\d{2}-\d{2}$/.test(dataRaw) ? dataRaw : (itens[0].data || '');
+    const profissional = limparStr(raw.profissional, 140) || itens[0].profissional || '';
+    const equipe = limparStr(raw.equipe, 60) || itens[0].equipe || '';
+    return {
+      destino: 'lote_agendamento',
+      itens,
+      data,
+      profissional,
+      equipe,
+      enviado_em,
+      expira_em
+    };
+  }
+
+  const item = sanitizarItemUnicoPec(raw);
+  if (!item) return null;
+  const destino = destinoRaw === 'fila' ? 'fila' : 'agendamento';
+
   return {
     destino,
-    nome,
-    telefone,
-    data,
-    horario,
-    profissional,
+    nome: item.nome,
+    telefone: item.telefone,
+    data: item.data,
+    horario: item.horario,
+    profissional: item.profissional,
+    equipe: item.equipe,
     enviado_em,
     expira_em
   };

@@ -893,7 +893,9 @@
    .agend-status.confirmado{background:rgba(74,171,60,0.14);color:var(--green-dark);border:1px solid rgba(22,163,74,0.3);}
    .agend-status.cancelado{background:rgba(229,57,53,0.12);color:var(--red);border:1px solid rgba(220,38,38,0.28);}
    .agend-status.realizado{background:rgba(74,171,60,0.2);color:var(--green-dark);border:1px solid rgba(74,171,60,0.4);}
+   .agend-status.presente{background:rgba(13,148,136,0.16);color:#0f766e;border:1px solid rgba(13,148,136,0.35);}
    .agend-status.faltou{background:rgba(229,57,53,0.2);color:var(--red);border:1px solid rgba(229,57,53,0.4);}
+   .agend-badge-nao-comp{display:inline-block;margin-top:4px;font-size:10.5px;font-weight:800;color:#9a3412;background:#ffedd5;border:1px solid #fdba74;padding:2px 7px;border-radius:999px;white-space:nowrap;}
    .agend-status.reagendado{background:rgba(230,126,34,0.15);color:#b45309;border:1px solid rgba(230,126,34,0.35);}
     .agend-actions{display:flex;flex-direction:column;gap:6px;align-items:flex-start;}
     /* Botões legados (sem .agend-action-btn). Os botões novos NÃO podem ser sobrescritos aqui (causa dos botões brancos). */
@@ -5866,6 +5868,7 @@
             <div class="card-title" style="margin-bottom:0;"><span>📝</span> Novo Agendamento</div>
             <div class="agend-form-sub">Preencha os dados para agendar e preparar a mensagem no WhatsApp</div>
           </div>
+          <div id="pec-agend-alerta-banner" style="display:none;margin-bottom:12px;"></div>
 
           <div class="agend-form-section-label">👤 Dados do Paciente</div>
           <div class="form-group"><label for="agend-nome">Nome do Paciente <span style="color:var(--red);">*</span></label><input type="text" id="agend-nome" placeholder="Nome completo" oninput="validarCampoAgend('agend-nome')"></div>
@@ -5907,15 +5910,20 @@
             <label>Exames (selecione):</label>
             <div id="checklist-exames" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;"></div>
           </div>
-          <div class="form-group" style="margin-bottom:14px;"><label for="agend-obs">Observações</label><input type="text" id="agend-obs" placeholder="Opcional"></div>
+          <div class="form-group" style="margin-bottom:14px;"><label for="agend-obs">Observações</label><input type="text" id="agend-obs" placeholder="Obs. extras (aviso de 15 min antes já vai na mensagem)"></div>
           <button class="btn btn-green" style="width:100%;justify-content:center;" onclick="criarAgendamento()">📅 Agendar</button>
         </div>
         <div class="card-white" style="padding:20px;">
           <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:14px;">
             <div><span>📋</span> Agendamentos & Disparos WhatsApp</div>
-            <button type="button" id="btn-topo-desfazer-lote" onclick="desfazerUltimoLoteAgendamento()" style="display:none;background:#fff7ed;color:#c2410c;border:1.5px solid #fdba74;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:800;cursor:pointer;">
-              ↩️ Desfazer Última Alteração em Lote
-            </button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <button type="button" id="btn-conferir-faltosos" onclick="abrirModalConferirFaltosos()" style="display:none;background:#fef3c7;color:#92400e;border:1.5px solid #f59e0b;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:800;cursor:pointer;">
+                ⚠️ Conferir Faltosos (<span id="qtd-faltosos-pendentes">0</span>)
+              </button>
+              <button type="button" id="btn-topo-desfazer-lote" onclick="desfazerUltimoLoteAgendamento()" style="display:none;background:#fff7ed;color:#c2410c;border:1.5px solid #fdba74;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:800;cursor:pointer;">
+                ↩️ Desfazer Última Alteração em Lote
+              </button>
+            </div>
           </div>
           <div id="banner-desfazer-lote" style="display:none;background:linear-gradient(135deg,#fff7ed,#ffedd5);border:1.5px solid #fb923c;border-radius:10px;padding:10px 14px;margin-bottom:14px;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
             <div style="font-size:12.5px;color:#9a3412;font-weight:700;" id="banner-desfazer-lote-texto">
@@ -5959,7 +5967,7 @@
             <div class="form-group"><label for="agend-filter-data">Data</label><input type="date" id="agend-filter-data"></div>
             <div class="form-group"><label for="agend-filter-profissional">Profissional</label><select id="agend-filter-profissional" title="Filtrar por profissional" onchange="filtrarAgendamentosLocal()"><option value="">Todos os profissionais</option><option>Dr. Israel Christian</option><option>Dr. Joene Halan</option><option>Dra. Mirela Mota</option><option>Mariana Vaz</option><option>Jorge Marcio</option><option>Lucelia de Abreu</option><option>Renata Célia</option><option>Dra. Juliana Cavalcante</option></select></div>
             <div class="form-group"><label for="agend-filter-categoria">Categoria / Tipo</label><select id="agend-filter-categoria" title="Filtrar por categoria ou tipo" onchange="sincronizarCategoriaFiltroSelect()"><option value="">Todas as categorias</option><option value="medico">🩺 Médico / Clínico</option><option value="enfermagem">👩‍⚕️ Enfermagem</option><option value="odontologia">🦷 Odontologia</option><option value="coleta">🩸 Coleta de Sangue</option><option value="tipo:Pré-Natal">🤰 Pré-Natal</option><option value="tipo:Puericultura">👶 Puericultura</option><option value="tipo:Hiperdia">❤️ Hiperdia</option><option value="tipo:Exame">🔬 Exame</option><option value="tipo:Consulta">📋 Consulta / Retorno</option></select></div>
-            <div class="form-group"><label for="agend-filter-status">Status</label><select id="agend-filter-status" title="Status"><option value="">Todos</option><option value="pendente">Pendente</option><option value="lembrete_enviado">Lembrete Enviado</option><option value="confirmado">Confirmado</option><option value="reagendado">Reagendado</option><option value="realizado">Realizado</option><option value="faltou">Faltou</option><option value="cancelado">Cancelado</option></select></div>
+            <div class="form-group"><label for="agend-filter-status">Status</label><select id="agend-filter-status" title="Status"><option value="">Todos</option><option value="pendente">Pendente</option><option value="lembrete_enviado">Lembrete Enviado</option><option value="confirmado">Confirmado</option><option value="presente">🏥 Presente na unidade</option><option value="reagendado">Reagendado</option><option value="realizado">Realizado</option><option value="faltou">Faltou</option><option value="cancelado">Cancelado</option></select></div>
             <div class="form-group agend-filter-search"><label for="agend-filter-busca">Busca rápida</label><input type="search" id="agend-filter-busca" placeholder="Nome, telefone..." oninput="filtrarAgendamentosLocal()"></div>
             <div class="agend-filter-actions">
               <button type="button" class="hist-btn-action hist-btn-action--config" onclick="limparFiltrosAgendamento()" title="Limpar filtro de profissional, categoria e busca">✖ Limpar</button>
@@ -6480,7 +6488,7 @@
           </div>
         </div>
         <div id="ee-aviso-data-invalida" style="display:none;color:#dc2626;font-size:12px;font-weight:700;margin-bottom:8px;">
-          ⚠️ A nova data deve ser posterior à data original da consulta!
+          ⚠️ Informe uma nova data ou um novo horário diferente do agendamento atual!
         </div>
         <div class="form-group">
           <label>Motivo do Reagendamento <span style="color:var(--red);">*</span></label>
@@ -7962,6 +7970,47 @@
   </div>
 </div>
 
+<!-- Modal Conferir Faltosos do Turno -->
+<div class="modal-overlay" id="modal-conferir-faltosos" role="dialog" aria-modal="true" aria-labelledby="modal-faltosos-titulo">
+  <div class="modal-box" style="max-width:620px;width:95%;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <h3 id="modal-faltosos-titulo" style="margin:0;font-size:17px;font-weight:900;color:#92400e;">⚠️ Conferir Faltosos do Turno</h3>
+      <button type="button" class="btn-ghost" onclick="fecharModalConferirFaltosos()" style="padding:4px 10px;">✕</button>
+    </div>
+    <p style="font-size:12.5px;color:#475569;margin:0 0 12px;">
+      Pacientes cujo horário já passou há mais de 30 minutos e ainda não entraram na fila. <b>Nada é marcado automaticamente</b> — desmarque quem estiver na unidade ou justificado antes de confirmar.
+    </p>
+    <div id="lista-faltosos-conferencia" style="max-height:320px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:6px;"></div>
+    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px;">
+      <button type="button" class="btn btn-ghost" onclick="fecharModalConferirFaltosos()">Cancelar</button>
+      <button type="button" class="btn" id="btn-confirmar-faltosos" onclick="confirmarFaltososSelecionados()" style="background:#dc2626;color:#fff;">❌ Confirmar Faltas Selecionadas</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Importação em Lote do Dia (PEC → Agendamentos) -->
+<div class="modal-overlay" id="modal-pec-lote" role="dialog" aria-modal="true" aria-labelledby="modal-pec-lote-titulo">
+  <div class="modal-box" style="max-width:740px;width:95%;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <h3 id="modal-pec-lote-titulo" style="margin:0;font-size:17px;font-weight:900;color:#0f766e;">📤 Importar Agenda do Dia (PEC)</h3>
+      <button type="button" class="btn-ghost" onclick="fecharModalPecLote()" style="padding:4px 10px;">✕</button>
+    </div>
+    <div id="pec-lote-resumo" style="font-size:12.5px;color:#334155;margin-bottom:10px;font-weight:700;"></div>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;background:#f1f5f9;padding:8px 10px;border-radius:8px;">
+      <label for="pec-lote-tipo-padrao" style="font-size:12px;font-weight:800;color:#1e293b;">Tipo padrão:</label>
+      <select id="pec-lote-tipo-padrao" onchange="aplicarTipoLotePec(this.value)" style="padding:6px 10px;border-radius:7px;border:1px solid #cbd5e1;font-size:12.5px;font-weight:700;">
+        <option>Consulta</option><option>Clínico Geral</option><option>Retorno</option><option>Exame</option><option>Pré-Natal</option><option>Puericultura</option><option>Odontologia</option><option>Hiperdia</option><option>Coleta de Sangue</option>
+      </select>
+      <span style="font-size:11.5px;color:#64748b;">O aviso de chegar 15 min antes será incluído nas mensagens de WhatsApp.</span>
+    </div>
+    <div id="pec-lote-lista" style="max-height:340px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:6px;"></div>
+    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px;">
+      <button type="button" class="btn btn-ghost" onclick="fecharModalPecLote()">Cancelar</button>
+      <button type="button" class="btn btn-green" id="btn-confirmar-pec-lote" onclick="confirmarImportacaoLotePec()">✅ Salvar Selecionados</button>
+    </div>
+  </div>
+</div>
+
 <script src="/vendor/sortable/Sortable.min.js" defer></script>
 <script src="exames-tubos.js?v=1.0" defer></script>
 <script src="historico.js?v=5.2" defer></script>
@@ -7971,6 +8020,6 @@
 <script src="receitas-previa.js?v=3.3" defer></script>
 <script src="formularios-pec.js?v=2.8" defer></script>
 <script src="regulacao-sisreg.js?v=2.11" defer></script>
-<script src="app.js?v=9.15" defer></script>
+<script src="app.js?v=9.16" defer></script>
 </body>
 </html>
